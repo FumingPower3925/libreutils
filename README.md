@@ -15,7 +15,7 @@ Every tool does its work on your device. The **Engine** column says what does th
 | Tool | Address | Engine | What it does |
 |------|---------|--------|--------------|
 | Text Encoder / Decoder | `/tools/text-encoder/` | JavaScript | Base64, Base64URL, URL percent-encoding, HTML entities, Unicode escapes, hexadecimal and binary text |
-| Password Generator | `/tools/password-generator/` | Web Crypto | Random passwords, and passphrases drawn from a list of 2,858 words, with the exact entropy of what was generated |
+| Password Generator | `/tools/password-generator/` | Web Crypto | Random passwords, and passphrases drawn from the 7,776-word EFF Large Wordlist, with the exact entropy of what was generated |
 | Encryption / Decryption | `/tools/encryption-decryption/` | Web Crypto + Go WebAssembly | AES-256-GCM with a key derived by PBKDF2-SHA256 (600,000 iterations), for text and files, in the versioned `LUE1` format |
 | Checksum Generator | `/tools/checksum-generator/` | Go WebAssembly | MD5, SHA-1, SHA-256, SHA-384, SHA-512, SHA3-256 and SHA3-512 of text and of files of any size, and verification against a known checksum |
 | Metadata Scrubber | `/tools/metadata-scrubber/` | Go WebAssembly | Removes location, camera, author and dates from JPEG, PNG, WebP, MP4/MOV/M4A, MP3, WAV and PDF without re-encoding them, and says so when something had to be left behind |

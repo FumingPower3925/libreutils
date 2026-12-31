@@ -41,7 +41,7 @@ const (
 	MaxLength     = 256
 	DefaultLength = 20
 
-	MinWords     = 5
+	MinWords     = 4
 	MaxWords     = 12
 	DefaultWords = 6
 

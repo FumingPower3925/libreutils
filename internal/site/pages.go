@@ -296,6 +296,11 @@ func (gen *generator) legalPage() page {
 								h.Td(g.Text("Minimal C runtime routines linked into the TinyGo WebAssembly modules.")),
 							),
 							h.Tr(
+								h.Th(h.Scope("row"), h.A(h.Href("https://www.eff.org/deeplinks/2016/07/new-wordlists-random-passphrases"), h.Rel("noopener noreferrer"), g.Text("EFF Large Wordlist"))),
+								h.Td(g.Text("CC-BY-3.0, Electronic Frontier Foundation")),
+								h.Td(g.Text("The 7,776 words the Password Generator draws its passphrases from, with the dice numbers removed.")),
+							),
+							h.Tr(
 								h.Th(h.Scope("row"), h.A(h.Href("https://www.gomponents.com/"), h.Rel("noopener noreferrer"), g.Text("gomponents"))),
 								h.Td(g.Text("MIT")),
 								h.Td(g.Text("Generates the pages when the site is built. It is not part of what your browser downloads.")),
@@ -304,6 +309,7 @@ func (gen *generator) legalPage() page {
 					),
 				),
 				h.Div(h.Class("license-list"),
+					license("License of the EFF Large Wordlist", "eff-large-wordlist.txt"),
 					license("License of the Go standard library and runtime", "go.txt"),
 					license("License of TinyGo", "tinygo.txt"),
 					license("License of LLVM compiler-rt", "llvm-compiler-rt.txt"),

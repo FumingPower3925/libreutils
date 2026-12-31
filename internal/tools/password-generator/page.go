@@ -36,7 +36,6 @@ func page() g.Node {
 				ui.Button("pw-regenerate", "Regenerate", "primary"),
 				ui.CopyButton("pw-output", "Copy"),
 			),
-			ui.Hint(g.Text("Strength is computed from the rules the secret was drawn by, never guessed from the finished text. 72 bits and more resist offline guessing.")),
 			ui.Status("pw-status"),
 		),
 		ui.Panel(
