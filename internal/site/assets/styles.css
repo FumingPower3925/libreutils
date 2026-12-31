@@ -327,6 +327,16 @@ pre,
   color: var(--lu-text-muted);
 }
 
+.footer-note a {
+  color: var(--lu-text-secondary);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.footer-note a:hover {
+  color: var(--lu-text);
+}
+
 .footer-links {
   display: flex;
   flex-wrap: wrap;
@@ -1116,20 +1126,30 @@ input[type="range"]:disabled {
   opacity: 0.4;
 }
 
-/* The scale under a fader: ticks at every tenth, the ends named. */
+/* The scale under a fader: ticks at every tenth in a strip of their own, with
+   clear space between them and the numbers that name the ends. */
 .range-scale {
+  position: relative;
   display: flex;
   justify-content: space-between;
   margin-top: 0.125rem;
-  padding: 0.75rem 0.4375rem 0;
-  background-image: linear-gradient(90deg, var(--lu-border-strong) 1px, transparent 1px), linear-gradient(var(--lu-border-strong), var(--lu-border-strong));
-  background-size: calc(10% - 0.1px) 0.25rem, 1px 0.25rem;
-  background-position: left top, right top;
-  background-repeat: repeat-x, no-repeat;
-  background-origin: content-box;
+  padding: 0.875rem 0.4375rem 0;
   font-size: 0.6875rem;
   line-height: 1;
   color: var(--lu-text-muted);
+}
+
+.range-scale::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0.4375rem;
+  left: 0.4375rem;
+  height: 0.25rem;
+  background-image: linear-gradient(90deg, var(--lu-border-strong) 1px, transparent 1px), linear-gradient(var(--lu-border-strong), var(--lu-border-strong));
+  background-size: calc(10% - 0.1px) 100%, 1px 100%;
+  background-position: left top, right top;
+  background-repeat: repeat-x, no-repeat;
 }
 
 progress {

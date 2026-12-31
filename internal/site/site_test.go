@@ -215,6 +215,8 @@ func TestPagesAreCompleteAndSafe(t *testing.T) {
 		"https://llvm.org/",
 		"https://github.com/WebAssembly/wasi-libc",
 		"https://www.gomponents.com/",
+		"https://www.gnu.org/licenses/agpl-3.0.en.html",
+		"https://www.eff.org/deeplinks/2016/07/new-wordlists-random-passphrases",
 	}
 
 	for address, html := range all {
@@ -443,6 +445,9 @@ func TestHomeListsEveryTool(t *testing.T) {
 
 func TestLegalAndAboutPages(t *testing.T) {
 	all := pages(built(t))
+	if want := `<a href="https://www.gnu.org/licenses/agpl-3.0.en.html" rel="noopener noreferrer">AGPL-3.0</a>`; !strings.Contains(all["/"], want) {
+		t.Errorf("the footer does not link AGPL-3.0 to the GNU license page: want %s", want)
+	}
 	legal := all["/legal/"]
 	for _, want := range []string{
 		"GNU Affero General Public License", `href="` + SourceURL + `"`, "without warranty",
@@ -451,6 +456,7 @@ func TestLegalAndAboutPages(t *testing.T) {
 		"Apache-2.0 WITH LLVM-exception", "LLVM Exceptions to the Apache 2.0 License", "https://llvm.org/",
 		"wasi-libc", "Copyright (c) 2015-2017 Nuxi", "Copyright © 2005-2020 Rich Felker",
 		"Copyright (c) Maragu ApS", "MIT",
+		"EFF Large Wordlist", "CC-BY-3.0, Electronic Frontier Foundation", "Creative Commons Attribution 3.0",
 		"no cookies", "They are not sent to this site or to anyone else", "Cloudflare Pages", "light or dark theme",
 	} {
 		if !strings.Contains(legal, want) {

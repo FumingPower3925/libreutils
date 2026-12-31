@@ -10,18 +10,18 @@ import (
 	"testing"
 )
 
-// wordlistSHA256 pins the embedded list to the exact 2,858 words of the
-// original LibreUtils password generator. Any edit to wordlist.txt changes
+// wordlistSHA256 pins the embedded list to the exact 7,776 words of the
+// EFF Large Wordlist (CC-BY-3.0), unmodified apart from the dice numbers. Any edit to wordlist.txt changes
 // the entropy every user is shown, so it must be a deliberate one.
-const wordlistSHA256 = "791dc4c74689198e733a5b580d3a0bc9a4f3c400c560017bdd6d5e9a3e75d303"
+const wordlistSHA256 = "6d557f0693958fb5e650b68b5bee585eb82cf4da32965505c789e924743bc522"
 
-func TestWordlistIsTheOriginalList(t *testing.T) {
+func TestWordlistIsTheEFFLargeList(t *testing.T) {
 	sum := sha256.Sum256([]byte(WordlistText()))
 	if got := hex.EncodeToString(sum[:]); got != wordlistSHA256 {
 		t.Fatalf("wordlist.txt sha256 = %s, want %s", got, wordlistSHA256)
 	}
-	if WordCount() != 2858 {
-		t.Fatalf("WordCount() = %d, want 2858", WordCount())
+	if WordCount() != 7776 {
+		t.Fatalf("WordCount() = %d, want 7776", WordCount())
 	}
 	if !strings.HasSuffix(WordlistText(), "\n") || strings.Contains(WordlistText(), "\r") {
 		t.Fatal("wordlist.txt must use LF line endings and end with a newline")
@@ -30,11 +30,12 @@ func TestWordlistIsTheOriginalList(t *testing.T) {
 		t.Fatalf("wordlist.txt has %d lines for %d words", lines, WordCount())
 	}
 
-	word := regexp.MustCompile(`^[a-z]{3,10}$`)
+	// EFF's list has four compounds with a hyphen of their own.
+	word := regexp.MustCompile(`^([a-z]{3,10}|drop-down|felt-tip|t-shirt|yo-yo)$`)
 	seen := make(map[string]bool, WordCount())
 	for _, w := range wordlist() {
 		if !word.MatchString(w) {
-			t.Errorf("word %q is not 3-10 lowercase ASCII letters", w)
+			t.Errorf("word %q is not 3-10 lowercase ASCII letters or one of EFF's four hyphenated compounds", w)
 		}
 		if seen[w] {
 			t.Errorf("word %q is listed twice", w)
@@ -131,7 +132,7 @@ func TestRandIndexIsUniform(t *testing.T) {
 		}
 	}
 	// Bounds that do not divide 2^32 exercise the rejection branch.
-	for _, n := range []int{1, 3, 7, 88, 2858, 1<<31 + 1} {
+	for _, n := range []int{1, 3, 7, 88, 7776, 1<<31 + 1} {
 		for range 200 {
 			if v := randIndex(n); v < 0 || v >= n {
 				t.Fatalf("randIndex(%d) = %d", n, v)
@@ -232,7 +233,7 @@ func TestStrengthThresholds(t *testing.T) {
 }
 
 func TestGeneratePassphrase(t *testing.T) {
-	for _, words := range []int{0, 3, 4, MaxWords + 1} {
+	for _, words := range []int{0, 2, 3, MaxWords + 1} {
 		if _, err := GeneratePassphrase(PassphraseOptions{Words: words}); !errors.Is(err, ErrWordCount) {
 			t.Errorf("GeneratePassphrase(%d words) err = %v, want ErrWordCount", words, err)
 		}
@@ -251,13 +252,14 @@ func TestGeneratePassphrase(t *testing.T) {
 		known[w] = true
 	}
 
-	plain := regexp.MustCompile(`^[a-z]+$`)
+	plain := regexp.MustCompile(`^[a-z-]+$`)
 	for words := MinWords; words <= MaxWords; words++ {
-		phrase, err := GeneratePassphrase(PassphraseOptions{Words: words})
+		// A separator that no word holds keeps the split exact.
+		phrase, err := GeneratePassphrase(PassphraseOptions{Words: words, Separator: "|"})
 		if err != nil {
 			t.Fatalf("GeneratePassphrase(%d): %v", words, err)
 		}
-		parts := strings.Split(phrase, DefaultSeparator)
+		parts := strings.Split(phrase, "|")
 		if len(parts) != words {
 			t.Fatalf("passphrase %q has %d words, want %d", phrase, len(parts), words)
 		}
@@ -268,8 +270,8 @@ func TestGeneratePassphrase(t *testing.T) {
 		}
 	}
 
-	numbered := regexp.MustCompile(`^([A-Z][a-z]+)(\d{1,2})?$`)
-	for _, sep := range []string{"-", "_", ".", " ", "·", "::"} {
+	numbered := regexp.MustCompile(`^([A-Z][a-z]+(?:-[a-z]+)?)(\d{1,2})?$`)
+	for _, sep := range []string{"_", ".", " ", "·", "::", "|"} {
 		for range 50 {
 			phrase, err := GeneratePassphrase(PassphraseOptions{Words: DefaultWords, Separator: sep, Capitalize: true, IncludeNumber: true})
 			if err != nil {
@@ -300,7 +302,7 @@ func TestGeneratePassphrase(t *testing.T) {
 }
 
 func TestEstimatePassphraseEntropy(t *testing.T) {
-	perWord := math.Log2(2858)
+	perWord := math.Log2(7776)
 	for words := MinWords; words <= MaxWords; words++ {
 		plain, err := EstimatePassphraseEntropy(PassphraseOptions{Words: words, Separator: " ", Capitalize: true})
 		if err != nil {
@@ -320,11 +322,11 @@ func TestEstimatePassphraseEntropy(t *testing.T) {
 
 	// The figures the interface shows for its defaults.
 	def, _ := EstimatePassphraseEntropy(PassphraseOptions{Words: DefaultWords})
-	if math.Round(def.Bits*10)/10 != 68.9 || def.Strength != StrengthGood {
-		t.Errorf("default passphrase = %+v, want 68.9 bits (Good)", def)
+	if math.Round(def.Bits*10)/10 != 77.5 || def.Strength != StrengthStrong {
+		t.Errorf("default passphrase = %+v, want 77.5 bits (Strong)", def)
 	}
 	shortest, _ := EstimatePassphraseEntropy(PassphraseOptions{Words: MinWords})
-	if math.Round(shortest.Bits*10)/10 != 57.4 || shortest.Strength != StrengthGood {
-		t.Errorf("shortest passphrase = %+v, want 57.4 bits (Good)", shortest)
+	if math.Round(shortest.Bits*10)/10 != 51.7 || shortest.Strength != StrengthGood {
+		t.Errorf("shortest passphrase = %+v, want 51.7 bits (Good)", shortest)
 	}
 }

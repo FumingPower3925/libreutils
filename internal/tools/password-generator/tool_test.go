@@ -77,7 +77,7 @@ func TestScriptMatchesEngine(t *testing.T) {
 
 	request := map[string]any{
 		"wordlist": password.WordlistText(), "passwords": passwords, "passphrases": passphrases,
-		"strengths": strengths, "samples": 12, "bounds": []int{1, 2, 3, 100, 2858},
+		"strengths": strengths, "samples": 12, "bounds": []int{1, 2, 3, 100, 7776},
 	}
 	var got struct {
 		Charsets         map[string]string
@@ -189,6 +189,11 @@ func TestScriptMatchesEngine(t *testing.T) {
 			separator = password.DefaultSeparator
 		}
 		for _, sample := range *result.Samples.Value {
+			if separator == "-" && strings.ContainsAny(strings.ToLower(sample), "-") && hyphenated(sample, js.Words) {
+				// EFF's list holds four words with a hyphen of their own, which the
+				// default separator cannot tell apart; the other samples cover the rest.
+				continue
+			}
 			parts := strings.Split(sample, separator)
 			if len(parts) != js.Words {
 				t.Errorf("%+v: %q has %d parts", js, sample, len(parts))
@@ -226,7 +231,7 @@ func TestScriptMatchesEngine(t *testing.T) {
 	}
 
 	// randomIndex stays inside its bound and reaches both ends of it.
-	for i, bound := range []int{1, 2, 3, 100, 2858} {
+	for i, bound := range []int{1, 2, 3, 100, 7776} {
 		seen := map[int]bool{}
 		for _, v := range got.Indexes[i] {
 			if v < 0 || v >= bound {
@@ -245,4 +250,16 @@ func quote(s *string) string {
 		return "no error"
 	}
 	return strconv.Quote(*s)
+}
+
+// hyphenated reports whether a sample drawn with the "-" separator holds one
+// of the four hyphenated words of the EFF list, so that splitting it on the
+// separator would not give back the words.
+func hyphenated(sample string, words int) bool {
+	for _, w := range []string{"drop-down", "felt-tip", "t-shirt", "yo-yo"} {
+		if strings.Contains(strings.ToLower(sample), w) {
+			return true
+		}
+	}
+	return false
 }

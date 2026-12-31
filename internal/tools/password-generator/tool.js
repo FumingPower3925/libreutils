@@ -12,7 +12,7 @@ export const CHARSETS = {
   symbols: '!@#$%^&*()-_=+[]{}|;:,.<>?',
 };
 export const AMBIGUOUS = 'Il1O0';
-export const LIMITS = { minLength: 4, maxLength: 256, minWords: 5, maxWords: 12, maxSeparatorBytes: 8, numberRange: 100 };
+export const LIMITS = { minLength: 4, maxLength: 256, minWords: 4, maxWords: 12, maxSeparatorBytes: 8, numberRange: 100 };
 export const DEFAULT_SEPARATOR = '-';
 
 function fail(message) {

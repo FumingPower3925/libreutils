@@ -243,10 +243,10 @@ func TestPasswordGenerator(t *testing.T) {
 	for word := range strings.FieldsSeq(password.WordlistText()) {
 		words[word] = true
 	}
-	if len(words) != 2858 || password.WordCount() != 2858 {
+	if len(words) != 7776 || password.WordCount() != 7776 {
 		t.Fatalf("the word list has %d words", len(words))
 	}
-	perWord := math.Log2(2858)
+	perWord := math.Log2(7776)
 	// check sets a checkbox, by clicking it if it is not as wanted.
 	check := func(selector string, want bool) {
 		var checked bool
@@ -257,8 +257,8 @@ func TestPasswordGenerator(t *testing.T) {
 	}
 	// phrase returns the words on screen, and how many carry a number.
 	phrase := func() (drawn []string, numbered int) {
-		p.wait("a passphrase", `() => document.getElementById('pw-output').value.includes('-')`)
-		drawn = strings.Split(p.value("#pw-output"), "-")
+		p.wait("a passphrase", `() => document.getElementById('pw-output').value.includes('|')`)
+		drawn = strings.Split(p.value("#pw-output"), "|")
 		for i, word := range drawn {
 			bare := strings.TrimRight(word, "0123456789")
 			if bare != word {
@@ -282,12 +282,15 @@ func TestPasswordGenerator(t *testing.T) {
 	}
 
 	p.click("#pw-tab-passphrase-tab")
-	p.wait("a passphrase", `() => document.getElementById('pw-output').value.includes('-')`)
+	// EFF's list has hyphenated compounds, so a separator no word holds
+	// keeps the words countable.
+	p.set("#pp-separator", "|")
+	p.wait("a passphrase", `() => document.getElementById('pw-output').value.includes('|')`)
 	if got := p.value("#pp-words"); got != "6" || password.DefaultWords != 6 {
 		t.Errorf("the page starts with %s words, want 6", got)
 	}
 
-	// Words alone: six of them, each worth log2(2858) bits.
+	// Words alone: six of them, each worth log2(7776) bits.
 	check("#pp-number", false)
 	check("#pp-capitalize", false)
 	drawn, numbered := phrase()
@@ -311,13 +314,13 @@ func TestPasswordGenerator(t *testing.T) {
 	}
 
 	check("#pp-number", false)
-	p.set("#pp-words", "5")
+	p.set("#pp-words", "4")
 	drawn, numbered = phrase()
-	if len(drawn) != 5 || numbered != 0 {
-		t.Errorf("five words: %q, %d with a number", drawn, numbered)
+	if len(drawn) != 4 || numbered != 0 {
+		t.Errorf("four words: %q, %d with a number", drawn, numbered)
 	}
-	if got, want := p.text("#pw-meter"), meter(5*perWord); got != want {
-		t.Errorf("passphrase meter for five words %q, want %q", got, want)
+	if got, want := p.text("#pw-meter"), meter(4*perWord); got != want {
+		t.Errorf("passphrase meter for four words %q, want %q", got, want)
 	}
 	p.set("#pp-words", "12")
 	if drawn, _ = phrase(); len(drawn) != 12 {
@@ -327,14 +330,14 @@ func TestPasswordGenerator(t *testing.T) {
 		t.Errorf("passphrase meter for twelve words %q, want %q", got, want)
 	}
 
-	// Fewer than five words would be too easy to guess: refused, and
+	// Fewer than four words would be too easy to guess: refused, and
 	// nothing is shown as if it were a passphrase.
-	p.set("#pp-words", "4")
-	if message, kind := p.status("#pw-status"); kind != "error" || !strings.Contains(message, "between 5 and 12 words") {
-		t.Errorf("four words: status %q (%s)", message, kind)
+	p.set("#pp-words", "3")
+	if message, kind := p.status("#pw-status"); kind != "error" || !strings.Contains(message, "between 4 and 12 words") {
+		t.Errorf("three words: status %q (%s)", message, kind)
 	}
 	if p.value("#pw-output") != "" || p.text("#pw-meter") != "–" {
-		t.Errorf("four words: output %q, meter %q", p.value("#pw-output"), p.text("#pw-meter"))
+		t.Errorf("three words: output %q, meter %q", p.value("#pw-output"), p.text("#pw-meter"))
 	}
 }
 

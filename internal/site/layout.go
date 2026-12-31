@@ -177,7 +177,7 @@ func siteFooter() g.Node {
 		h.Div(h.Class("footer-inner"),
 			h.Div(h.Class("footer-brand"),
 				h.P(h.Class("footer-name"), g.Text(Name)),
-				h.P(h.Class("footer-note"), g.Text("Free software under the AGPL-3.0. Every tool runs on your device; nothing you give it is sent anywhere.")),
+				h.P(h.Class("footer-note"), g.Text("Free software under the "), h.A(h.Href("https://www.gnu.org/licenses/agpl-3.0.en.html"), h.Rel("noopener noreferrer"), g.Text("AGPL-3.0")), g.Text(". Every tool runs on your device; nothing you give it is sent anywhere.")),
 			),
 			h.Nav(h.Class("footer-links"), h.Aria("label", "Footer"),
 				h.A(h.Href("/"), g.Text("All tools")),
