@@ -158,9 +158,9 @@ func (a Args) at(i int) (js.Value, error) {
 	return a.values[i], nil
 }
 
-// Bytes copies argument i, which must be a Uint8Array of at most max bytes,
+// Bytes copies argument i, which must be a Uint8Array of at most limit bytes,
 // into Go memory. The limit is checked before anything is allocated.
-func (a Args) Bytes(i int, max int) ([]byte, error) {
+func (a Args) Bytes(i, limit int) ([]byte, error) {
 	v, err := a.at(i)
 	if err != nil {
 		return nil, err
@@ -169,8 +169,8 @@ func (a Args) Bytes(i int, max int) ([]byte, error) {
 		return nil, fmt.Errorf("argument %d must be a Uint8Array", i+1)
 	}
 	n := v.Get("byteLength").Int()
-	if n > max {
-		return nil, fmt.Errorf("%w: the input is %d bytes; the limit is %d bytes", ErrTooLarge, n, max)
+	if n > limit {
+		return nil, fmt.Errorf("%w: the input is %d bytes; the limit is %d bytes", ErrTooLarge, n, limit)
 	}
 	buf := make([]byte, n)
 	js.CopyBytesToGo(buf, v)

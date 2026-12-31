@@ -44,18 +44,28 @@ Some Go packages are reference implementations rather than what the browser runs
 
 You need Go 1.27.5 or newer. Node.js and a Chromium or Chrome are only used by some tests, which are skipped without them.
 
+Build and test tasks live in `magefiles/` using [Mage](https://magefile.org/). Run them with `mage <target>`, or with zero install via `go tool -modfile=magefiles/go.mod mage <target>`:
+
 ```bash
-make build     # go run ./cmd/build -out dist
-make serve     # build, then serve dist/ at http://127.0.0.1:8080
+mage build     # go run ./cmd/build -out dist (default target)
+mage serve     # build, then serve dist/ at http://127.0.0.1:8080
 ```
 
 The local server behaves like the hosting: it applies `dist/_headers`, serves clean addresses and answers unknown ones with the 404 page.
 
 ```bash
-make test       # unit tests, with the race detector
-make test-wasm  # the same engines compiled to WebAssembly, run by Node.js
-make e2e        # the built site in a headless Chromium or Chrome
-make check      # everything the continuous integration checks, except fuzzing
+mage test       # unit tests, with the race detector
+mage testWasm   # the same engines compiled to WebAssembly, run by Node.js
+mage e2e        # build dist/ and test the site in a headless Chromium or Chrome
+mage lint       # golangci-lint across host, WebAssembly, e2e and magefiles
+mage check      # formatting, fix, vet, unit tests, WebAssembly tests and module checks
+```
+
+Without a global `mage` binary, invoke any target through Go's tool runner:
+
+```bash
+go tool -modfile=magefiles/go.mod mage -l
+go tool -modfile=magefiles/go.mod mage check
 ```
 
 `cmd/build` accepts:
@@ -107,7 +117,8 @@ libreutils/
 │   ├── password/            # Passwords, passphrases and their entropy
 │   └── textencode/          # Text encodings
 ├── e2e/                     # End-to-end tests in a headless browser, standard library only
-├── Makefile
+├── magefiles/               # Build, test, lint and check targets (isolated go.mod)
+├── .golangci.yml            # Linter configuration
 ├── go.mod                   # One dependency: maragu.dev/gomponents
 └── LICENSE                  # AGPL-3.0
 ```

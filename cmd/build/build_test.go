@@ -531,7 +531,8 @@ func TestServe(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the server did not stop when asked")
 	}
-	if _, err := http.Get(base); err == nil {
+	if res, err := http.Get(base); err == nil {
+		res.Body.Close()
 		t.Error("the server still answers after it was stopped")
 	}
 }

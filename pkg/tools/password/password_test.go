@@ -282,7 +282,7 @@ func TestGeneratePassphrase(t *testing.T) {
 			numbers := 0
 			for _, p := range parts {
 				m := numbered.FindStringSubmatch(p)
-				if m == nil || !known[strings.ToLower(m[1])] {
+				if len(m) < 3 || !known[strings.ToLower(m[1])] {
 					t.Fatalf("part %q of %q is not a capitalised list word with an optional number", p, phrase)
 				}
 				if m[2] != "" {

@@ -1,0 +1,92 @@
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  default: none
+  enable:
+    - bodyclose
+    - errcheck
+    - errorlint
+    - gocritic
+    - gosec
+    - govet
+    - ineffassign
+    - misspell
+    - modernize
+    - nilerr
+    - noctx
+    - staticcheck
+    - unconvert
+    - unparam
+    - unused
+  settings:
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment
+        - shadow
+    errcheck:
+      check-type-assertions: true
+      check-blank: false
+    gocritic:
+      enabled-tags:
+        - diagnostic
+        - performance
+        - style
+      disabled-checks:
+        - appendCombine
+        - hugeParam
+        - initClause
+        - mapKey
+        - rangeValCopy
+        - regexpSimplify
+        - unnamedResult
+    gosec:
+      excludes:
+        - G104 # covered by errcheck
+        - G115 # bounds-checked integer conversions in binary parsers and image math
+        - G602 # false positives on guarded slice index expressions
+  exclusions:
+    generated: lax
+    presets:
+      - std-error-handling
+    rules:
+      - path: _test\.go
+        linters:
+          - errcheck
+          - gosec
+          - noctx
+          - unparam
+      # Checksum Generator intentionally offers MD5 and SHA-1 for file verification.
+      - path: pkg/tools/checksum/checksum\.go
+        linters:
+          - gosec
+        text: "G401|G501|G505"
+      # Static site output must be world-readable (0755/0644) for static hosts.
+      - path: cmd/build/output\.go
+        linters:
+          - gosec
+        text: "G301|G302|G306"
+      # Build tool invokes the Go toolchain and reads compiled WebAssembly from a temp file.
+      - path: cmd/build/wasm\.go
+        linters:
+          - gosec
+        text: "G204|G304"
+      # Test helper invokes Node.js on repository browser scripts.
+      - path: internal/jstest/jstest\.go
+        linters:
+          - gosec
+        text: "G204"
+      # Mage build targets invoke toolchain commands.
+      - path: magefiles/magefile\.go
+        linters:
+          - gosec
+        text: "G204|G702"
+      # Test intentionally writes to a nil map to verify panic recovery.
+      - path: internal/wasmrt/wasmrt_test\.go
+        linters:
+          - govet
+          - staticcheck
+        text: "nilness|SA5000"

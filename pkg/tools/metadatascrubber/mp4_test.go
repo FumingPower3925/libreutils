@@ -63,7 +63,7 @@ func mp4Track(handler, format string, chunkOffset uint32, extra ...[]byte) []byt
 
 const mp4XMPUUID = "be7acfcb97a942e89c71999491e3afac"
 
-func mp4UUID(id string, payload string) []byte {
+func mp4UUID(id, payload string) []byte {
 	raw, err := hex.DecodeString(id)
 	if err != nil || len(raw) != 16 {
 		panic("bad uuid in test")
@@ -156,7 +156,7 @@ func TestScrubMP4BoxSizes(t *testing.T) {
 	mustNotLeak(t, out, "secret")
 
 	// Zero bytes after the last box are padding; anything else is reported.
-	out, rep = mustScrub(t, append(bytes.Join([][]byte{ftyp, moov}, nil), 0, 0, 0))
+	_, rep = mustScrub(t, append(bytes.Join([][]byte{ftyp, moov}, nil), 0, 0, 0))
 	if !rep.Complete {
 		t.Errorf("zero padding after the last box must not warn: %q", rep.Warnings)
 	}

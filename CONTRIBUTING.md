@@ -8,23 +8,36 @@
 
 ## Getting started
 
+Tasks live in `magefiles/`. Run them with `mage <target>`, or without installing Mage globally via `go tool -modfile=magefiles/go.mod mage <target>`:
+
 ```bash
 git clone https://github.com/FumingPower3925/libreutils.git
 cd libreutils
-make serve   # builds the site and serves it at http://127.0.0.1:8080
-make check   # everything the continuous integration checks, except fuzzing
+mage serve   # builds the site and serves it at http://127.0.0.1:8080
+mage check   # formatting, fix, vet, unit tests, WebAssembly tests and module checks
 ```
 
-The individual checks:
+Zero-install form:
+
+```bash
+go tool -modfile=magefiles/go.mod mage -l
+go tool -modfile=magefiles/go.mod mage check
+```
+
+The individual targets:
 
 | Command | What it runs |
 |---------|--------------|
-| `make test` | `go test -race -count=1 -shuffle=on ./...` |
-| `make test-wasm` | The engines and the WebAssembly modules, compiled to WebAssembly and run by Node.js |
-| `make e2e` | The built site in a headless browser: every page, every tool, offline use and updates |
-| `make vet` | `go vet` for the host, for WebAssembly and for the end-to-end tests |
-| `make fix` | `go fix -diff`, which fails where the code could use a newer Go idiom |
-| `make fuzz` | Each fuzz target for 15 seconds (`FUZZTIME=1m make fuzz` for longer) |
+| `mage build` | Builds the WebAssembly modules and writes the static site to `dist/` (default target) |
+| `mage test` | `go test -race -count=1 -shuffle=on ./...` |
+| `mage testWasm` | The engines and the WebAssembly modules, compiled to WebAssembly and run by Node.js |
+| `mage e2e` | Builds `dist/` and tests it in a headless browser: every page, every tool, offline use and updates |
+| `mage vet` | `go vet` for the host, WebAssembly, end-to-end tests and `magefiles/` |
+| `mage fix` | `go fix -diff`, which fails where the code could use a newer Go idiom |
+| `mage fmt` | Checks that every Go file is formatted with `gofmt` |
+| `mage lint` | `golangci-lint` across host, WebAssembly, end-to-end tests and `magefiles/` |
+| `mage fuzz` | Each fuzz target for 15 seconds (`FUZZTIME=1m mage fuzz` for longer) |
+| `mage clean` | Removes `dist/` |
 
 ## Rules of the house
 
@@ -53,7 +66,7 @@ The pages, the catalog, the sitemap, the service worker and the build pick the t
 
 ## Pull requests
 
-- Run `make check` first.
+- Run `mage check` (or `go tool -modfile=magefiles/go.mod mage check`) and `mage lint` first.
 - Commit messages follow the form `type: summary`, such as `fix: reject truncated PNG chunks`.
 - Changes to what a tool writes, such as the `LUE1` format, need a test that reads files written by the released version.
 

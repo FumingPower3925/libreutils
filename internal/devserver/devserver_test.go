@@ -69,7 +69,7 @@ func site(t *testing.T) (*Handler, string) {
 }
 
 func request(handler http.Handler, method, target string, header ...string) *http.Response {
-	req := httptest.NewRequest(method, "http://example.test/", nil)
+	req := httptest.NewRequest(method, "http://example.test/", http.NoBody)
 	// The path is set directly so that odd ones reach the handler as written.
 	req.URL.Path, req.URL.RawQuery, _ = strings.Cut(target, "?")
 	req.URL.RawPath = ""
@@ -139,6 +139,7 @@ func TestAddresses(t *testing.T) {
 	} {
 		res := request(handler, http.MethodGet, tc.target)
 		text := body(t, res)
+		res.Body.Close()
 		if res.StatusCode != tc.status {
 			t.Errorf("GET %q: status %d, want %d", tc.target, res.StatusCode, tc.status)
 			continue
@@ -165,13 +166,16 @@ func TestMethods(t *testing.T) {
 	handler, _ := site(t)
 	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch, http.MethodOptions, "PROPFIND"} {
 		res := request(handler, method, "/")
+		res.Body.Close()
 		if res.StatusCode != http.StatusMethodNotAllowed || res.Header.Get("Allow") != "GET, HEAD" {
 			t.Errorf("%s: status %d, Allow %q", method, res.StatusCode, res.Header.Get("Allow"))
 		}
 	}
 	for _, target := range []string{"/", "/nope"} {
 		res := request(handler, http.MethodHead, target)
-		if text := body(t, res); text != "" {
+		text := body(t, res)
+		res.Body.Close()
+		if text != "" {
 			t.Errorf("HEAD %s returned a body: %q", target, text)
 		}
 		if res.Header.Get("Content-Length") == "" || res.Header.Get("Content-Type") == "" {
@@ -197,6 +201,7 @@ func TestHeadersAreApplied(t *testing.T) {
 		{"/about", "", true}, // also on a redirect
 	} {
 		res := request(handler, http.MethodGet, tc.target)
+		res.Body.Close()
 		if got := res.Header.Get("Cache-Control"); got != tc.cacheControl {
 			t.Errorf("%s: Cache-Control %q, want %q", tc.target, got, tc.cacheControl)
 		}
@@ -212,11 +217,14 @@ func TestHeadersAreApplied(t *testing.T) {
 func TestRevalidation(t *testing.T) {
 	handler, dir := site(t)
 	first := request(handler, http.MethodGet, "/sw.js")
+	first.Body.Close()
 	tag := first.Header.Get("ETag")
 	if tag == "" {
 		t.Fatal("no ETag")
 	}
-	if again := request(handler, http.MethodGet, "/sw.js", "If-None-Match", tag); again.StatusCode != http.StatusNotModified {
+	again := request(handler, http.MethodGet, "/sw.js", "If-None-Match", tag)
+	again.Body.Close()
+	if again.StatusCode != http.StatusNotModified {
 		t.Errorf("an unchanged file was sent again: status %d", again.StatusCode)
 	}
 	// The file is read on every request, so a rebuilt site is served at once.
@@ -224,11 +232,15 @@ func TestRevalidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	changed := request(handler, http.MethodGet, "/sw.js", "If-None-Match", tag)
-	if changed.StatusCode != http.StatusOK || body(t, changed) != "// new" || changed.Header.Get("ETag") == tag {
+	changedBody := body(t, changed)
+	changed.Body.Close()
+	if changed.StatusCode != http.StatusOK || changedBody != "// new" || changed.Header.Get("ETag") == tag {
 		t.Errorf("a changed file was not sent: status %d", changed.StatusCode)
 	}
 	partial := request(handler, http.MethodGet, "/assets/app.1234abcd.js", "Range", "bytes=0-5")
-	if partial.StatusCode != http.StatusPartialContent || body(t, partial) != "export" {
+	partialBody := body(t, partial)
+	partial.Body.Close()
+	if partial.StatusCode != http.StatusPartialContent || partialBody != "export" {
 		t.Errorf("range request: status %d", partial.StatusCode)
 	}
 }
@@ -247,7 +259,9 @@ func TestLinksOutOfTheDirectoryAreNotFollowed(t *testing.T) {
 	}
 	for _, target := range []string{"/leak.txt", "/leakdir/secret.txt", "/leakdir/"} {
 		res := request(handler, http.MethodGet, target)
-		if text := body(t, res); res.StatusCode != http.StatusNotFound || strings.Contains(text, "top secret") {
+		text := body(t, res)
+		res.Body.Close()
+		if res.StatusCode != http.StatusNotFound || strings.Contains(text, "top secret") {
 			t.Errorf("GET %s: status %d, body %q", target, res.StatusCode, text)
 		}
 	}
@@ -263,12 +277,16 @@ func TestWithoutHeadersOrNotFoundPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer handler.Close()
-	if res := request(handler, http.MethodGet, "/"); res.StatusCode != 200 || body(t, res) != "home" {
+	res := request(handler, http.MethodGet, "/")
+	if res.StatusCode != 200 || body(t, res) != "home" {
 		t.Errorf("status %d", res.StatusCode)
 	}
-	if res := request(handler, http.MethodGet, "/nope"); res.StatusCode != 404 || !strings.Contains(body(t, res), "404") {
+	res.Body.Close()
+	res = request(handler, http.MethodGet, "/nope")
+	if res.StatusCode != 404 || !strings.Contains(body(t, res), "404") {
 		t.Errorf("status %d", res.StatusCode)
 	}
+	res.Body.Close()
 
 	if _, err := New(filepath.Join(dir, "missing")); err == nil {
 		t.Error("New accepted a directory that does not exist")
@@ -287,7 +305,10 @@ func TestParseHeaders(t *testing.T) {
 		"pattern without slash": "assets/*\n  X-A: 1\n",
 		"two wildcards":         "/*/x/*\n  X-A: 1\n",
 		"placeholder":           "/tools/:slug\n  X-A: 1\n",
-		"full address":          "https://example.org/*\n  X-A: 1\n",
+		"unsupported scheme":    "ftp://example.org/*\n  X-A: 1\n",
+		"url without path":      "https://example.org\n  X-A: 1\n",
+		"url bad host":          "https://*.pages.dev/*\n  X-A: 1\n",
+		"url empty placeholder": "https://:.pages.dev/*\n  X-A: 1\n",
 		"no colon":              "/*\n  X-A 1\n",
 		"no value":              "/*\n  X-A:\n",
 		"bad name":              "/*\n  X A: 1\n",
@@ -298,7 +319,7 @@ func TestParseHeaders(t *testing.T) {
 		}
 	}
 
-	headers, err := ParseHeaders([]byte("/*\n  X-A: one\n\n/x/*\n\tX-A: two\n  X-B: b\n/x/y\n  ! X-B\n/*.js\n  X-JS: yes\n"))
+	headers, err := ParseHeaders([]byte("/*\n  X-A: one\n\n/x/*\n\tX-A: two\n  X-B: b\n/x/y\n  ! X-B\n/*.js\n  X-JS: yes\nhttps://:project.pages.dev/*\n  X-Robots-Tag: noindex\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,6 +334,9 @@ func TestParseHeaders(t *testing.T) {
 		headers.Apply(target, got)
 		if got.Get("X-A") != want[0] || got.Get("X-B") != want[1] || got.Get("X-JS") != want[2] {
 			t.Errorf("%s: %v, want %v", target, got, want)
+		}
+		if got.Get("X-Robots-Tag") != "" {
+			t.Errorf("%s: host-scoped rule leaked into local response: %q", target, got.Get("X-Robots-Tag"))
 		}
 	}
 	var none *Headers

@@ -23,17 +23,17 @@ jobs:
       # Without Node.js the tests of the browser scripts would be skipped.
       LU_REQUIRE_NODE: "1"
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
 
       # Node.js only runs tests: the WebAssembly builds of the Go tests, and
       # the browser scripts. Nothing is installed from npm.
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           package-manager-cache: false
@@ -51,6 +51,8 @@ jobs:
         run: |
           go mod verify
           go mod tidy -diff
+          go -C magefiles mod verify
+          go -C magefiles mod tidy -diff
           modules="$(go list -m -f '{{if not .Main}}{{.Path}}{{end}}' all)"
           if [ "$modules" != "maragu.dev/gomponents" ]; then
             echo "The only dependency is maragu.dev/gomponents, which has none of its own. Found:"
@@ -67,12 +69,27 @@ jobs:
           go vet ./...
           GOOS=js GOARCH=wasm go vet ./cmd/wasm/... ./internal/wasmrt/... ./pkg/tools/...
           go vet -tags=e2e ./e2e
+          go -C magefiles vet -tags=mage ./...
 
       - name: Fix
         run: |
           go fix -diff ./...
           GOOS=js GOARCH=wasm go fix -diff ./cmd/wasm/... ./internal/wasmrt/... ./pkg/tools/...
           go fix -diff -tags=e2e ./e2e
+          go -C magefiles fix -diff -tags=mage ./...
+
+      - name: Install golangci-lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.16.0
+          install-only: true
+
+      - name: Lint
+        run: |
+          golangci-lint run ./...
+          GOOS=js GOARCH=wasm golangci-lint run ./cmd/wasm/... ./internal/wasmrt/... ./pkg/tools/...
+          golangci-lint run --build-tags=e2e ./e2e/...
+          (cd magefiles && golangci-lint run --build-tags=mage ./...)
 
       - name: Tests
         run: go test -race -count=1 -shuffle=on ./...
@@ -96,11 +113,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
 

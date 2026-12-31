@@ -183,7 +183,7 @@ func TestToJS(t *testing.T) {
 		// Object keys have no fixed order in Go; compare through a second
 		// round of parsing for the one case with two keys.
 		got := stringify(v)
-		if got != want && !(strings.Contains(want, "nested") && got == `{"nested":{"k":1},"list":[]}`) {
+		if got != want && (!strings.Contains(want, "nested") || got != `{"nested":{"k":1},"list":[]}`) {
 			t.Errorf("ToJS(%#v) = %s, want %s", v, got, want)
 		}
 	}

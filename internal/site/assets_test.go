@@ -462,7 +462,7 @@ func TestServiceWorkerIsStampedOnce(t *testing.T) {
 	changed := testOptions()
 	changed.SiteURL = "https://other.example" // only the pages change
 	other := string(generate(t, changed)["sw.js"])
-	if otherVersion := regexp.MustCompile(`const VERSION = '([0-9a-f]{16})';`).FindStringSubmatch(other); otherVersion == nil || otherVersion[1] == version[1] {
+	if otherVersion := regexp.MustCompile(`const VERSION = '([0-9a-f]{16})';`).FindStringSubmatch(other); len(otherVersion) < 2 || otherVersion[1] == version[1] {
 		t.Error("the version did not change although the pages did")
 	}
 
@@ -629,7 +629,7 @@ func TestServiceWorkerBehaviour(t *testing.T) {
 	for i, scenario := range scenarios {
 		byName[scenario.name] = outcomes[i]
 	}
-	has := func(list []string, item string) bool { return slices.Contains(list, item) }
+	has := slices.Contains[[]string, string]
 
 	// Installation saves every file, asking the server each time, and does
 	// not take over on its own.

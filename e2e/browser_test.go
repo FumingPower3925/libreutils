@@ -354,7 +354,7 @@ func (b *browser) evaluate(session, expression string, result any) error {
 	if err != nil {
 		for _, gone := range []string{"context was destroyed", "Cannot find context", "Inspected target navigated", "Promise was collected"} {
 			if strings.Contains(err.Error(), gone) {
-				return fmt.Errorf("%w: %v", errNavigating, err)
+				return fmt.Errorf("%w: %w", errNavigating, err)
 			}
 		}
 		return err

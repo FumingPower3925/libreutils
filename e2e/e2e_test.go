@@ -87,7 +87,7 @@ func build(dir, siteURL string) error {
 	cmd := exec.Command("go", "run", "./cmd/build", "-out", dir, "-site-url", siteURL)
 	cmd.Dir = ".."
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("building the site: %v\n%s", err, out)
+		return fmt.Errorf("building the site: %w\n%s", err, out)
 	}
 	return nil
 }
@@ -170,7 +170,7 @@ func pagePaths() []string {
 }
 
 // get fetches an address of the shared server without following redirects.
-func get(t *testing.T, path string) *http.Response {
+func get(t *testing.T, path string) (int, http.Header) {
 	t.Helper()
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	response, err := client.Get(baseURL + path)
@@ -178,7 +178,7 @@ func get(t *testing.T, path string) *http.Response {
 		t.Fatal(err)
 	}
 	response.Body.Close()
-	return response
+	return response.StatusCode, response.Header
 }
 
 // Every page loads without a single complaint from the browser: no console
@@ -259,8 +259,8 @@ func TestPagesLoadCleanly(t *testing.T) {
 		t.Errorf("the pages link to only %d addresses of the site: %v", len(links), links)
 	}
 	for link := range links {
-		if response := get(t, link); response.StatusCode != http.StatusOK {
-			t.Errorf("the link %s answers %d", link, response.StatusCode)
+		if status, _ := get(t, link); status != http.StatusOK {
+			t.Errorf("the link %s answers %d", link, status)
 		}
 	}
 
@@ -272,8 +272,8 @@ func TestPagesLoadCleanly(t *testing.T) {
 	for _, asset := range assets {
 		if strings.HasPrefix(asset, "/assets/") || strings.HasPrefix(asset, "/wasm/") {
 			hashed++
-			if got := get(t, asset).Header.Get("Cache-Control"); got != "public, max-age=31536000, immutable" {
-				t.Errorf("%s: Cache-Control %q", asset, got)
+			if _, header := get(t, asset); header.Get("Cache-Control") != "public, max-age=31536000, immutable" {
+				t.Errorf("%s: Cache-Control %q", asset, header.Get("Cache-Control"))
 			}
 		}
 	}

@@ -71,7 +71,7 @@ func hashUpdate(a wasmrt.Args) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	hasher.Write(chunk)
+	_, _ = hasher.Write(chunk)
 	return wasmrt.Object{"size": hasher.Size()}, nil
 }
 
