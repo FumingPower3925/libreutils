@@ -3801,6 +3801,157 @@ details.license > summary:hover {
   }
 }
 
+/* Text Encoder v2 ---------------------------------------------------------- */
+
+.te-toolbar {
+  align-items: flex-end;
+}
+
+.te-toolbar-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem 1rem;
+  flex: 1 1 20rem;
+  min-width: 0;
+}
+
+.te-toolbar-fields > .field {
+  flex: 0 1 18rem;
+  margin: 0;
+}
+
+.te-toolbar-opt {
+  display: flex;
+  align-items: center;
+  min-height: 2.5rem;
+}
+
+.te-toolbar-opt > .field {
+  flex: 0 1 13rem;
+  margin: 0;
+}
+
+.te-toolbar-plain {
+  margin-top: 1rem;
+  margin-bottom: 0;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.te-section {
+  min-width: 0;
+}
+
+.te-section-sep {
+  margin-top: 2rem;
+  padding-top: 1.75rem;
+  border-top: 1px solid var(--lu-border);
+}
+
+.te-preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+  margin-bottom: 1rem;
+  padding: 0.75rem;
+  border: 1px solid var(--lu-border);
+  border-radius: 3px;
+  background: var(--lu-bg-subtle);
+}
+
+.te-preview-thumb {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 4.5rem;
+  height: 4.5rem;
+  border: 1px solid var(--lu-border);
+  border-radius: 2px;
+  background: var(--lu-bg);
+  overflow: hidden;
+}
+
+.te-preview-img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.te-preview-info {
+  min-width: 0;
+  flex: 1 1 12rem;
+}
+
+.te-preview-name {
+  margin: 0 0 0.25rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--lu-text);
+  overflow-wrap: anywhere;
+}
+
+.te-preview-info > .hint {
+  margin: 0;
+}
+
+.te-compare-val {
+  word-break: break-all;
+}
+
+.te-entity-cats {
+  margin-bottom: 1rem;
+}
+
+.te-entity-wrap {
+  max-height: 34rem;
+  overflow-y: auto;
+}
+
+.te-entity-wrap thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--lu-bg-card);
+}
+
+.te-entity-glyph-cell {
+  width: 4.5rem;
+}
+
+.te-glyph-btn {
+  min-width: 2.5rem;
+  min-height: 2rem;
+  padding: 0 0.5rem;
+  border: 1px solid var(--lu-border);
+  background: var(--lu-bg-subtle);
+  color: var(--lu-text);
+  font-size: 1.0625rem;
+  line-height: 1;
+}
+
+.te-glyph-btn:hover:not(:disabled) {
+  border-color: var(--lu-border-strong);
+  background: var(--lu-bg-hover);
+}
+
+.te-copy-chip {
+  min-height: 1.875rem;
+  margin-left: -0.5rem;
+  padding: 0 0.5rem;
+  border: 1px solid transparent;
+  color: var(--lu-text);
+  font-size: 0.75rem;
+}
+
+.te-copy-chip:hover:not(:disabled) {
+  border-color: var(--lu-border);
+  background: var(--lu-bg-card);
+}
+
 @media (hover: none) {
   .search-box .kbd {
     display: none;

@@ -136,7 +136,17 @@ func (p *page) press(key string) {
 func TestTextEncoder(t *testing.T) {
 	p := newPage(t)
 	p.open(baseURL + "/tools/text-encoder/")
-	const text = `Grüße, 世界! <a href="x">1 & 2</a> 🌍 100%`
+	p.run(nil, `() => {
+		window.__copied = [];
+		Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { window.__copied.push(text); } }, configurable: true });
+	}`)
+	copied := func() []string {
+		var list []string
+		p.run(&list, `() => window.__copied`)
+		return list
+	}
+
+	const text = `Grüße, 世界! <a href="x">1 & 2</a> 🌍 100% it's (a+b)*\n`
 
 	for _, mode := range textencode.Modes() {
 		want, err := textencode.Encode(mode, text)
@@ -164,6 +174,41 @@ func TestTextEncoder(t *testing.T) {
 		}
 	}
 
+	// Base64URL padding toggle.
+	p.set("#te-mode", textencode.ModeBase64URL)
+	if !p.visible("#te-opt-b64url") {
+		t.Error("Base64URL padding toggle should be visible in base64url mode")
+	}
+	p.fill("#te-input", "Hello, World!")
+	p.click("#te-encode")
+	if got := p.value("#te-output"); got != "SGVsbG8sIFdvcmxkIQ" {
+		t.Errorf("base64url unpadded = %q", got)
+	}
+	p.click("#te-b64url-nopad")
+	p.click("#te-encode")
+	if got := p.value("#te-output"); got != "SGVsbG8sIFdvcmxkIQ==" {
+		t.Errorf("base64url padded = %q", got)
+	}
+	p.click("#te-b64url-nopad")
+
+	// HTML numeric hex and decimal styles.
+	p.set("#te-mode", textencode.ModeHTML)
+	if !p.visible("#te-opt-html") {
+		t.Error("HTML entity style selector should be visible in html mode")
+	}
+	p.fill("#te-input", `<b>— €</b>`)
+	p.set("#te-html-style", textencode.HTMLStyleHex)
+	p.click("#te-encode")
+	if got := p.value("#te-output"); got != `&#x3C;b&#x3E;&#x2014; &#x20AC;&#x3C;/b&#x3E;` {
+		t.Errorf("html hex = %q", got)
+	}
+	p.set("#te-html-style", textencode.HTMLStyleDecimal)
+	p.click("#te-encode")
+	if got := p.value("#te-output"); got != `&#60;b&#62;&#8212; &#8364;&#60;/b&#62;` {
+		t.Errorf("html decimal = %q", got)
+	}
+	p.set("#te-html-style", textencode.HTMLStyleNamed)
+
 	// Named entities come from a data file that is fetched on first use.
 	const entities = "&hearts; &amp; &copy;&nbsp;2026 &#x1F30D; &lt;b&gt; &NotANamedEntity;"
 	want, wantErr := textencode.Decode(textencode.ModeHTML, entities)
@@ -177,18 +222,123 @@ func TestTextEncoder(t *testing.T) {
 		t.Errorf("entities: the browser gives %q (%s), the Go engine %q (%v)", got, kind, want, wantErr)
 	}
 
+	// Compare all encodings expandable preview.
+	p.fill("#te-input", `it's <a+b>`)
+	p.click("#te-compare > summary")
+	p.wait("compare table", `() => document.querySelectorAll('#te-compare-body tr').length === 9`)
+	p.click("#te-compare-body tr:first-child button")
+	if list := copied(); len(list) == 0 || list[len(list)-1] != "aXQncyA8YStiPg==" {
+		t.Errorf("compare copy wrote %q", list)
+	}
+	p.click("#te-compare > summary")
+
 	// Decoding is strict: what is not an encoding is an error, not a guess,
 	// and nothing is left in the output.
-	p.set("#te-mode", textencode.ModeBase64)
-	p.fill("#te-input", "this is not base64!")
-	p.click("#te-decode")
-	if message, kind := p.status("#te-status"); kind != "error" || message == "" || p.value("#te-output") != "" {
-		t.Errorf("bad input: status %q (%s), output %q", message, kind, p.value("#te-output"))
+	for _, tc := range []struct {
+		mode  string
+		input string
+	}{
+		{textencode.ModeBase64, "this is not base64!"},
+		{textencode.ModeJSON, `bad \q escape`},
+		{textencode.ModeShell, `'unterminated`},
+		{textencode.ModeRegex, `\d+`},
+	} {
+		p.set("#te-mode", tc.mode)
+		p.fill("#te-input", tc.input)
+		p.click("#te-decode")
+		if message, kind := p.status("#te-status"); kind != "error" || message == "" || p.value("#te-output") != "" {
+			t.Errorf("%s bad input: status %q (%s), output %q", tc.mode, message, kind, p.value("#te-output"))
+		}
 	}
 	p.click("#te-clear")
 	if message, _ := p.status("#te-status"); message != "" || p.value("#te-input") != "" {
 		t.Errorf("after clearing: status %q, input %q", message, p.value("#te-input"))
 	}
+
+	// Tab 2: File ↔ Base64 / Data URI round-trip with a real PNG.
+	p.click("#te-tab-file-tab")
+	img := image.NewNRGBA(image.Rect(0, 0, 4, 4))
+	img.Set(1, 1, color.NRGBA{R: 200, G: 67, B: 38, A: 255})
+	var pngBuf bytes.Buffer
+	if err := png.Encode(&pngBuf, img); err != nil {
+		t.Fatal(err)
+	}
+	pngBytes := pngBuf.Bytes()
+	wantDataURI := textencode.EncodeDataURI("image/png", pngBytes)
+	wantRawB64 := base64.StdEncoding.EncodeToString(pngBytes)
+
+	p.choose("#te-file-drop", tempFile(t, "swatch.png", pngBytes))
+	p.wait("file data uri", `(want) => document.querySelector('#te-file-output').value === want`, wantDataURI)
+	if !p.visible("#te-file-preview-wrap") {
+		t.Error("image preview should be visible for uploaded PNG")
+	}
+	p.set("#te-file-format", "img")
+	if got := p.value("#te-file-output"); !strings.HasPrefix(got, `<img src="data:image/png;base64,`) {
+		t.Errorf("img snippet = %q", got)
+	}
+	p.set("#te-file-format", "css")
+	if got := p.value("#te-file-output"); got != `url("`+wantDataURI+`")` {
+		t.Errorf("css snippet = %q", got)
+	}
+	p.set("#te-file-format", "base64")
+	if got := p.value("#te-file-output"); got != wantRawB64 {
+		t.Errorf("raw base64 = %q", got)
+	}
+	txtName, txtData := p.download(func() { p.click("#te-file-download-txt") })
+	if txtName != "swatch.png.base64.txt" || string(txtData) != wantRawB64 {
+		t.Errorf("txt download = (%q, %d bytes)", txtName, len(txtData))
+	}
+
+	// Base64 (without header) → File: magic-byte detection finds image/png and downloads exact bytes.
+	p.fill("#te-b64file-input", wantRawB64)
+	p.wait("magic mime", `() => document.querySelector('#te-b64file-mime').textContent === 'image/png'`)
+	if src := p.text("#te-b64file-source"); src != "Magic bytes" {
+		t.Errorf("source = %q, want Magic bytes", src)
+	}
+	if !p.visible("#te-b64file-preview-wrap") {
+		t.Error("decoded PNG preview should be visible")
+	}
+	dlName, dlBytes := p.download(func() { p.click("#te-b64file-download") })
+	if dlName != "decoded.png" || !bytes.Equal(dlBytes, pngBytes) {
+		t.Errorf("decoded download = (%q, %d bytes), want (decoded.png, %d bytes)", dlName, len(dlBytes), len(pngBytes))
+	}
+
+	// Data URI with explicit MIME header.
+	p.fill("#te-b64file-input", "data:application/pdf;base64,"+base64.StdEncoding.EncodeToString([]byte("%PDF-1.7\n")))
+	p.wait("pdf mime", `() => document.querySelector('#te-b64file-mime').textContent === 'application/pdf'`)
+	if src := p.text("#te-b64file-source"); src != "Data URI header" {
+		t.Errorf("source = %q, want Data URI header", src)
+	}
+
+	// Tab 3: HTML Entity Reference search, category filter and 1-click Copy.
+	p.click("#te-tab-entities-tab")
+	p.wait("entity ref loaded", `() => document.querySelectorAll('#te-entity-body tr').length > 150`)
+	p.fill("#te-entity-search", "mdash")
+	p.wait("mdash match", `() => document.querySelectorAll('#te-entity-body tr').length === 1`)
+	p.click(`#te-entity-body tr:first-child td:nth-child(2) button`)
+	if list := copied(); len(list) == 0 || list[len(list)-1] != "&mdash;" {
+		t.Errorf("copy named entity wrote %q", list)
+	}
+	p.click(`#te-entity-body tr:first-child td:nth-child(4) button`)
+	if list := copied(); len(list) == 0 || list[len(list)-1] != "&#x2014;" {
+		t.Errorf("copy hex entity wrote %q", list)
+	}
+	p.click("#te-entity-search-clear")
+	p.wait("entities restored", `() => document.querySelectorAll('#te-entity-body tr').length > 150`)
+	p.click(`#te-entity-cats button[data-entity-cat="arrows"]`)
+	p.wait("arrows filtered", `() => document.querySelectorAll('#te-entity-body tr').length > 10 && document.querySelectorAll('#te-entity-body tr').length < 40`)
+
+	// Mobile layout: zero horizontal overflow across all three tabs.
+	p.viewport(390, 844, true)
+	for _, tab := range []string{"text", "file", "entities"} {
+		p.click("#te-tab-" + tab + "-tab")
+		var overflow float64
+		p.run(&overflow, `() => document.documentElement.scrollWidth - window.innerWidth`)
+		if overflow > 0 {
+			t.Errorf("the %s tab is %.0fpx wider than a phone", tab, overflow)
+		}
+	}
+	p.viewport(1280, 800, false)
 }
 
 // jsonNodes counts the values of a decoded document: the root, and

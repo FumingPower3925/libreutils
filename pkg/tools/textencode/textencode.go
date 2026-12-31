@@ -1,6 +1,8 @@
-// Package textencode converts text to and from common encodings: Base64,
-// URL percent-encoding, HTML entities, Unicode escapes, hexadecimal and
-// binary.
+// Package textencode converts text to and from common encodings and
+// programming-language escape formats: Base64, Base64URL, URL
+// percent-encoding, HTML entities, Unicode escapes, hexadecimal, binary,
+// JSON string literals, Go/C string literals, regex metacharacters and POSIX
+// shell arguments.
 //
 // It is the reference implementation of the Text Encoder tool. The browser
 // runs an equivalent JavaScript implementation; testdata/vectors.json holds
@@ -17,15 +19,17 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
 
-// Supported encoding modes. The identifiers are shared with the web interface.
+// Supported encoding and escape modes. The identifiers are shared with the web interface.
 const (
 	ModeBase64 = "base64"
 	// ModeBase64URL is the URL-safe alphabet of RFC 4648 section 5, written
-	// without padding.
+	// without padding by default (see Options.Base64URLPadding).
 	ModeBase64URL = "base64url"
 	// ModeURL percent-encodes like JavaScript's encodeURI: characters with a
 	// meaning in a whole URL, such as "/" and "?", are left alone.
@@ -38,7 +42,34 @@ const (
 	ModeHex     = "hex"
 	// ModeBinary writes every UTF-8 byte as eight binary digits.
 	ModeBinary = "binary"
+	// ModeJSON escapes and unescapes JSON string literal contents (RFC 8259).
+	ModeJSON = "json"
+	// ModeGoC escapes and unescapes Go / C double-quoted string literal contents.
+	ModeGoC = "goc"
+	// ModeRegex escapes and unescapes regular expression metacharacters.
+	ModeRegex = "regex"
+	// ModeShell escapes and unescapes POSIX single-quoted shell arguments.
+	ModeShell = "shell"
 )
+
+// HTML entity output styles for EncodeWithOptions when mode is ModeHTML.
+const (
+	// HTMLStyleNamed is the default minimal HTML escaping (matching html.EscapeString).
+	HTMLStyleNamed = "named"
+	// HTMLStyleHex encodes HTML syntax characters and non-ASCII runes as &#x...;.
+	HTMLStyleHex = "hex"
+	// HTMLStyleDecimal encodes HTML syntax characters and non-ASCII runes as &#...;.
+	HTMLStyleDecimal = "decimal"
+)
+
+// Options customizes encoding behavior for modes that support output variants.
+type Options struct {
+	// Base64URLPadding keeps "=" padding for ModeBase64URL when true.
+	Base64URLPadding bool
+	// HTMLStyle selects the entity format for ModeHTML: "", HTMLStyleNamed,
+	// HTMLStyleHex or HTMLStyleDecimal.
+	HTMLStyle string
+}
 
 var (
 	// ErrUnsupportedMode is returned when an unknown encoding mode is requested.
@@ -51,9 +82,22 @@ var (
 	ErrInvalidEncoding = errors.New("invalid encoded input")
 )
 
-// Modes returns all supported encoding mode identifiers in display order.
+// Modes returns all supported encoding and escape mode identifiers in display order.
 func Modes() []string {
-	return []string{ModeBase64, ModeBase64URL, ModeURL, ModeURLComponent, ModeHTML, ModeUnicode, ModeHex, ModeBinary}
+	return []string{
+		ModeBase64,
+		ModeBase64URL,
+		ModeURL,
+		ModeURLComponent,
+		ModeHTML,
+		ModeUnicode,
+		ModeHex,
+		ModeBinary,
+		ModeJSON,
+		ModeGoC,
+		ModeRegex,
+		ModeShell,
+	}
 }
 
 // Characters left unescaped by percent-encoding, as defined by ECMAScript.
@@ -62,8 +106,15 @@ const (
 	uriReserved   = ";/?:@&=+$,#"
 )
 
-// Encode encodes input according to mode. The input must be valid UTF-8.
+// Encode encodes input according to mode using default options.
+// The input must be valid UTF-8.
 func Encode(mode, input string) (string, error) {
+	return EncodeWithOptions(mode, input, Options{})
+}
+
+// EncodeWithOptions encodes input according to mode and opts.
+// The input must be valid UTF-8.
+func EncodeWithOptions(mode, input string, opts Options) (string, error) {
 	if !isMode(mode) {
 		return "", fmt.Errorf("%w: %q", ErrUnsupportedMode, mode)
 	}
@@ -74,19 +125,39 @@ func Encode(mode, input string) (string, error) {
 	case ModeBase64:
 		return base64.StdEncoding.EncodeToString([]byte(input)), nil
 	case ModeBase64URL:
+		if opts.Base64URLPadding {
+			return base64.URLEncoding.EncodeToString([]byte(input)), nil
+		}
 		return base64.RawURLEncoding.EncodeToString([]byte(input)), nil
 	case ModeURL:
 		return percentEncode(input, uriUnreserved+uriReserved), nil
 	case ModeURLComponent:
 		return percentEncode(input, uriUnreserved), nil
 	case ModeHTML:
-		return html.EscapeString(input), nil
+		switch opts.HTMLStyle {
+		case "", HTMLStyleNamed:
+			return html.EscapeString(input), nil
+		case HTMLStyleHex:
+			return encodeHTMLNumeric(input, true), nil
+		case HTMLStyleDecimal:
+			return encodeHTMLNumeric(input, false), nil
+		default:
+			return "", fmt.Errorf("%w: HTML style %q", ErrUnsupportedMode, opts.HTMLStyle)
+		}
 	case ModeUnicode:
 		return encodeUnicode(input), nil
 	case ModeHex:
 		return hex.EncodeToString([]byte(input)), nil
-	default: // ModeBinary
+	case ModeBinary:
 		return encodeBinary(input), nil
+	case ModeJSON:
+		return encodeJSON(input), nil
+	case ModeGoC:
+		return encodeGoC(input), nil
+	case ModeRegex:
+		return regexp.QuoteMeta(input), nil
+	default: // ModeShell
+		return encodeShell(input), nil
 	}
 }
 
@@ -121,14 +192,23 @@ func Decode(mode, input string) (string, error) {
 			return "", fmt.Errorf("%w: hexadecimal needs an even number of the digits 0-9 and a-f", ErrInvalidEncoding)
 		}
 		return textFromBytes(raw)
-	default: // ModeBinary
+	case ModeBinary:
 		return decodeBinary(input)
+	case ModeJSON:
+		return decodeJSON(input)
+	case ModeGoC:
+		return decodeGoC(input)
+	case ModeRegex:
+		return decodeRegex(input)
+	default: // ModeShell
+		return decodeShell(input)
 	}
 }
 
 func isMode(mode string) bool {
 	switch mode {
-	case ModeBase64, ModeBase64URL, ModeURL, ModeURLComponent, ModeHTML, ModeUnicode, ModeHex, ModeBinary:
+	case ModeBase64, ModeBase64URL, ModeURL, ModeURLComponent, ModeHTML, ModeUnicode, ModeHex, ModeBinary,
+		ModeJSON, ModeGoC, ModeRegex, ModeShell:
 		return true
 	}
 	return false
@@ -156,6 +236,14 @@ func textFromBytes(raw []byte) (string, error) {
 }
 
 func decodeBase64(input string, padded, unpadded *base64.Encoding) (string, error) {
+	raw, err := decodeBase64Bytes(input, padded, unpadded)
+	if err != nil {
+		return "", err
+	}
+	return textFromBytes(raw)
+}
+
+func decodeBase64Bytes(input string, padded, unpadded *base64.Encoding) ([]byte, error) {
 	cleaned := stripSpace(input)
 	enc := unpadded
 	if strings.HasSuffix(cleaned, "=") {
@@ -163,9 +251,9 @@ func decodeBase64(input string, padded, unpadded *base64.Encoding) (string, erro
 	}
 	raw, err := enc.DecodeString(cleaned)
 	if err != nil {
-		return "", fmt.Errorf("%w: not Base64 in this alphabet, or wrongly padded", ErrInvalidEncoding)
+		return nil, fmt.Errorf("%w: not Base64 in this alphabet, or wrongly padded", ErrInvalidEncoding)
 	}
-	return textFromBytes(raw)
+	return raw, nil
 }
 
 const upperHex = "0123456789ABCDEF"
@@ -263,6 +351,31 @@ func percentDecode(s, preserve string) (string, error) {
 		i += 3 * n
 	}
 	return b.String(), nil
+}
+
+// encodeHTMLNumeric escapes HTML syntax characters (&, <, >, ", ') and
+// non-ASCII characters (>= U+00A0; C1 controls 0x80-0x9F are left literal
+// because HTML5 remaps numeric references in that range to Windows-1252) as
+// hexadecimal (&#x...;) or decimal (&#...;) character references.
+func encodeHTMLNumeric(s string, hexStyle bool) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if r == '&' || r == '<' || r == '>' || r == '"' || r == '\'' || r >= 0xA0 {
+			if hexStyle {
+				b.WriteString("&#x")
+				b.WriteString(strings.ToUpper(strconv.FormatInt(int64(r), 16)))
+				b.WriteByte(';')
+			} else {
+				b.WriteString("&#")
+				b.WriteString(strconv.FormatInt(int64(r), 10))
+				b.WriteByte(';')
+			}
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 const lowerHex = "0123456789abcdef"
@@ -420,4 +533,392 @@ func decodeBinary(input string) (string, error) {
 		}
 	}
 	return textFromBytes(raw)
+}
+
+// --- JSON string literal (RFC 8259) ----------------------------------------
+
+func encodeJSON(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		switch r {
+		case '"':
+			b.WriteString(`\"`)
+		case '\\':
+			b.WriteString(`\\`)
+		case '\b':
+			b.WriteString(`\b`)
+		case '\f':
+			b.WriteString(`\f`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		default:
+			if r < 0x20 {
+				b.WriteString(`\u00`)
+				b.WriteByte(lowerHex[r>>4&0xF])
+				b.WriteByte(lowerHex[r&0xF])
+			} else {
+				b.WriteRune(r)
+			}
+		}
+	}
+	return b.String()
+}
+
+// decodeJSON unescapes a JSON string literal (RFC 8259). Surrounding double
+// quotes are optional; if present on both ends they are stripped first.
+// Unescaped control characters (< 0x20), unescaped quotes, unknown escapes
+// and unpaired UTF-16 surrogates are rejected.
+func decodeJSON(s string) (string, error) {
+	if s == "" {
+		return "", nil
+	}
+	body := s
+	if len(body) >= 2 && body[0] == '"' && body[len(body)-1] == '"' {
+		body = body[1 : len(body)-1]
+	}
+	var b strings.Builder
+	b.Grow(len(body))
+	for i := 0; i < len(body); {
+		c := body[i]
+		if c < 0x20 {
+			return "", fmt.Errorf("%w: unescaped control character in JSON string", ErrInvalidEncoding)
+		}
+		if c == '"' {
+			return "", fmt.Errorf("%w: unescaped quote in JSON string", ErrInvalidEncoding)
+		}
+		if c != '\\' {
+			b.WriteByte(c)
+			i++
+			continue
+		}
+		if i+1 >= len(body) {
+			return "", fmt.Errorf("%w: trailing backslash in JSON string", ErrInvalidEncoding)
+		}
+		switch body[i+1] {
+		case '"', '\\', '/':
+			b.WriteByte(body[i+1])
+			i += 2
+		case 'b':
+			b.WriteByte('\b')
+			i += 2
+		case 'f':
+			b.WriteByte('\f')
+			i += 2
+		case 'n':
+			b.WriteByte('\n')
+			i += 2
+		case 'r':
+			b.WriteByte('\r')
+			i += 2
+		case 't':
+			b.WriteByte('\t')
+			i += 2
+		case 'u':
+			r, ok := hexRun(body, i+2, 4)
+			if !ok {
+				return "", fmt.Errorf("%w: \\u in JSON string needs 4 hexadecimal digits", ErrInvalidEncoding)
+			}
+			next := i + 6
+			if r >= 0xD800 && r <= 0xDBFF {
+				low, ok := rune(0), false
+				if next+1 < len(body) && body[next] == '\\' && body[next+1] == 'u' {
+					low, ok = hexRun(body, next+2, 4)
+				}
+				if !ok || low < 0xDC00 || low > 0xDFFF {
+					return "", fmt.Errorf("%w: unpaired high surrogate in JSON string", ErrInvalidEncoding)
+				}
+				r = 0x10000 + (r-0xD800)<<10 + (low - 0xDC00)
+				next += 6
+			} else if isSurrogate(r) {
+				return "", fmt.Errorf("%w: unpaired low surrogate in JSON string", ErrInvalidEncoding)
+			}
+			b.WriteRune(r)
+			i = next
+		default:
+			return "", fmt.Errorf("%w: unknown JSON escape \\%c", ErrInvalidEncoding, body[i+1])
+		}
+	}
+	return b.String(), nil
+}
+
+// --- Go / C string literal -------------------------------------------------
+
+func encodeGoC(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		switch r {
+		case '\\':
+			b.WriteString(`\\`)
+		case '"':
+			b.WriteString(`\"`)
+		case '\a':
+			b.WriteString(`\a`)
+		case '\b':
+			b.WriteString(`\b`)
+		case '\f':
+			b.WriteString(`\f`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		case '\v':
+			b.WriteString(`\v`)
+		default:
+			switch {
+			case r < 0x20 || r == 0x7F:
+				b.WriteString(`\x`)
+				b.WriteByte(lowerHex[r>>4&0xF])
+				b.WriteByte(lowerHex[r&0xF])
+			case r >= 0x80 && r <= 0x9F:
+				b.WriteString(`\u00`)
+				b.WriteByte(lowerHex[r>>4&0xF])
+				b.WriteByte(lowerHex[r&0xF])
+			default:
+				b.WriteRune(r)
+			}
+		}
+	}
+	return b.String()
+}
+
+// decodeGoC unescapes Go / C double-quoted string literal contents. Optional
+// surrounding double quotes are stripped. Supports \a \b \f \n \r \t \v \\ \"
+// \' \? \xHH \uHHHH \UHHHHHHHH and 1-3 digit octal escapes (\0..\377).
+func decodeGoC(s string) (string, error) {
+	if s == "" {
+		return "", nil
+	}
+	body := s
+	if len(body) >= 2 && body[0] == '"' && body[len(body)-1] == '"' {
+		body = body[1 : len(body)-1]
+	}
+	out := make([]byte, 0, len(body))
+	var runeBuf [utf8.UTFMax]byte
+	for i := 0; i < len(body); {
+		c := body[i]
+		if c == '"' || c == '\n' || c == '\r' {
+			return "", fmt.Errorf("%w: unescaped quote or line break in Go/C string", ErrInvalidEncoding)
+		}
+		if c != '\\' {
+			out = append(out, c)
+			i++
+			continue
+		}
+		if i+1 >= len(body) {
+			return "", fmt.Errorf("%w: trailing backslash in Go/C string", ErrInvalidEncoding)
+		}
+		esc := body[i+1]
+		switch esc {
+		case 'a':
+			out = append(out, '\a')
+			i += 2
+		case 'b':
+			out = append(out, '\b')
+			i += 2
+		case 'f':
+			out = append(out, '\f')
+			i += 2
+		case 'n':
+			out = append(out, '\n')
+			i += 2
+		case 'r':
+			out = append(out, '\r')
+			i += 2
+		case 't':
+			out = append(out, '\t')
+			i += 2
+		case 'v':
+			out = append(out, '\v')
+			i += 2
+		case '\\', '"', '\'', '?':
+			out = append(out, esc)
+			i += 2
+		case 'x':
+			v, ok := hexRun(body, i+2, 2)
+			if !ok {
+				return "", fmt.Errorf("%w: \\x in Go/C string needs 2 hexadecimal digits", ErrInvalidEncoding)
+			}
+			out = append(out, byte(v))
+			i += 4
+		case 'u':
+			r, ok := hexRun(body, i+2, 4)
+			if !ok {
+				return "", fmt.Errorf("%w: \\u in Go/C string needs 4 hexadecimal digits", ErrInvalidEncoding)
+			}
+			if isSurrogate(r) {
+				return "", fmt.Errorf("%w: surrogate code point in Go/C string", ErrInvalidEncoding)
+			}
+			n := utf8.EncodeRune(runeBuf[:], r)
+			out = append(out, runeBuf[:n]...)
+			i += 6
+		case 'U':
+			r, ok := hexRun(body, i+2, 8)
+			if !ok {
+				return "", fmt.Errorf("%w: \\U in Go/C string needs 8 hexadecimal digits", ErrInvalidEncoding)
+			}
+			if isSurrogate(r) || r > utf8.MaxRune {
+				return "", fmt.Errorf("%w: invalid Unicode code point in Go/C string", ErrInvalidEncoding)
+			}
+			n := utf8.EncodeRune(runeBuf[:], r)
+			out = append(out, runeBuf[:n]...)
+			i += 10
+		default:
+			if esc >= '0' && esc <= '7' {
+				val := int(esc - '0')
+				j := i + 2
+				for count := 1; count < 3 && j < len(body) && body[j] >= '0' && body[j] <= '7'; count++ {
+					val = val*8 + int(body[j]-'0')
+					j++
+				}
+				if val > 0xFF {
+					return "", fmt.Errorf("%w: octal escape exceeds 255", ErrInvalidEncoding)
+				}
+				out = append(out, byte(val))
+				i = j
+				continue
+			}
+			return "", fmt.Errorf("%w: unknown Go/C escape \\%c", ErrInvalidEncoding, esc)
+		}
+	}
+	return textFromBytes(out)
+}
+
+// --- Regular expression metacharacters -------------------------------------
+
+const regexEscapable = `\.+*?()|[]{}^$/-`
+
+func decodeRegex(s string) (string, error) {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		if s[i] != '\\' {
+			b.WriteByte(s[i])
+			i++
+			continue
+		}
+		if i+1 >= len(s) {
+			return "", fmt.Errorf("%w: trailing backslash in escaped regex", ErrInvalidEncoding)
+		}
+		next := s[i+1]
+		if strings.IndexByte(regexEscapable, next) < 0 {
+			return "", fmt.Errorf("%w: \\%c is not an escaped regex metacharacter", ErrInvalidEncoding, next)
+		}
+		b.WriteByte(next)
+		i += 2
+	}
+	return b.String(), nil
+}
+
+// --- POSIX shell argument --------------------------------------------------
+
+// encodeShell encodes s as one safe POSIX shell argument using single quotes
+// and '\” / \' for embedded apostrophes.
+func encodeShell(s string) string {
+	if s == "" {
+		return "''"
+	}
+	var b strings.Builder
+	b.Grow(len(s) + 2)
+	for i := 0; i < len(s); {
+		if s[i] == '\'' {
+			b.WriteString(`\'`)
+			i++
+			continue
+		}
+		j := i
+		for j < len(s) && s[j] != '\'' {
+			j++
+		}
+		b.WriteByte('\'')
+		b.WriteString(s[i:j])
+		b.WriteByte('\'')
+		i = j
+	}
+	return b.String()
+}
+
+const shellMeta = " \t\r\n|&;<>()$`"
+
+// decodeShell unescapes one POSIX shell argument word (supporting single
+// quotes, backslash escapes and double quotes without parameter expansion).
+func decodeShell(s string) (string, error) {
+	if s == "" {
+		return "", nil
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		c := s[i]
+		switch c {
+		case '\'':
+			end := strings.IndexByte(s[i+1:], '\'')
+			if end < 0 {
+				return "", fmt.Errorf("%w: unterminated single quote in shell argument", ErrInvalidEncoding)
+			}
+			b.WriteString(s[i+1 : i+1+end])
+			i += end + 2
+		case '"':
+			i++
+			closed := false
+			for i < len(s) {
+				ch := s[i]
+				if ch == '"' {
+					i++
+					closed = true
+					break
+				}
+				if ch == '$' || ch == '`' {
+					return "", fmt.Errorf("%w: unescaped expansion character inside double quotes", ErrInvalidEncoding)
+				}
+				if ch == '\\' {
+					if i+1 >= len(s) {
+						return "", fmt.Errorf("%w: trailing backslash inside double quotes", ErrInvalidEncoding)
+					}
+					next := s[i+1]
+					switch next {
+					case '"', '\\', '$', '`':
+						b.WriteByte(next)
+					case '\n':
+						// Line continuation inside double quotes.
+					default:
+						b.WriteByte('\\')
+						b.WriteByte(next)
+					}
+					i += 2
+					continue
+				}
+				b.WriteByte(ch)
+				i++
+			}
+			if !closed {
+				return "", fmt.Errorf("%w: unterminated double quote in shell argument", ErrInvalidEncoding)
+			}
+		case '\\':
+			if i+1 >= len(s) {
+				return "", fmt.Errorf("%w: trailing backslash in shell argument", ErrInvalidEncoding)
+			}
+			if s[i+1] == '\n' {
+				i += 2
+				continue
+			}
+			r, size := utf8.DecodeRuneInString(s[i+1:])
+			b.WriteRune(r)
+			i += 1 + size
+		default:
+			if strings.IndexByte(shellMeta, c) >= 0 {
+				return "", fmt.Errorf("%w: unquoted whitespace or shell metacharacter", ErrInvalidEncoding)
+			}
+			b.WriteByte(c)
+			i++
+		}
+	}
+	return b.String(), nil
 }
