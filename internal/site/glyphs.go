@@ -32,6 +32,8 @@ var toolGlyphs = map[string]glyphPath{
 	"password-generator": {"M5 7.5v6M2.4 9l5.2 3M2.4 12l5.2-3M12 7.5v6M9.4 9l5.2 3M9.4 12l5.2-3M19 7.5v6M16.4 9l5.2 3M16.4 12l5.2-3M3 18h18"},
 	// Angle brackets around a slash.
 	"text-encoder": {"M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 4.5l-3 15"},
+	// A clock dial with ticks at the quarter hours and its hands.
+	"timestamp-converter": {"M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 3.5V5.5M20.5 12H18.5M12 20.5V18.5M3.5 12H5.5M12 8v4l3.25 1.9"},
 }
 
 // glyphPath is the d attribute of an SVG path.

@@ -49,7 +49,7 @@ Why LibreUtils exists, in claims you can check yourself rather than take on trus
 
 ## Tools
 
-Ten tools at [libreutils.org](https://libreutils.org). The runtime column says what does the work; every tool runs on the user's device.
+Eleven tools at [libreutils.org](https://libreutils.org). The runtime column says what does the work; every tool runs on the user's device.
 
 | Tool | What it does | Runtime |
 |------|--------------|---------|
@@ -63,6 +63,7 @@ Ten tools at [libreutils.org](https://libreutils.org). The runtime column says w
 | [**Metadata Scrubber**](https://libreutils.org/tools/metadata-scrubber/) | Inspects and removes location, camera, author and date metadata from 25 photo, video, audio, PDF, Office and OpenDocument formats, with an inspector for every removed value. Files are rewritten without re-encoding, and large media streams in chunks. | TinyGo WASM |
 | [**Password Generator**](https://libreutils.org/tools/password-generator/) | Random passwords and passphrases from the 7,776-word EFF Large Wordlist, drawn with the browser's CSPRNG, with the exact entropy of what was generated. | Web Crypto |
 | [**Text Encoder / Decoder**](https://libreutils.org/tools/text-encoder/) | Base64, Base64URL, URL percent-encoding, HTML entities, Unicode escapes, hexadecimal and binary text, both ways. | JavaScript |
+| [**Unix Timestamp and Time Zone Converter**](https://libreutils.org/tools/timestamp-converter/) | Converts Unix timestamps to dates and back, with the unit (seconds, milliseconds, microseconds or nanoseconds) detected from the number or chosen by hand. Reads ISO 8601, RFC 3339, SQL and RFC 2822 dates and writes every format, the relative time, day of the year and ISO week. A live clock, quick offsets (`+1d`, start of month), and a world clock that compares a moment across any IANA zone, with daylight-saving gaps and repeats resolved the same way everywhere. Zone rules come from the browser's own `Intl` data, so no time zone database ships with the page. A browser script, held to the pure-Go reference engine `pkg/tools/timestamp` by tests. | JavaScript |
 
 Tools whose runtime is only JavaScript or Web Crypto download no WebAssembly. WebAssembly modules are fetched the first time a tool needs them and run in a Web Worker, so the page stays responsive.
 
@@ -126,7 +127,7 @@ libreutils/
 │   └── jstest/                # Runs browser scripts under Node.js for Go tests
 ├── pkg/tools/                 # The engines: plain Go, no syscall/js
 │   ├── archive/  checksum/  diffcheck/  envelope/  imagecompress/
-│   └── jsonfmt/  jwttool/  metadatascrubber/  password/  textencode/
+│   └── jsonfmt/  jwttool/  metadatascrubber/  password/  textencode/  timestamp/
 ├── e2e/                       # End-to-end tests in headless Chromium, standard library only
 ├── magefiles/                 # Build, test, lint and check targets (own go.mod)
 └── docs/assets/               # README images; not part of the site build
