@@ -49,6 +49,7 @@ import (
 	"github.com/FumingPower3925/libreutils/pkg/tools/jwttool"
 	"github.com/FumingPower3925/libreutils/pkg/tools/metadatascrubber"
 	"github.com/FumingPower3925/libreutils/pkg/tools/password"
+	"github.com/FumingPower3925/libreutils/pkg/tools/regextool"
 	"github.com/FumingPower3925/libreutils/pkg/tools/textencode"
 	"github.com/FumingPower3925/libreutils/pkg/tools/urltool"
 )
@@ -3541,5 +3542,160 @@ func TestURLParser(t *testing.T) {
 	p.run(&inline, `() => document.querySelectorAll('[style]').length`)
 	if inline != 0 {
 		t.Errorf("%d elements carry a style attribute", inline)
+	}
+}
+
+func TestRegexTester(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/regex-tester/")
+	p.run(nil, `() => {
+		window.__copied = [];
+		Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { window.__copied.push(text); } }, configurable: true });
+	}`)
+	copied := func() []string {
+		var list []string
+		p.run(&list, `() => window.__copied`)
+		return list
+	}
+	pill := func() (state, label string) {
+		p.run(&state, `() => document.querySelector('#rx-validity').dataset.state`)
+		return state, p.text("#rx-validity")
+	}
+
+	// Starts empty and clean.
+	if state, label := pill(); state != "empty" || label != "Empty" {
+		t.Errorf("initial pill = %q (%s), want Empty (empty)", label, state)
+	}
+	if p.visible("#rx-snippet") {
+		t.Error("error snippet should be hidden on empty page")
+	}
+
+	// Load sample (Email address preset by default) and verify matches, groups, highlights, replace, and explain.
+	p.click("#rx-sample")
+	p.wait("email sample loaded", `() => document.querySelector('#rx-validity').dataset.state === 'valid' && document.querySelector('#rx-stat-matches').textContent === '4'`)
+
+	sample := regextool.Samples()[0]
+	wantMatch, err := regextool.Test(sample.Pattern, sample.Flags, sample.Input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRep, err := regextool.Replace(sample.Pattern, sample.Flags, sample.Input, sample.Replacement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.text("#rx-stat-groups"); got != fmt.Sprint(wantMatch.GroupCount) {
+		t.Errorf("groups stat = %q, want %d", got, wantMatch.GroupCount)
+	}
+	// Highlighted preview preserves test text verbatim and alternates match classes + capture groups.
+	var hl struct {
+		Text   string
+		MarkA  int
+		MarkB  int
+		Groups int
+	}
+	p.run(&hl, `() => ({
+		text: document.querySelector('#rx-highlight').textContent,
+		markA: document.querySelectorAll('#rx-highlight mark.rx-hl-a').length,
+		markB: document.querySelectorAll('#rx-highlight mark.rx-hl-b').length,
+		groups: document.querySelectorAll('#rx-highlight .rx-grp-1, #rx-highlight .rx-grp-2').length,
+	})`)
+	if hl.Text != sample.Input {
+		t.Errorf("highlight text differs from input")
+	}
+	if hl.MarkA != 2 || hl.MarkB != 2 || hl.Groups < 8 {
+		t.Errorf("unexpected highlight marks: %+v", hl)
+	}
+
+	// Matches panel lists all 4 matches with named groups and 1-click Copy.
+	var matchCards int
+	p.run(&matchCards, `() => document.querySelectorAll('#rx-matches .rx-match-card').length`)
+	if matchCards != 4 {
+		t.Errorf("match cards = %d, want 4", matchCards)
+	}
+	p.click(`#rx-matches button[aria-label="Copy match 1"]`)
+	if got := copied(); len(got) != 1 || got[0] != "support@libreutils.org" {
+		t.Errorf("copy match 1 wrote %q", got)
+	}
+	p.click(`#rx-matches button[aria-label="Copy group 2 (domain) of match 1"]`)
+	if got := copied(); got[len(got)-1] != "libreutils.org" {
+		t.Errorf("copy group 2 wrote %q", got[len(got)-1])
+	}
+
+	// Copy pattern button copies /pattern/flags.
+	p.click("#rx-copy-pattern")
+	if got := copied(); got[len(got)-1] != "/"+sample.Pattern+"/"+sample.Flags {
+		t.Errorf("copy pattern wrote %q", got[len(got)-1])
+	}
+
+	// Switch to Replace tab and verify replacement output matches Go engine.
+	p.click("#rx-tab-replace-tab")
+	if got := p.value("#rx-replace-output"); got != wantRep.Output {
+		t.Errorf("replace output = %q, want %q", got, wantRep.Output)
+	}
+	if got := p.text("#rx-replace-count"); got != "4 replacements" {
+		t.Errorf("replace count = %q, want 4 replacements", got)
+	}
+	p.click(`[data-copy-target="rx-replace-output"]`)
+	if got := copied(); got[len(got)-1] != wantRep.Output {
+		t.Errorf("copy replaced wrote %q", got[len(got)-1])
+	}
+
+	// Switch to Explain tab and verify structured AST tree & flag notes.
+	p.click("#rx-tab-explain-tab")
+	var expView struct {
+		Flags int
+		Nodes int
+		Text  string
+	}
+	p.run(&expView, `() => ({
+		flags: document.querySelectorAll('#rx-explain-flags .rx-flag-item').length,
+		nodes: document.querySelectorAll('#rx-explain .rx-node').length,
+		text: document.querySelector('#rx-explain').textContent,
+	})`)
+	if expView.Flags != 1 || expView.Nodes < 5 || !strings.Contains(expView.Text, `Named capturing group #1 "user"`) {
+		t.Errorf("unexpected explain tree: %+v", expView)
+	}
+
+	// Toggle flags (turn off g -> only 1 match; switch preset to log-line -> gm flags).
+	p.click("#rx-tab-matches-tab")
+	p.click("#rx-flag-g")
+	p.wait("non-global 1 match", `() => document.querySelector('#rx-stat-matches').textContent === '1'`)
+	p.set("#rx-preset", "log-line")
+	p.wait("log-line sample", `() => document.querySelector('#rx-stat-matches').textContent === '3' && document.querySelector('#rx-stat-flags').textContent === '/gm'`)
+
+	// Invalid pattern shows error callout and caret snippet cleanly.
+	p.fill("#rx-pattern", "(?<bad>[z-a]+")
+	p.wait("invalid state", `() => document.querySelector('#rx-validity').dataset.state === 'invalid'`)
+	msg, kind := p.status("#rx-status")
+	if kind != "error" || !strings.Contains(msg, "range out of order") {
+		t.Errorf("invalid regex status = %q (%s)", msg, kind)
+	}
+	if !p.visible("#rx-snippet") {
+		t.Error("expected caret error snippet for invalid regex")
+	}
+
+	// Zero-width match safety: pattern matching empty strings must terminate cleanly.
+	p.fill("#rx-pattern", "a*")
+	p.fill("#rx-input", "bb")
+	p.wait("zero-width valid", `() => document.querySelector('#rx-validity').dataset.state === 'valid' && document.querySelector('#rx-stat-matches').textContent === '3'`)
+
+	// Mobile layout has zero horizontal overflow across all three tabs.
+	p.set("#rx-preset", "iso-date")
+	p.wait("iso-date loaded", `() => document.querySelector('#rx-stat-matches').textContent === '3'`)
+	p.viewport(390, 844, true)
+	for _, tab := range []string{"matches", "replace", "explain"} {
+		p.click("#rx-tab-" + tab + "-tab")
+		var overflow float64
+		p.run(&overflow, `() => document.documentElement.scrollWidth - window.innerWidth`)
+		if overflow > 0 {
+			t.Errorf("mobile %s tab overflows by %.0fpx", tab, overflow)
+		}
+	}
+	p.viewport(1280, 800, false)
+
+	// Clear resets pattern, input, replace, and state.
+	p.click("#rx-clear")
+	if state, _ := pill(); state != "empty" || p.value("#rx-pattern") != "" || p.value("#rx-input") != "" || p.value("#rx-replace") != "" {
+		t.Errorf("clear did not reset: state=%q pattern=%q input=%q", state, p.value("#rx-pattern"), p.value("#rx-input"))
 	}
 }

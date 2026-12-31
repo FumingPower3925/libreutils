@@ -17,6 +17,7 @@ import (
 	jwtinspector "github.com/FumingPower3925/libreutils/internal/tools/jwt-inspector"
 	metadatascrubber "github.com/FumingPower3925/libreutils/internal/tools/metadata-scrubber"
 	passwordgenerator "github.com/FumingPower3925/libreutils/internal/tools/password-generator"
+	regextester "github.com/FumingPower3925/libreutils/internal/tools/regex-tester"
 	textencoder "github.com/FumingPower3925/libreutils/internal/tools/text-encoder"
 	urlparser "github.com/FumingPower3925/libreutils/internal/tools/url-parser"
 )
@@ -32,6 +33,7 @@ var All = []registry.Tool{
 	jwtinspector.Tool,
 	metadatascrubber.Tool,
 	passwordgenerator.Tool,
+	regextester.Tool,
 	textencoder.Tool,
 	urlparser.Tool,
 }
