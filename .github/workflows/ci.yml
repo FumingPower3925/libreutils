@@ -38,6 +38,17 @@ jobs:
           node-version: 24
           package-manager-cache: false
 
+      - name: Cache TinyGo
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/libreutils/tinygo-0.45.0
+            ~/.cache/tinygo
+          key: tinygo-0.45.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod') }}-go
+          restore-keys: |
+            tinygo-0.45.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod') }}-
+            tinygo-0.45.0-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Formatting
         run: |
           unformatted="$(gofmt -l .)"
@@ -100,6 +111,15 @@ jobs:
             -exec "$(go env GOROOT)/lib/wasm/go_js_wasm_exec" \
             ./pkg/tools/... ./internal/wasmrt/... ./cmd/wasm/...
 
+      - name: Tests as WebAssembly (TinyGo)
+        run: |
+          TINYGO_BIN="$(go run ./cmd/build -ensure-tinygo)"
+          if [ -z "$TINYGO_BIN" ] || [ ! -x "$TINYGO_BIN" ]; then
+            echo "TinyGo binary not found or not executable: $TINYGO_BIN"
+            exit 1
+          fi
+          "$TINYGO_BIN" test -target=wasm ./internal/wasmrt/
+
       - name: Fuzzing, briefly
         run: |
           go test -run='^$' -fuzz='^FuzzScrub$' -fuzztime=15s ./pkg/tools/metadatascrubber
@@ -121,6 +141,17 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: Cache TinyGo
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/libreutils/tinygo-0.45.0
+            ~/.cache/tinygo
+          key: tinygo-0.45.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod') }}-build
+          restore-keys: |
+            tinygo-0.45.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod') }}-
+            tinygo-0.45.0-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Build
         run: go run ./cmd/build -out dist
 
@@ -136,6 +167,12 @@ jobs:
             icon-192.png icon-512.png icon-maskable-512.png apple-touch-icon.png og-image.png; do
             if [ ! -s "dist/$file" ]; then
               echo "dist/$file is missing or empty"
+              exit 1
+            fi
+          done
+          for prefix in dist/assets/wasm_exec-go. dist/assets/wasm_exec-tinygo.; do
+            if ! compgen -G "${prefix}*.js" > /dev/null; then
+              echo "missing hashed ${prefix}*.js"
               exit 1
             fi
           done

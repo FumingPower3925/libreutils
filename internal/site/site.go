@@ -14,6 +14,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"path"
 	"slices"
@@ -32,6 +33,13 @@ const (
 	SourceURL = "https://github.com/FumingPower3925/libreutils"
 )
 
+// WASMModule holds one compiled WebAssembly binary and names the runtime
+// whose wasm_exec.js starts it (for example "go" or "tinygo").
+type WASMModule struct {
+	Data []byte
+	Exec string
+}
+
 // Options is everything Generate needs.
 type Options struct {
 	// SiteURL is the public address of the site, without a path. It appears
@@ -41,11 +49,11 @@ type Options struct {
 	// Tools is the catalog.
 	Tools []registry.Tool
 	// WASM holds the compiled WebAssembly modules the tools use, by name.
-	WASM map[string][]byte
-	// WASMExec is the script the Go distribution ships to start a
-	// WebAssembly module (lib/wasm/wasm_exec.js). It must come from the same
-	// Go version that compiled the modules.
-	WASMExec []byte
+	WASM map[string]WASMModule
+	// WASMExec holds each runtime's wasm_exec.js script, keyed by runtime
+	// name (for example "go" and "tinygo"). Each script must come from the
+	// same compiler version that compiled its modules.
+	WASMExec map[string][]byte
 }
 
 // File is one file of the site.
@@ -73,10 +81,12 @@ type generator struct {
 	files  map[string][]byte
 	// shared holds the addresses of the assets every page uses.
 	shared struct {
-		core, themeInit, legacyRedirect, home, styles, worker, wasmExec string
+		core, themeInit, legacyRedirect, home, styles, worker string
 	}
+	// wasmExec maps runtime names ("go", "tinygo") to their hashed exec scripts.
+	wasmExec map[string]string
 	// wasm, scripts and data hold the addresses of the tools' assets.
-	wasm    map[string]string
+	wasm    map[string]wasmAsset
 	scripts map[string]string
 	data    map[string]map[string]string
 	pages   []page
@@ -92,10 +102,20 @@ func Generate(opts Options) ([]File, error) {
 		return nil, fmt.Errorf("the tool catalog is not valid: %w", err)
 	}
 	modules := registry.Modules(opts.Tools)
+	usedExec := map[string]bool{}
 	var problems []error
 	for _, module := range modules {
-		if len(opts.WASM[module]) == 0 {
+		mod := opts.WASM[module]
+		if len(mod.Data) == 0 {
 			problems = append(problems, fmt.Errorf("WebAssembly module %q is used by a tool but was not provided", module))
+		}
+		if !registry.ValidSlug(mod.Exec) {
+			problems = append(problems, fmt.Errorf("WebAssembly module %q has invalid runtime name %q", module, mod.Exec))
+		} else {
+			usedExec[mod.Exec] = true
+			if len(opts.WASMExec[mod.Exec]) == 0 {
+				problems = append(problems, fmt.Errorf("wasm_exec.js for runtime %q (used by %q) was not provided", mod.Exec, module))
+			}
 		}
 	}
 	for module := range opts.WASM {
@@ -103,8 +123,12 @@ func Generate(opts Options) ([]File, error) {
 			problems = append(problems, fmt.Errorf("WebAssembly module %q was provided but no tool uses it", module))
 		}
 	}
-	if len(modules) > 0 && len(opts.WASMExec) == 0 {
-		problems = append(problems, errors.New("wasm_exec.js was not provided"))
+	for runtime := range opts.WASMExec {
+		if !registry.ValidSlug(runtime) {
+			problems = append(problems, fmt.Errorf("wasm_exec.js runtime name %q is not valid", runtime))
+		} else if !usedExec[runtime] {
+			problems = append(problems, fmt.Errorf("wasm_exec.js for runtime %q was provided but no module uses it", runtime))
+		}
 	}
 	if err := errors.Join(problems...); err != nil {
 		return nil, err
@@ -112,7 +136,7 @@ func Generate(opts Options) ([]File, error) {
 
 	g := &generator{
 		origin: origin, tools: opts.Tools, files: map[string][]byte{},
-		wasm: map[string]string{}, scripts: map[string]string{}, data: map[string]map[string]string{},
+		wasmExec: map[string]string{}, wasm: map[string]wasmAsset{}, scripts: map[string]string{}, data: map[string]map[string]string{},
 	}
 	g.addAssets(opts)
 	g.addIcons()
@@ -183,10 +207,16 @@ func (g *generator) addAssets(opts Options) {
 
 	if len(opts.WASM) > 0 {
 		g.shared.worker = g.addHashed("assets", "wasm-worker.js", mustRead("assets/wasm-worker.js"))
-		g.shared.wasmExec = g.addHashed("assets", "wasm_exec.js", opts.WASMExec)
+		for _, runtime := range slices.Sorted(maps.Keys(opts.WASMExec)) {
+			g.wasmExec[runtime] = g.addHashed("assets", "wasm_exec-"+runtime+".js", opts.WASMExec[runtime])
+		}
 	}
 	for _, module := range registry.Modules(g.tools) {
-		g.wasm[module] = g.addHashed("wasm", module+".wasm", opts.WASM[module])
+		mod := opts.WASM[module]
+		g.wasm[module] = wasmAsset{
+			URL:  g.addHashed("wasm", module+".wasm", mod.Data),
+			Exec: g.wasmExec[mod.Exec],
+		}
 	}
 	for _, tool := range g.tools {
 		g.scripts[tool.Slug] = g.addHashed("assets/tools", tool.Slug+".js", tool.Script)

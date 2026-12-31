@@ -1,7 +1,9 @@
 package main
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,6 +11,7 @@ import (
 	"io/fs"
 	"math/rand/v2"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -324,6 +327,13 @@ func TestBudgets(t *testing.T) {
 		return data
 	}
 	limit := size{raw: 64 << 10, gzip: 16 << 10}
+	budgets := map[string]size{
+		"small": limit,
+		"edge":  limit,
+		"zeros": limit,
+		"noise": limit,
+		"huge":  limit,
+	}
 
 	tests := []struct {
 		name string
@@ -348,11 +358,16 @@ func TestBudgets(t *testing.T) {
 			file: site.File{Path: "wasm/huge.1a2b3c4d.wasm", Data: random(96 << 10)},
 			want: []string{"is 96.0 KiB, over the budget of 64.0 KiB", "compressed, over the budget of 16.0 KiB"},
 		},
+		{
+			name: "unconfigured module",
+			file: site.File{Path: "wasm/unknown.1a2b3c4d.wasm", Data: random(1 << 10)},
+			want: []string{"no configured size budget"},
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			files := []site.File{{Path: "index.html", Data: []byte("home")}, test.file}
-			err := checkBudgets(files, measure(files), limit)
+			err := checkBudgets(files, measure(files), budgets)
 			if len(test.want) == 0 {
 				if err != nil {
 					t.Fatalf("checkBudgets: %v", err)
@@ -370,8 +385,128 @@ func TestBudgets(t *testing.T) {
 		})
 	}
 
-	if wasmBudget.raw != 5<<20 || wasmBudget.gzip != 1572864 {
-		t.Errorf("the budget is %+v; want 5 MiB as stored and 1.5 MiB compressed", wasmBudget)
+	if goWasmBudget.raw != 5<<20 || goWasmBudget.gzip != 1572864 {
+		t.Errorf("the Go budget is %+v; want 5 MiB as stored and 1.5 MiB compressed", goWasmBudget)
+	}
+	if tinyGoWasmBudget.raw != 1<<20 || tinyGoWasmBudget.gzip != 400<<10 {
+		t.Errorf("the TinyGo budget is %+v; want 1 MiB as stored and 400 KiB compressed", tinyGoWasmBudget)
+	}
+	gotBudgets, err := moduleBudgets(registry.Modules(tools.All))
+	if err != nil {
+		t.Fatalf("moduleBudgets: %v", err)
+	}
+	if gotBudgets["archive-manager"] != goWasmBudget {
+		t.Errorf("archive-manager budget = %+v, want Go budget %+v", gotBudgets["archive-manager"], goWasmBudget)
+	}
+	for _, name := range []string{"crypto-hash", "metadata-scrubber"} {
+		if gotBudgets[name] != tinyGoWasmBudget {
+			t.Errorf("%s budget = %+v, want TinyGo budget %+v", name, gotBudgets[name], tinyGoWasmBudget)
+		}
+	}
+}
+
+func TestTinyGoHelpers(t *testing.T) {
+	if got := parseTinyGoVersion("tinygo version 0.45.0 linux/amd64 (using go version go1.27.5 and LLVM version 22.1.4)\n"); got != "0.45.0" {
+		t.Errorf("parseTinyGoVersion = %q, want 0.45.0", got)
+	}
+	if got := parseTinyGoVersion("something else"); got != "" {
+		t.Errorf("parseTinyGoVersion(garbage) = %q, want empty", got)
+	}
+	for _, bad := range []string{"/etc/passwd", "../escape", "tinygo/../../escape", "tinygo/../escape"} {
+		if _, _, err := stripTopDir(bad); err == nil {
+			t.Errorf("stripTopDir(%q) succeeded, want error", bad)
+		}
+	}
+	if rel, ok, err := stripTopDir("tinygo/bin/tinygo"); err != nil || !ok || rel != "bin/tinygo" {
+		t.Errorf("stripTopDir = %q, %v, %v", rel, ok, err)
+	}
+
+	// Build a valid tar.gz archive and verify downloadTinyGo checks SHA-256
+	// before extracting and rejects mismatches.
+	makeTarGz := func(entries map[string]string) ([]byte, string) {
+		var buf bytes.Buffer
+		gz := gzip.NewWriter(&buf)
+		tw := tar.NewWriter(gz)
+		for name, body := range entries {
+			if err := tw.WriteHeader(&tar.Header{
+				Name: name,
+				Mode: 0o755,
+				Size: int64(len(body)),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tw.Write([]byte(body)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := tw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := gz.Close(); err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(buf.Bytes())
+		return buf.Bytes(), hex.EncodeToString(sum[:])
+	}
+
+	goodData, goodDigest := makeTarGz(map[string]string{
+		"tinygo/bin/tinygo":           "#!/bin/sh\n",
+		"tinygo/targets/wasm_exec.js": "// tinygo\n",
+	})
+	badPathData, badPathDigest := makeTarGz(map[string]string{
+		"tinygo/../../escaped.txt": "nope",
+	})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/good.tar.gz":
+			_, _ = w.Write(goodData)
+		case "/badpath.tar.gz":
+			_, _ = w.Write(badPathData)
+		case "/flaky.tar.gz":
+			http.Error(w, "bad gateway", http.StatusBadGateway)
+		case "/assets/12345":
+			if r.Header.Get("Accept") != "application/octet-stream" {
+				http.Error(w, "missing octet-stream accept header", http.StatusBadRequest)
+				return
+			}
+			_, _ = w.Write(goodData)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	// Valid download + SHA-256 verification + extraction.
+	installDir := filepath.Join(t.TempDir(), "tinygo-0.45.0")
+	if err := downloadTinyGo(t.Context(), srv.URL, "", tinyGoArchive{filename: "good.tar.gz", sha256: goodDigest}, installDir, io.Discard); err != nil {
+		t.Fatalf("downloadTinyGo valid: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(installDir, "targets", "wasm_exec.js")); err != nil || string(data) != "// tinygo\n" {
+		t.Errorf("extracted wasm_exec.js = %q, %v", data, err)
+	}
+
+	// Primary 502 falls back to the Releases API asset endpoint and still verifies SHA-256.
+	fallbackDir := filepath.Join(t.TempDir(), "tinygo-fallback")
+	if err := downloadTinyGo(t.Context(), srv.URL, srv.URL+"/assets", tinyGoArchive{filename: "flaky.tar.gz", assetID: "12345", sha256: goodDigest}, fallbackDir, io.Discard); err != nil {
+		t.Fatalf("downloadTinyGo fallback: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(fallbackDir, "targets", "wasm_exec.js")); err != nil || string(data) != "// tinygo\n" {
+		t.Errorf("fallback wasm_exec.js = %q, %v", data, err)
+	}
+
+	// Wrong SHA-256 must fail before extraction.
+	mismatchDir := filepath.Join(t.TempDir(), "mismatch")
+	if err := downloadTinyGo(t.Context(), srv.URL, "", tinyGoArchive{filename: "good.tar.gz", sha256: strings.Repeat("0", 64)}, mismatchDir, io.Discard); err == nil || !strings.Contains(err.Error(), "SHA-256 mismatch") {
+		t.Errorf("downloadTinyGo mismatch = %v, want SHA-256 mismatch", err)
+	}
+	if _, err := os.Stat(mismatchDir); err == nil {
+		t.Error("mismatched archive created installDir")
+	}
+
+	// Path traversal in tar must fail.
+	traversalDir := filepath.Join(t.TempDir(), "traversal")
+	if err := downloadTinyGo(t.Context(), srv.URL, "", tinyGoArchive{filename: "badpath.tar.gz", sha256: badPathDigest}, traversalDir, io.Discard); err == nil || !strings.Contains(err.Error(), "unsafe archive path") {
+		t.Errorf("downloadTinyGo traversal = %v, want unsafe archive path", err)
 	}
 }
 
@@ -402,7 +537,7 @@ func TestMeasureAndFormat(t *testing.T) {
 
 	var out bytes.Buffer
 	printReport(&out, files, sizes)
-	for _, want := range []string{"Size", "Gzip", "File", " a\n", " b\n", "2 files", "9.8 KiB", "5.00 MiB (1.50 MiB compressed)"} {
+	for _, want := range []string{"Size", "Gzip", "File", " a\n", " b\n", "2 files", "9.8 KiB", "TinyGo: 1.00 MiB / 400.0 KiB compressed", "Go: 5.00 MiB / 1.50 MiB compressed"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the report lacks %q:\n%s", want, out.String())
 		}
@@ -421,6 +556,8 @@ func TestCommandLine(t *testing.T) {
 		{name: "stray argument", args: []string{"dist"}, wantStatus: 2, wantStderr: `unexpected argument "dist"`},
 		{name: "no output", args: []string{"-out", ""}, wantStatus: 2, wantStderr: "-out must name a directory"},
 		{name: "nothing to do", args: []string{"-no-build"}, wantStatus: 2, wantStderr: "-no-build leaves nothing to do"},
+		{name: "ensure-tinygo with serve", args: []string{"-ensure-tinygo", "-serve", "127.0.0.1:0"}, wantStatus: 2, wantStderr: "-ensure-tinygo cannot be combined"},
+		{name: "ensure-tinygo with no-build", args: []string{"-ensure-tinygo", "-no-build"}, wantStatus: 2, wantStderr: "-ensure-tinygo cannot be combined"},
 		{name: "serving a directory that is not there", args: []string{"-no-build", "-serve", "127.0.0.1:0", "-out", filepath.Join(t.TempDir(), "missing")}, wantStatus: 1, wantStderr: "build: "},
 		{name: "an output that must not be replaced", args: []string{"-out", "."}, wantStatus: 1, wantStderr: "cannot be the output directory"},
 		{name: "an output that must not be replaced, forced", args: []string{"-out", ".", "-force"}, wantStatus: 1, wantStderr: "cannot be the output directory"},
@@ -441,7 +578,7 @@ func TestCommandLine(t *testing.T) {
 	// The flags the documentation promises.
 	var stderr bytes.Buffer
 	run(t.Context(), []string{"-h"}, io.Discard, &stderr)
-	for _, flag := range []string{"-out", "-serve", "-no-build", "-site-url", "-force"} {
+	for _, flag := range []string{"-out", "-serve", "-no-build", "-site-url", "-force", "-ensure-tinygo"} {
 		if !strings.Contains(stderr.String(), "  "+flag+" ") && !strings.Contains(stderr.String(), "  "+flag+"\n") {
 			t.Errorf("the usage does not describe %s:\n%s", flag, stderr.String())
 		}
@@ -556,12 +693,12 @@ func TestModulesLeaveOutLargePackages(t *testing.T) {
 		"encoding/gob", "encoding/json", "encoding/xml", "html/template", "net/http",
 		"regexp", "testing", "text/template",
 	}
-	tc, err := findToolchain(t.Context())
+	tc, err := findGoToolchain(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, module := range registry.Modules(tools.All) {
-		cmd := exec.CommandContext(t.Context(), tc.command, "list", "-deps",
+		cmd := exec.CommandContext(t.Context(), tc.goCommand, "list", "-deps",
 			"-f", `{{.ImportPath}} {{join .Imports " "}}`, modulePath+"/cmd/wasm/"+module)
 		cmd.Dir = tc.source
 		cmd.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm")
@@ -631,7 +768,11 @@ func TestBuild(t *testing.T) {
 	}
 
 	// Every module the tools use is there, under a name made from its
-	// content, and within its budget.
+	// content, and within its compiler's budget.
+	budgets, err := moduleBudgets(registry.Modules(tools.All))
+	if err != nil {
+		t.Fatal(err)
+	}
 	hashed := regexp.MustCompile(`^wasm/([a-z0-9-]+)\.[0-9a-f]{8}\.wasm$`)
 	var modules []string
 	for name := range first {
@@ -654,9 +795,24 @@ func TestBuild(t *testing.T) {
 		if got := site.HashedName(match[1]+".wasm", data); "wasm/"+got != name {
 			t.Errorf("%s is not named after its content (%s)", name, got)
 		}
-		if len(data) > wasmBudget.raw || gzipSize(data) > wasmBudget.gzip {
-			t.Errorf("%s is over its budget: %s, %s compressed", name, formatSize(len(data)), formatSize(gzipSize(data)))
+		limit := budgets[match[1]]
+		if len(data) > limit.raw || gzipSize(data) > limit.gzip {
+			t.Errorf("%s is over its budget: %s, %s compressed (limit %s, %s compressed)",
+				name, formatSize(len(data)), formatSize(gzipSize(data)), formatSize(limit.raw), formatSize(limit.gzip))
 		}
+	}
+	// Both Go and TinyGo wasm_exec scripts must be emitted.
+	var hasGoExec, hasTinyGoExec bool
+	for name := range first {
+		if strings.HasPrefix(name, "assets/wasm_exec-go.") && strings.HasSuffix(name, ".js") {
+			hasGoExec = true
+		}
+		if strings.HasPrefix(name, "assets/wasm_exec-tinygo.") && strings.HasSuffix(name, ".js") {
+			hasTinyGoExec = true
+		}
+	}
+	if !hasGoExec || !hasTinyGoExec {
+		t.Errorf("missing hashed wasm_exec scripts: go=%v tinygo=%v", hasGoExec, hasTinyGoExec)
 	}
 	slices.Sort(modules)
 	if want := registry.Modules(tools.All); !slices.Equal(modules, want) {

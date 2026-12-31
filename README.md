@@ -33,6 +33,7 @@ Some Go packages are reference implementations rather than what the browser runs
 ## How it is built
 
 - **Go, and one dependency.** [`maragu.dev/gomponents`](https://www.gomponents.com/) renders the HTML and has no dependencies of its own. There is no npm package anywhere, at build time or at run time.
+- **Mixed TinyGo + Go WebAssembly.** `crypto-hash` and `metadata-scrubber` are compiled with TinyGo v0.45.0 (`-target=wasm -no-debug -stack-size=256KB`) for small downloads (< 200 KiB gzipped), while `archive-manager` is compiled with standard Go 1.27.5. Each module is paired with its matching content-hashed `wasm_exec.js` runtime script. Note that `runtime/debug.SetMemoryLimit` in `internal/wasmrt` enforces the 1 GiB soft GC limit under standard Go (`archive-manager`), whereas in TinyGo v0.45.0 it is a no-op stub (TinyGo modules rely on explicit per-action input size limits and the 256 KiB stack cap instead).
 - **Static pages.** `go run ./cmd/build` writes the whole site to `dist/`: one HTML page per tool, scripts as ES modules, three WebAssembly modules, icons, the service worker and the hosting files.
 - **One list of tools.** Each tool lives in `internal/tools/<slug>/` and describes itself with one `registry.Tool` value. The pages, the catalog, the sitemap, the service worker and the tests all read that list.
 - **Engines without the browser.** `pkg/tools/` is plain Go on the standard library, with no `syscall/js`, so the same code runs in tests, under fuzzing and in WebAssembly.
@@ -42,7 +43,7 @@ Some Go packages are reference implementations rather than what the browser runs
 
 ## Quick start
 
-You need Go 1.27.5 or newer. Node.js and a Chromium or Chrome are only used by some tests, which are skipped without them.
+You need Go 1.27.5 or newer. TinyGo v0.45.0 is used if found on `PATH`; otherwise `cmd/build` automatically downloads the official v0.45.0 release archive for your platform (`linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`), verifies its SHA-256 digest and caches it under your user cache directory (`libreutils/tinygo-0.45.0`). Node.js and a Chromium or Chrome are only used by some tests, which are skipped without them.
 
 Build and test tasks live in `magefiles/` using [Mage](https://magefile.org/). Run them with `mage <target>`, or with zero install via `go tool -modfile=magefiles/go.mod mage <target>`:
 
@@ -56,9 +57,10 @@ The local server behaves like the hosting: it applies `dist/_headers`, serves cl
 ```bash
 mage test       # unit tests, with the race detector
 mage testWasm   # the same engines compiled to WebAssembly, run by Node.js
+mage testTinyGo # runtime tests compiled with TinyGo v0.45.0 (-target=wasm)
 mage e2e        # build dist/ and test the site in a headless Chromium or Chrome
 mage lint       # golangci-lint across host, WebAssembly, e2e and magefiles
-mage check      # formatting, fix, vet, unit tests, WebAssembly tests and module checks
+mage check      # formatting, fix, vet, unit tests, WebAssembly tests, TinyGo tests and module checks
 ```
 
 Without a global `mage` binary, invoke any target through Go's tool runner:
@@ -77,6 +79,7 @@ go tool -modfile=magefiles/go.mod mage check
 | `-no-build` | With `-serve`: serve the directory as it is. |
 | `-site-url https://libreutils.org` | Public address of the site, for canonical links and the sitemap. |
 | `-force` | Replace the output directory even if this tool did not make it. |
+| `-ensure-tinygo` | Ensure TinyGo v0.45.0 is available (downloading and SHA-256-verifying it if needed), print its binary path, and exit. |
 
 ## Deploying
 

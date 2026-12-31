@@ -221,8 +221,8 @@ function startWorker(module) {
 // worker, since a running call cannot be interrupted any other way).
 export function callWasm(module, action, args = [], { transfer = [], timeout = DEFAULT_TIMEOUT, signal } = {}) {
   return new Promise((resolve, reject) => {
-    const wasm = assets.wasm?.[module];
-    if (!wasm) throw new Error(`This page does not load the module "${module}".`);
+    const asset = assets.wasm?.[module];
+    if (!asset?.url || !asset?.exec) throw new Error(`This page does not load the module "${module}".`);
     if (signal?.aborted) throw new DOMException('Cancelled.', 'AbortError');
 
     const entry = workers.get(module) ?? startWorker(module);
@@ -244,7 +244,7 @@ export function callWasm(module, action, args = [], { transfer = [], timeout = D
 
     entry.calls.set(id, { resolve: settle(resolve), reject: settle(reject) });
     try {
-      entry.worker.postMessage({ id, module, action, args, wasm, exec: assets.wasmExec }, transfer);
+      entry.worker.postMessage({ id, module, action, args, wasm: asset.url, exec: asset.exec }, transfer);
     } catch (err) {
       entry.calls.delete(id);
       settle(reject)(err);

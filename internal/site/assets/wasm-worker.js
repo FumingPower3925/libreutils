@@ -5,19 +5,63 @@
 'use strict';
 
 const ABI_VERSION = 1;
+const MAX_OUTPUT = 64 * 1024;
 
 let loading = null; // the promise of { module, go, api }, once a module was asked for
-let goOutput = ''; // the tail of what the Go runtime printed, for crash reports
+let goOutput = ''; // captured Go/TinyGo runtime output, for crash reports
+let hooksInstalled = false;
+
+function appendOutput(text) {
+  if (!text) return;
+  goOutput += text;
+  // Keep both the beginning (where Go prints "fatal error: ..." ahead of a
+  // long stack dump) and the tail (where recent panic lines appear).
+  if (goOutput.length > MAX_OUTPUT) {
+    const half = MAX_OUTPUT / 2;
+    goOutput = `${goOutput.slice(0, half)}\n${goOutput.slice(-half)}`;
+  }
+}
+
+function installOutputHooks() {
+  if (hooksInstalled) return;
+  hooksInstalled = true;
+  // Keep what Go or TinyGo prints: a panic or fatal error message is the best
+  // crash report there is. Standard Go writes via fs.writeSync (which forwards
+  // complete lines to console.log); TinyGo writes directly via console.log and
+  // console.error.
+  const formatArgs = (args) => args.map((item) => (typeof item === 'string' ? item : String(item))).join(' ');
+  for (const method of ['log', 'error']) {
+    if (typeof console[method] === 'function') {
+      const original = console[method].bind(console);
+      console[method] = (...args) => {
+        appendOutput(`${formatArgs(args)}\n`);
+        original(...args);
+      };
+    }
+  }
+  if (globalThis.fs && typeof globalThis.fs.writeSync === 'function') {
+    const decoder = new TextDecoder();
+    const write = globalThis.fs.writeSync;
+    globalThis.fs.writeSync = function writeSync(fd, buffer) {
+      appendOutput(decoder.decode(buffer, { stream: true }));
+      return write.call(this, fd, buffer);
+    };
+  }
+}
 
 function fatal(error) {
   self.postMessage({ id: null, fatal: true, error });
   self.close();
 }
 
-// describeCrash turns the last words of the Go runtime into one sentence.
+// describeCrash turns what the Go/TinyGo runtime printed into one sentence.
 function describeCrash(cause) {
-  const line = goOutput.split('\n').reverse().find((text) => /^(fatal error|panic|runtime):/.test(text)) || '';
-  if (/out of memory|cannot allocate/i.test(line + cause)) {
+  const lines = goOutput.split('\n').map((text) => text.trim()).filter(Boolean);
+  // Search the full captured output for "fatal error:" first so a long stack
+  // dump after an OOM or runtime fault cannot bury the root cause.
+  const fatalLine = lines.find((text) => text.includes('fatal error:'));
+  const line = fatalLine || [...lines].reverse().find((text) => /^(fatal error|panic|runtime):/.test(text)) || '';
+  if (/out of memory|cannot allocate/i.test(`${line}\n${goOutput}\n${cause}`)) {
     return 'The file needs more memory than this browser allows for WebAssembly.';
   }
   const detail = line || cause;
@@ -25,19 +69,14 @@ function describeCrash(cause) {
 }
 
 async function load(module, wasmURL, execURL) {
+  goOutput = '';
   if (typeof Go === 'undefined') {
     importScripts(execURL);
-    // Keep what Go prints: a panic message is the best crash report there is.
-    const decoder = new TextDecoder();
-    const write = globalThis.fs.writeSync;
-    globalThis.fs.writeSync = function writeSync(fd, buffer) {
-      goOutput = (goOutput + decoder.decode(buffer)).slice(-4000);
-      return write.call(this, fd, buffer);
-    };
   }
+  installOutputHooks();
 
   const go = new Go();
-  let exitCode = 0;
+  let exitCode = null;
   go.exit = (code) => { exitCode = code; };
 
   // The Go program calls this once its actions are registered.
@@ -60,9 +99,17 @@ async function load(module, wasmURL, execURL) {
 
   // go.run resolves when the Go program ends. A healthy module never ends,
   // so reaching that point, during start-up or later, is always a failure.
-  const exited = go.run(instance).then(() => {
-    throw new Error(describeCrash(`exit code ${exitCode}`));
-  });
+  // Standard Go calls go.exit(code); TinyGo sets go.exitCode and resolves
+  // with that code without calling go.exit.
+  const exited = go.run(instance).then(
+    (returnedCode) => {
+      const code = exitCode ?? go.exitCode ?? returnedCode ?? 0;
+      throw new Error(describeCrash(`exit code ${code}`));
+    },
+    (err) => {
+      throw new Error(describeCrash(err instanceof Error ? err.message : String(err)));
+    },
+  );
   await Promise.race([ready, exited]);
   exited.catch((err) => fatal(err.message));
 
@@ -102,7 +149,7 @@ self.onmessage = async ({ data }) => {
     return;
   }
   if (state.go.exited || !outcome) {
-    fatal(describeCrash(''));
+    fatal(describeCrash(state.go.exitCode != null ? `exit code ${state.go.exitCode}` : ''));
     return;
   }
   if (!outcome.ok) {

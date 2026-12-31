@@ -56,6 +56,33 @@ func TestWasm() error {
 	return runRootEnv(wasmEnv, "go", args...)
 }
 
+// TestTinyGo runs the internal/wasmrt tests compiled with TinyGo 0.45.0.
+// When TINYGO is unset, cmd/build -ensure-tinygo locates or downloads and
+// verifies TinyGo 0.45.0 as the single source of truth.
+func TestTinyGo() error {
+	bin, err := ensureTinyGo()
+	if err != nil {
+		return err
+	}
+	return runRoot(bin, "test", "-target=wasm", "./internal/wasmrt/")
+}
+
+func ensureTinyGo() (string, error) {
+	bin := os.Getenv("TINYGO")
+	if bin == "" {
+		var err error
+		bin, err = outputRoot("go", "run", "./cmd/build", "-ensure-tinygo")
+		if err != nil {
+			return "", fmt.Errorf("ensuring TinyGo: %w", err)
+		}
+	}
+	resolved, err := exec.LookPath(bin)
+	if err != nil {
+		return "", fmt.Errorf("TinyGo binary %q is not executable: %w", bin, err)
+	}
+	return resolved, nil
+}
+
 // Fuzz runs every fuzz target for FUZZTIME (default 15s).
 func Fuzz() error {
 	fuzzTime := os.Getenv("FUZZTIME")
@@ -129,28 +156,33 @@ func Fmt() error {
 
 // Lint runs golangci-lint across native, WebAssembly, end-to-end and magefile packages.
 func Lint() error {
-	if _, err := exec.LookPath("golangci-lint"); err != nil {
-		return fmt.Errorf("golangci-lint not found on PATH: %w", err)
+	bin := os.Getenv("GOLANGCI_LINT")
+	if bin == "" {
+		var err error
+		bin, err = exec.LookPath("golangci-lint")
+		if err != nil {
+			return fmt.Errorf("golangci-lint not found on PATH: %w", err)
+		}
 	}
-	if err := runRoot("golangci-lint", "run", "./..."); err != nil {
+	if err := runRoot(bin, "run", "./..."); err != nil {
 		return err
 	}
-	if err := runRootEnv(wasmEnv, "golangci-lint", slices.Concat([]string{"run"}, wasmPackages)...); err != nil {
+	if err := runRootEnv(wasmEnv, bin, slices.Concat([]string{"run"}, wasmPackages)...); err != nil {
 		return err
 	}
-	if err := runRoot("golangci-lint", "run", "--build-tags=e2e", "./e2e/..."); err != nil {
+	if err := runRoot(bin, "run", "--build-tags=e2e", "./e2e/..."); err != nil {
 		return err
 	}
 	root, err := repoRoot()
 	if err != nil {
 		return err
 	}
-	return runDirEnv(filepath.Join(root, "magefiles"), nil, "golangci-lint", "run", "--build-tags=mage", "./...")
+	return runDirEnv(filepath.Join(root, "magefiles"), nil, bin, "run", "--build-tags=mage", "./...")
 }
 
-// Check runs formatting, fix, vet, unit tests, WebAssembly tests and module checks.
+// Check runs formatting, fix, vet, unit tests, WebAssembly tests, TinyGo tests and module checks.
 func Check() error {
-	mg.SerialDeps(Fmt, Fix, Vet, Test, TestWasm)
+	mg.SerialDeps(Fmt, Fix, Vet, Test, TestWasm, TestTinyGo)
 	if err := runRoot("go", "mod", "verify"); err != nil {
 		return err
 	}

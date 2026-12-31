@@ -20,11 +20,25 @@ import (
 // testOptions describes the real catalog with stand-ins for the compiled
 // modules, which this package never looks inside.
 func testOptions() Options {
-	wasm := map[string][]byte{}
+	wasm := map[string]WASMModule{}
 	for _, module := range registry.Modules(tools.All) {
-		wasm[module] = []byte("\x00asm stand-in for " + module)
+		execName := "tinygo"
+		if module == "archive-manager" {
+			execName = "go"
+		}
+		wasm[module] = WASMModule{
+			Data: []byte("\x00asm stand-in for " + module),
+			Exec: execName,
+		}
 	}
-	return Options{Tools: tools.All, WASM: wasm, WASMExec: []byte("// stand-in for wasm_exec.js\n")}
+	return Options{
+		Tools: tools.All,
+		WASM:  wasm,
+		WASMExec: map[string][]byte{
+			"go":     []byte("// stand-in for Go wasm_exec.js\n"),
+			"tinygo": []byte("// stand-in for TinyGo wasm_exec.js\n"),
+		},
+	}
 }
 
 // builtOnce is the site of testOptions. Most tests only read that site, and
@@ -140,7 +154,7 @@ func TestAssetsAreNamedAfterTheirContent(t *testing.T) {
 		}
 		kinds[match[3]]++
 	}
-	if kinds[".js"] < 6+len(tools.All) || kinds[".css"] != 1 || kinds[".wasm"] != len(registry.Modules(tools.All)) {
+	if kinds[".js"] < 7+len(tools.All) || kinds[".css"] != 1 || kinds[".wasm"] != len(registry.Modules(tools.All)) {
 		t.Errorf("hashed files by kind: %v", kinds)
 	}
 	if got := HashedName("styles.css", []byte("x")); got != "styles.2d711642.css" {
@@ -152,7 +166,9 @@ func TestAssetsAreNamedAfterTheirContent(t *testing.T) {
 
 	// Changing one file renames that file and nothing else.
 	changed := testOptions()
-	changed.WASM["crypto-hash"] = []byte("\x00asm another build")
+	mod := changed.WASM["crypto-hash"]
+	mod.Data = []byte("\x00asm another build")
+	changed.WASM["crypto-hash"] = mod
 	other := generate(t, changed)
 	for name := range site {
 		_, same := other[name]
@@ -192,7 +208,14 @@ func TestPagesAreCompleteAndSafe(t *testing.T) {
 	if len(all) != 4+len(tools.All) {
 		t.Fatalf("%d pages", len(all))
 	}
-	external := []string{SourceURL, "https://go.dev/", "https://www.gomponents.com/"}
+	external := []string{
+		SourceURL,
+		"https://go.dev/",
+		"https://tinygo.org/",
+		"https://llvm.org/",
+		"https://github.com/WebAssembly/wasi-libc",
+		"https://www.gomponents.com/",
+	}
 
 	for address, html := range all {
 		if !strings.HasPrefix(html, `<!doctype html><html lang="en"><head><meta charset="utf-8">`) {
@@ -328,19 +351,23 @@ func TestPagesNameTheirAssets(t *testing.T) {
 		var modules []string
 		for _, module := range tool.Modules {
 			modules = append(modules, module.Name)
-			if !bytes.Equal(content(assets.WASM[module.Name]), opts.WASM[module.Name]) {
+			wa := assets.WASM[module.Name]
+			if !bytes.Equal(content(wa.URL), opts.WASM[module.Name].Data) {
 				t.Errorf("%s: module %s does not resolve to its file", tool.Slug, module.Name)
+			}
+			if !bytes.Equal(content(wa.Exec), opts.WASMExec[opts.WASM[module.Name].Exec]) {
+				t.Errorf("%s: module %s exec script %q does not match runtime %q", tool.Slug, module.Name, wa.Exec, opts.WASM[module.Name].Exec)
 			}
 		}
 		if got := slices.Sorted(maps.Keys(assets.WASM)); !slices.Equal(got, slices.Sorted(slices.Values(modules))) {
 			t.Errorf("%s: the page may load %v, the tool declares %v", tool.Slug, got, modules)
 		}
-		// A page loads the worker scripts only if its tool uses WebAssembly:
+		// A page loads the worker script only if its tool uses WebAssembly:
 		// the engine declaration is a promise.
-		if uses := len(tool.Modules) > 0; (assets.Worker != "") != uses || (assets.WASMExec != "") != uses {
-			t.Errorf("%s: worker %q and wasm_exec %q do not fit a tool with %d modules", tool.Slug, assets.Worker, assets.WASMExec, len(tool.Modules))
-		} else if uses && (!bytes.Equal(content(assets.WASMExec), opts.WASMExec) || len(content(assets.Worker)) == 0) {
-			t.Errorf("%s: the worker scripts do not resolve", tool.Slug)
+		if uses := len(tool.Modules) > 0; (assets.Worker != "") != uses {
+			t.Errorf("%s: worker %q does not fit a tool with %d modules", tool.Slug, assets.Worker, len(tool.Modules))
+		} else if uses && len(content(assets.Worker)) == 0 {
+			t.Errorf("%s: the worker script does not resolve", tool.Slug)
 		}
 
 		if len(assets.Data) != len(tool.Data) {
@@ -417,6 +444,9 @@ func TestLegalAndAboutPages(t *testing.T) {
 	for _, want := range []string{
 		"GNU Affero General Public License", `href="` + SourceURL + `"`, "without warranty",
 		"Copyright 2009 The Go Authors.", "BSD-3-Clause", "Redistributions in binary form must reproduce the above",
+		"Copyright (c) 2018-2026 The TinyGo Authors.", "https://tinygo.org/",
+		"Apache-2.0 WITH LLVM-exception", "LLVM Exceptions to the Apache 2.0 License", "https://llvm.org/",
+		"wasi-libc", "Copyright (c) 2015-2017 Nuxi", "Copyright © 2005-2020 Rich Felker",
 		"Copyright (c) Maragu ApS", "MIT",
 		"no cookies", "They are not sent to this site or to anyone else", "Cloudflare Pages", "light or dark theme",
 	} {
@@ -425,6 +455,11 @@ func TestLegalAndAboutPages(t *testing.T) {
 		}
 	}
 	about := all["/about/"]
+	for _, want := range []string{"TinyGo v0.45.0", "crypto-hash and metadata-scrubber", "standard Go 1.27.5", "archive-manager"} {
+		if !strings.Contains(about, want) {
+			t.Errorf("the about page lacks %q", want)
+		}
+	}
 	for _, tool := range tools.All {
 		row := `<a href="` + tool.Path() + `">` + tool.Name + `</a></th><td>` + tool.Engine.Label() + `</td>`
 		if !strings.Contains(about, row) {
@@ -515,13 +550,16 @@ func TestGenerateRejectsIncompleteInput(t *testing.T) {
 		return opts
 	}
 	for name, opts := range map[string]Options{
-		"a module is missing":    change(func(o *Options) { delete(o.WASM, "crypto-hash") }),
-		"a module is empty":      change(func(o *Options) { o.WASM["crypto-hash"] = nil }),
-		"a module is unused":     change(func(o *Options) { o.WASM["extra"] = []byte("x") }),
-		"wasm_exec is missing":   change(func(o *Options) { o.WASMExec = nil }),
-		"no tools":               change(func(o *Options) { o.Tools = nil }),
-		"a tool is listed twice": change(func(o *Options) { o.Tools = append(slices.Clone(o.Tools), o.Tools[0]) }),
-		"the address has a path": change(func(o *Options) { o.SiteURL = "https://example.org/tools" }),
+		"a module is missing":     change(func(o *Options) { delete(o.WASM, "crypto-hash") }),
+		"a module is empty":       change(func(o *Options) { o.WASM["crypto-hash"] = WASMModule{Exec: "tinygo"} }),
+		"a module has no runtime": change(func(o *Options) { o.WASM["crypto-hash"] = WASMModule{Data: []byte("x")} }),
+		"a module is unused":      change(func(o *Options) { o.WASM["extra"] = WASMModule{Data: []byte("x"), Exec: "go"} }),
+		"wasm_exec is missing":    change(func(o *Options) { delete(o.WASMExec, "tinygo") }),
+		"wasm_exec is empty":      change(func(o *Options) { o.WASMExec["go"] = nil }),
+		"wasm_exec is unused":     change(func(o *Options) { o.WASMExec["extra"] = []byte("x") }),
+		"no tools":                change(func(o *Options) { o.Tools = nil }),
+		"a tool is listed twice":  change(func(o *Options) { o.Tools = append(slices.Clone(o.Tools), o.Tools[0]) }),
+		"the address has a path":  change(func(o *Options) { o.SiteURL = "https://example.org/tools" }),
 	} {
 		if files, err := Generate(opts); err == nil {
 			t.Errorf("%s: Generate returned %d files", name, len(files))

@@ -18,10 +18,42 @@ type size struct {
 	gzip int
 }
 
-// wasmBudget is the largest a WebAssembly module may be. A module is
-// downloaded the first time its tool is used, so its size is how long that
-// first use takes; the build fails rather than let it grow unnoticed.
-var wasmBudget = size{raw: 5 << 20, gzip: 3 << 19}
+// Per-compiler WebAssembly module size budgets. A module is downloaded the
+// first time its tool is used, so its size is how long that first use takes;
+// the build fails rather than let it grow unnoticed.
+var (
+	goWasmBudget     = size{raw: 5 << 20, gzip: 3 << 19}   // 5 MiB raw, 1.5 MiB gzip
+	tinyGoWasmBudget = size{raw: 1 << 20, gzip: 400 << 10} // 1 MiB raw, 400 KiB gzip
+)
+
+// budgetForCompiler returns the size budget for c.
+func budgetForCompiler(c compiler) (size, error) {
+	switch c {
+	case compilerGo:
+		return goWasmBudget, nil
+	case compilerTinyGo:
+		return tinyGoWasmBudget, nil
+	default:
+		return size{}, fmt.Errorf("no WebAssembly budget configured for compiler %q", c)
+	}
+}
+
+// moduleBudgets returns the size budget for each named WebAssembly module.
+func moduleBudgets(modules []string) (map[string]size, error) {
+	budgets := make(map[string]size, len(modules))
+	for _, name := range modules {
+		c, err := compilerFor(name)
+		if err != nil {
+			return nil, err
+		}
+		limit, err := budgetForCompiler(c)
+		if err != nil {
+			return nil, err
+		}
+		budgets[name] = limit
+	}
+	return budgets, nil
+}
 
 // countingWriter counts the bytes written to it and keeps none.
 type countingWriter struct{ n int }
@@ -54,16 +86,35 @@ func measure(files []site.File) []size {
 	return sizes
 }
 
-// isModule reports whether a file of the site is a WebAssembly module.
-func isModule(path string) bool {
-	return strings.HasPrefix(path, "wasm/") && strings.HasSuffix(path, ".wasm")
+// moduleNameFromPath extracts the module slug from a site path such as
+// "wasm/crypto-hash.1a2b3c4d.wasm".
+func moduleNameFromPath(filePath string) (string, bool) {
+	rest, ok := strings.CutPrefix(filePath, "wasm/")
+	if !ok {
+		return "", false
+	}
+	rest, ok = strings.CutSuffix(rest, ".wasm")
+	if !ok {
+		return "", false
+	}
+	name, _, ok := strings.Cut(rest, ".")
+	if !ok || name == "" {
+		return "", false
+	}
+	return name, true
 }
 
-// checkBudgets reports every WebAssembly module that is larger than limit.
-func checkBudgets(files []site.File, sizes []size, limit size) error {
+// checkBudgets reports every WebAssembly module that is larger than its limit.
+func checkBudgets(files []site.File, sizes []size, budgets map[string]size) error {
 	var errs []error
 	for i, file := range files {
-		if !isModule(file.Path) {
+		name, ok := moduleNameFromPath(file.Path)
+		if !ok {
+			continue
+		}
+		limit, ok := budgets[name]
+		if !ok {
+			errs = append(errs, fmt.Errorf("%s has no configured size budget", file.Path))
 			continue
 		}
 		if sizes[i].raw > limit.raw {
@@ -103,6 +154,7 @@ func printReport(w io.Writer, files []site.File, sizes []size) {
 	}
 	fmt.Fprintf(table, "%s\t%s\t %d files\n", formatSize(total.raw), formatSize(total.gzip), len(files))
 	table.Flush()
-	fmt.Fprintf(w, "\nEvery WebAssembly module is within its budget of %s (%s compressed).\n",
-		formatSize(wasmBudget.raw), formatSize(wasmBudget.gzip))
+	fmt.Fprintf(w, "\nEvery WebAssembly module is within its budget (TinyGo: %s / %s compressed; Go: %s / %s compressed).\n",
+		formatSize(tinyGoWasmBudget.raw), formatSize(tinyGoWasmBudget.gzip),
+		formatSize(goWasmBudget.raw), formatSize(goWasmBudget.gzip))
 }
