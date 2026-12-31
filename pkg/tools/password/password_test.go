@@ -270,7 +270,7 @@ func TestGeneratePassphrase(t *testing.T) {
 		}
 	}
 
-	numbered := regexp.MustCompile(`^([A-Z][a-z]+(?:-[a-z]+)?)(\d{1,2})?$`)
+	numbered := regexp.MustCompile(`^([A-Z](?:[a-z]+(?:-[a-z]+)?|-[a-z]+))(\d{1,2})?$`)
 	for _, sep := range []string{"_", ".", " ", "·", "::", "|"} {
 		for range 50 {
 			phrase, err := GeneratePassphrase(PassphraseOptions{Words: DefaultWords, Separator: sep, Capitalize: true, IncludeNumber: true})
