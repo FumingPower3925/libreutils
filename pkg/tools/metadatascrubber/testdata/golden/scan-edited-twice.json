@@ -1,0 +1,25 @@
+{
+  "format": "pdf",
+  "originalSize": 4638,
+  "scrubbedSize": 4638,
+  "bytesRemoved": 0,
+  "metadataBytesCleared": 1428,
+  "fieldsRemoved": [
+    "/Title ×2",
+    "/Author ×2",
+    "/Producer ×2",
+    "/CreationDate",
+    "/ModDate",
+    "XMP metadata stream",
+    "/Metadata reference",
+    "Embedded image APP1 (EXIF)",
+    "Embedded image APP1 (XMP)",
+    "Embedded image APP13 (IPTC / Photoshop)",
+    "Embedded image COM (Comment)"
+  ],
+  "kept": [],
+  "warnings": [
+    "This PDF was saved 2 times incrementally. Earlier versions of its content are still inside the file."
+  ],
+  "complete": false
+}

@@ -1,0 +1,34 @@
+[
+  {
+    "file": "aes256-text.txt",
+    "algorithm": "AES-256-GCM",
+    "password": "correct horse battery staple",
+    "plaintextBase64": "TGVnYWN5IHYxIHBheWxvYWQgY3JlYXRlZCBvbiBsaWJyZXV0aWxzLm9yZw==",
+    "filename": "",
+    "mimeType": ""
+  },
+  {
+    "file": "aes192-unicode.txt",
+    "algorithm": "AES-192-GCM",
+    "password": "pässwörd-192 ✓",
+    "plaintextBase64": "QUVTLTE5MiBpcyBtaXNzaW5nIGZyb20gQ2hyb21pdW0gV2ViQ3J5cHRvOiDjgZPjgpPjgavjgaHjga8g8J+MjQ==",
+    "filename": "",
+    "mimeType": ""
+  },
+  {
+    "file": "aes128-file.txt",
+    "algorithm": "AES-128-GCM",
+    "password": "file-password-128",
+    "plaintextBase64": "AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dzj6vH4/wYNFBsiKTA3PkVMU1phaG92fYSLkpmgp661vMPK0djf5u30+wIJEBceJSwzOkFIT1ZdZGtyeYCHjpWco6qxuL/GzdTb4unw9/4FDBMaISgvNj1ES1JZYGdudXyDipGYn6attLvCydDX3uXs8/oBCA8WHSQrMjlAR05VXGNqcXh/ho2Um6KpsLe+xczT2uHo7/b9BAsSGSAnLjU8Q0pRWF9mbXR7gomQl56lrLO6wcjP1t3k6/L5AAcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK+2vcTL0tng5+71/AMKERgfJi00O0JJUFdeZWxzeoGIj5adpKuyucDHztXc4+rx+P8GDRQbIikw",
+    "filename": "holiday photo.bin",
+    "mimeType": "application/octet-stream"
+  },
+  {
+    "file": "aes256-advanced.txt",
+    "algorithm": "AES-256-GCM",
+    "password": "advanced options",
+    "plaintextBase64": "Y3VzdG9tIGl0ZXJhdGlvbnMsIDMyLWJ5dGUgc2FsdCBhbmQgMTYtYnl0ZSBJVg==",
+    "filename": "",
+    "mimeType": ""
+  }
+]

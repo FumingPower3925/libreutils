@@ -1,0 +1,16 @@
+[
+  {
+    "name": "lue1-310000",
+    "iterations": 310000,
+    "password": "web-crypto-password",
+    "plaintext": "LUE1 envelope written by WebCrypto with 310000 PBKDF2 iterations ✓",
+    "envelopeBase64": "TFVFMQEBAAS68GNqPxpXTMJdaVHrsn/WJ9JpBWNGxbuIRLZ6Yngo51DHihnjjYNsZJ1wLER31eP43rHW9l9X9gU/5SsIp5CPwx0v6AUkSXccSYqrwzUKIJtrN+zSVYG4P/eSeRx6wnYn6pVEYjlcIZdKrvON5EU83GI="
+  },
+  {
+    "name": "lue1-600000",
+    "iterations": 600000,
+    "password": "web-crypto-password",
+    "plaintext": "LUE1 envelope written by WebCrypto with 600000 PBKDF2 iterations ✓",
+    "envelopeBase64": "TFVFMQEBAAknwMO6vy8/rVxjVNHXGcApFVD0gu+HH4uBbXQy2BfhoHgVFDwM+he2h3LrGjvcDREG5oTd8yltRsoJLHS44USe9yIR/BAfcdYzVSMKGIw5a5g13dmXhZaZhKLi08nJhpZ7tS2EiSgzkNJ9L/IO82d8zBo="
+  }
+]

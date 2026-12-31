@@ -1,9 +1,0 @@
-{
-    "name": "@libreutils/encryption-decryption",
-    "version": "1.0.0",
-    "type": "module",
-    "main": "src/index.ts",
-    "dependencies": {
-        "@libreutils/shared": "file:../../shared"
-    }
-}

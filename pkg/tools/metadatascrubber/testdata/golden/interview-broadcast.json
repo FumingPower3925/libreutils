@@ -1,0 +1,15 @@
+{
+  "format": "wav",
+  "originalSize": 2502,
+  "scrubbedSize": 1680,
+  "bytesRemoved": 822,
+  "metadataBytesCleared": 822,
+  "fieldsRemoved": [
+    "bext (Broadcast Wave)",
+    "LIST/INFO",
+    "ID3 tag"
+  ],
+  "kept": [],
+  "warnings": [],
+  "complete": true
+}

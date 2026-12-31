@@ -1,116 +1,128 @@
 # LibreUtils
 
-**Privacy-first web tools that run entirely in your browser**
+**Privacy-first web tools that run entirely in your browser.**
 
-No server uploads · No tracking · No ads · Open Source (AGPL-3.0)
+No uploads · No tracking · No ads · No npm dependencies · Open source (AGPL-3.0)
+
+Published at <https://libreutils.org>.
 
 ---
 
-## Features
+## Tools
 
-- **100% Client-Side**: All processing happens in your browser. Your data never leaves your device.
-- **Minimal Dependencies**: Built with Bun, TypeScript, and Web Components.
-- **Offline Support**: Installable as a PWA for offline use.
-- **Modular Architecture**: Each tool is an independent package that can be developed and used standalone.
+Every tool does its work on your device. The **Engine** column says what does that work, and it is the same claim each tool page makes on its badge.
 
-## Available Tools
+| Tool | Address | Engine | What it does |
+|------|---------|--------|--------------|
+| Text Encoder / Decoder | `/tools/text-encoder/` | JavaScript | Base64, Base64URL, URL percent-encoding, HTML entities, Unicode escapes, hexadecimal and binary text |
+| Password Generator | `/tools/password-generator/` | Web Crypto | Random passwords, and passphrases drawn from a list of 2,858 words, with the exact entropy of what was generated |
+| Encryption / Decryption | `/tools/encryption-decryption/` | Web Crypto + Go WebAssembly | AES-256-GCM with a key derived by PBKDF2-SHA256 (600,000 iterations), for text and files, in the versioned `LUE1` format |
+| Checksum Generator | `/tools/checksum-generator/` | Go WebAssembly | MD5, SHA-1, SHA-256, SHA-384, SHA-512, SHA3-256 and SHA3-512 of text and of files of any size, and verification against a known checksum |
+| Metadata Scrubber | `/tools/metadata-scrubber/` | Go WebAssembly | Removes location, camera, author and dates from JPEG, PNG, WebP, MP4/MOV/M4A, MP3, WAV and PDF without re-encoding them, and says so when something had to be left behind |
+| Image Compressor | `/tools/image-compressor/` | Browser Canvas | Re-encodes and resizes images as JPEG, PNG or WebP with the codecs built into the browser |
+| Archive Manager | `/tools/archive-manager/` | Go WebAssembly | Lists and extracts ZIP, TAR, TAR.GZ, TAR.BZ2, GZ and BZ2, and packs ZIP, TAR, TAR.GZ and GZ |
 
-| Tool | Description | Status |
-|------|-------------|--------|
-| Text Encoder | Encode/decode text (Base64, URL, HTML entities, etc.) | Ready |
-| Password Generator | Secure, unique, and memorable password generation | Ready |
-| Encryptor / Decryptor | AES-GCM and ChaCha20 encryption for text and files | Ready |
-| Checksum Generator | Generate and verify file hashes (MD5, SHA-1/256/384/512, BLAKE3) | Ready |
-| Metadata Scrubber | Remove sensitive metadata from files (PDFs, images, videos, audio) before sharing | Ready |
+What the engines mean:
 
-## Quick Start
+- **JavaScript**, **Web Crypto** and **Browser Canvas** tools are small scripts on top of what the browser already has. They download no WebAssembly.
+- **Go WebAssembly** tools run Go code from `pkg/tools` in a Web Worker. The module is fetched the first time the tool is used, and the page stays responsive while it works.
+- **Encryption / Decryption** uses Web Crypto for everything it writes. Its Go module opens what earlier releases wrote and stands in where Web Crypto is not available.
 
-### Prerequisites
+Some Go packages are reference implementations rather than what the browser runs: `pkg/tools/textencode`, `pkg/tools/password` and `pkg/tools/imagecompress` define the behaviour, and tests hold the browser scripts to them.
 
-- [Bun](https://bun.sh/) v1.0 or higher
+## How it is built
 
-### Installation
+- **Go, and one dependency.** [`maragu.dev/gomponents`](https://www.gomponents.com/) renders the HTML and has no dependencies of its own. There is no npm package anywhere, at build time or at run time.
+- **Static pages.** `go run ./cmd/build` writes the whole site to `dist/`: one HTML page per tool, scripts as ES modules, three WebAssembly modules, icons, the service worker and the hosting files.
+- **One list of tools.** Each tool lives in `internal/tools/<slug>/` and describes itself with one `registry.Tool` value. The pages, the catalog, the sitemap, the service worker and the tests all read that list.
+- **Engines without the browser.** `pkg/tools/` is plain Go on the standard library, with no `syscall/js`, so the same code runs in tests, under fuzzing and in WebAssembly.
+- **A strict content security policy.** No inline scripts or styles and no third-party origins. The policy and the other security headers are generated into `dist/_headers`.
+- **Works offline.** A service worker keeps a copy of the whole site. A new version never replaces the one in use: it waits until you choose to reload.
+- **Reproducible.** Every script, style sheet and WebAssembly module is named after a hash of its content, and building twice gives the same bytes.
 
-```bash
-git clone https://github.com/FumingPower3925/libreutils.git
-cd libreutils
-bun install
-```
+## Quick start
 
-### Development
-
-```bash
-# Run the full website
-bun run dev
-
-# Run a specific tool standalone
-cd tools/text-encoder
-bun run dev
-```
-
-Development server: `http://localhost:3000` (main site) or `http://localhost:3001` (standalone tool).
-
-### Production Build
+You need Go 1.27.5 or newer. Node.js and a Chromium or Chrome are only used by some tests, which are skipped without them.
 
 ```bash
-bun run build
+make build     # go run ./cmd/build -out dist
+make serve     # build, then serve dist/ at http://127.0.0.1:8080
 ```
 
-## Project Structure
+The local server behaves like the hosting: it applies `dist/_headers`, serves clean addresses and answers unknown ones with the 404 page.
 
+```bash
+make test       # unit tests, with the race detector
+make test-wasm  # the same engines compiled to WebAssembly, run by Node.js
+make e2e        # the built site in a headless Chromium or Chrome
+make check      # everything the continuous integration checks, except fuzzing
 ```
+
+`cmd/build` accepts:
+
+| Flag | Meaning |
+|------|---------|
+| `-out dist` | Directory the site is written to. It is replaced as a whole; a directory that holds anything but an earlier build is refused. |
+| `-serve 127.0.0.1:8080` | Serve the site at this address after building. |
+| `-no-build` | With `-serve`: serve the directory as it is. |
+| `-site-url https://libreutils.org` | Public address of the site, for canonical links and the sitemap. |
+| `-force` | Replace the output directory even if this tool did not make it. |
+
+## Deploying
+
+The output is a directory of static files. On Cloudflare Pages:
+
+| Setting | Value |
+|---------|-------|
+| Build command | `go run ./cmd/build -out dist` |
+| Build output directory | `dist` |
+| Environment variable | `GO_VERSION=1.27.5` |
+
+`dist/_headers` carries the content security policy and the caching rules in the format Cloudflare Pages reads. Any other static host works if it is given the same headers. For a site at another address, add `-site-url https://your.domain` to the build command.
+
+## Project structure
+
+```text
 libreutils/
-├── src/                   # Main website
-│   ├── pages/             # Page components
-│   ├── index.html         # HTML template
-│   ├── index.ts           # Entry point
-│   └── dev.ts             # Development server
-├── shared/                # Shared code
-│   └── src/
-│       ├── components/    # Web Components
-│       ├── styles/        # CSS design system
-│       └── utils/         # Utilities
-├── tools/                 # Individual tools
-│   └── text-encoder/      # Example tool
-├── public/                # Static assets
-└── package.json           # Workspace configuration
+├── cmd/
+│   ├── build/               # The build: compiles the modules, generates and writes the site
+│   └── wasm/                # One small main package per WebAssembly module
+│       ├── archive-manager/
+│       ├── crypto-hash/
+│       └── metadata-scrubber/
+├── internal/
+│   ├── registry/            # What a tool is, and the rules every tool must meet
+│   ├── tools/               # One package per tool: catalog entry, page and script
+│   ├── site/                # The site generator and the shared scripts and styles
+│   ├── ui/                  # HTML components the tool pages share
+│   ├── wasmrt/              # The runtime the WebAssembly modules share
+│   ├── devserver/           # A local server that behaves like the hosting
+│   └── jstest/              # Runs browser scripts under Node.js for Go tests
+├── pkg/tools/               # The engines: plain Go, no syscall/js
+│   ├── archive/             # ZIP, TAR, gzip and bzip2, with limits against hostile archives
+│   ├── checksum/            # MD5, SHA-1, SHA-2 and SHA-3, streaming
+│   ├── envelope/            # The LUE1 encryption format, and reading the earlier one
+│   ├── imagecompress/       # JPEG and PNG re-encoding and resizing
+│   ├── metadatascrubber/    # Metadata removal for images, video, audio and PDF
+│   ├── password/            # Passwords, passphrases and their entropy
+│   └── textencode/          # Text encodings
+├── e2e/                     # End-to-end tests in a headless browser, standard library only
+├── Makefile
+├── go.mod                   # One dependency: maragu.dev/gomponents
+└── LICENSE                  # AGPL-3.0
 ```
-
-## Adding a New Tool
-
-1. Create `tools/my-tool/` with `package.json`, `tsconfig.json`
-2. Add files: `meta.ts`, `tool.ts` (logic), `page.ts` (UI), `standalone.ts`, `dev.ts`
-3. Register in `src/pages/home.ts`
-4. Run `bun install` and test with `cd tools/my-tool && bun run dev`
-
-See `tools/text-encoder/` for the template.
-
-## Design System
-
-The shared package provides CSS variables, typography, spacing, and component styles. All components use CSS custom properties for theming and dark mode support.
-
-### Web Components
-
-- `<lu-layout>` - Page layout with header/footer slots
-- `<lu-header>` - Site header with navigation and theme toggle
-- `<lu-footer>` - Site footer
-- `<lu-card>` - Tool card
-- `<lu-copy-to-clipboard>` - Copy button with visual feedback
-- `<lu-download-button>` - File download with File System Access API support
 
 ## Privacy
 
-- **No Server Processing**: All tools run 100% in your browser
-- **No Analytics**: We don't track page views or behavior
-- **No Cookies**: Only `localStorage` for theme preference
-- **Open Source**: Auditable under AGPL-3.0
+- **Everything stays on your device.** Files and text are never sent anywhere; the content security policy does not allow a page to contact any other origin.
+- **No analytics, no trackers, no third-party resources.**
+- **No cookies.** The only thing stored is your choice of light or dark theme, in `localStorage`.
+- **Open source**, so that all of this can be checked.
+
+## Contributing
+
+See [CONTRIBUTING.md](./CONTRIBUTING.md).
 
 ## License
 
-GNU Affero General Public License v3.0 (AGPL-3.0)
-
-See [LICENSE](./LICENSE) for details.
-
----
-
-Made with care for privacy.
+GNU Affero General Public License v3.0 (AGPL-3.0). See [LICENSE](./LICENSE).

@@ -1,45 +1,27 @@
-# Dependencies
-node_modules/
-
-# Build outputs
+# Build outputs. A build is prepared next to its destination, in dist.tmp-*,
+# and the site it replaces is set aside in dist.old-* until the swap is done.
 dist/
-.cache/
+dist.tmp-*/
+dist.old-*/
+bin/
+*.wasm
 
-# Bun
-bun.lockb
+# Go artifacts
+*.test
+*.out
+coverage.txt
 
-# IDE
+# IDE & OS
 .idea/
 .vscode/
 *.swp
 *.swo
 *~
-
-# OS
 .DS_Store
 Thumbs.db
 
-# Environment
+# Environment & logs
 .env
 .env.local
 .env.*.local
-
-# Logs
 *.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-
-# Coverage
-coverage/
-
-# TypeScript
-*.tsbuildinfo
-
-# Playwright
-/test-results/
-/playwright-report/
-/blob-report/
-/playwright/.cache/
-
-articles/

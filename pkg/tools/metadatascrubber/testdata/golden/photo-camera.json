@@ -1,0 +1,19 @@
+{
+  "format": "jpeg",
+  "originalSize": 2912,
+  "scrubbedSize": 2034,
+  "bytesRemoved": 878,
+  "metadataBytesCleared": 878,
+  "fieldsRemoved": [
+    "APP1 (EXIF)",
+    "APP1 (XMP)",
+    "APP13 (IPTC / Photoshop)",
+    "COM (Comment)"
+  ],
+  "kept": [
+    "EXIF Orientation",
+    "ICC colour profile"
+  ],
+  "warnings": [],
+  "complete": true
+}

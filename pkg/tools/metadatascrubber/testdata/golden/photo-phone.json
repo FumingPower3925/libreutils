@@ -1,0 +1,17 @@
+{
+  "format": "webp",
+  "originalSize": 2172,
+  "scrubbedSize": 1430,
+  "bytesRemoved": 742,
+  "metadataBytesCleared": 742,
+  "fieldsRemoved": [
+    "EXIF",
+    "XMP"
+  ],
+  "kept": [
+    "ICC colour profile",
+    "EXIF Orientation"
+  ],
+  "warnings": [],
+  "complete": true
+}

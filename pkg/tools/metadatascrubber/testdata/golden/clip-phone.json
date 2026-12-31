@@ -1,0 +1,18 @@
+{
+  "format": "mp4",
+  "originalSize": 3855,
+  "scrubbedSize": 3855,
+  "bytesRemoved": 0,
+  "metadataBytesCleared": 741,
+  "fieldsRemoved": [
+    "moov/mvhd (creation and modification time)",
+    "moov/trak/tkhd (creation and modification time)",
+    "moov/trak/mdia/mdhd (creation and modification time)",
+    "moov/udta",
+    "uuid (XMP)",
+    "free (leftover data in padding)"
+  ],
+  "kept": [],
+  "warnings": [],
+  "complete": true
+}

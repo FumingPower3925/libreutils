@@ -1,0 +1,22 @@
+{
+  "format": "pdf",
+  "originalSize": 3641,
+  "scrubbedSize": 3641,
+  "bytesRemoved": 0,
+  "metadataBytesCleared": 1813,
+  "fieldsRemoved": [
+    "/Producer",
+    "/CreationDate",
+    "/ModDate",
+    "/Title",
+    "/Author",
+    "/Subject",
+    "/Keywords",
+    "/Creator",
+    "XMP metadata stream",
+    "/Metadata reference"
+  ],
+  "kept": [],
+  "warnings": [],
+  "complete": true
+}

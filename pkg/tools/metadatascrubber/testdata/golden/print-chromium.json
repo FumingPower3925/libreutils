@@ -1,0 +1,17 @@
+{
+  "format": "pdf",
+  "originalSize": 15704,
+  "scrubbedSize": 15704,
+  "bytesRemoved": 0,
+  "metadataBytesCleared": 256,
+  "fieldsRemoved": [
+    "/Title",
+    "/Creator",
+    "/Producer",
+    "/CreationDate",
+    "/ModDate"
+  ],
+  "kept": [],
+  "warnings": [],
+  "complete": true
+}
