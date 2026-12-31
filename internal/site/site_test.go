@@ -411,6 +411,9 @@ func TestHomeListsEveryTool(t *testing.T) {
 		if !strings.Contains(home, `<span class="badge">`+tool.Category.Label()+`</span>`) {
 			t.Errorf("the home page lacks the category badge for %s", tool.Slug)
 		}
+		if _, ok := toolGlyphs[tool.Slug]; !ok {
+			t.Errorf("%s has no catalog icon of its own", tool.Slug)
+		}
 		if strings.Contains(home, ">"+tool.Engine.Label()+"<") {
 			t.Errorf("the home page must not display engine pill %q", tool.Engine.Label())
 		}
