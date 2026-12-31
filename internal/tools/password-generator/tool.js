@@ -132,6 +132,9 @@ export function strength(bits) {
   return 'Weak';
 }
 
+// LEVELS places each strength on the five segments of the meter.
+export const LEVELS = { Weak: 1, Fair: 2, Good: 3, Strong: 4, 'Very Strong': 5 };
+
 export function parseWordlist(text) {
   return text.split(/\s+/).filter(Boolean);
 }
@@ -140,6 +143,7 @@ export function init(lu) {
   const { $ } = lu;
   const output = $('#pw-output');
   const meter = $('#pw-meter');
+  const bar = $('#pw-strength');
   const status = $('#pw-status');
   const lengthInput = $('#pw-length');
   let wordlist = null;
@@ -148,11 +152,13 @@ export function init(lu) {
   const show = (secret, bits) => {
     output.value = secret;
     meter.textContent = `${bits.toFixed(1)} bits (${strength(bits)})`;
+    bar.dataset.level = String(LEVELS[strength(bits)]);
     lu.setStatus(status, '');
   };
   const showError = (err) => {
     output.value = '';
     meter.textContent = '–';
+    bar.dataset.level = '0';
     lu.setStatus(status, err.message, 'error');
   };
 

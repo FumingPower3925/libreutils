@@ -22,6 +22,39 @@ func Panel(children ...g.Node) g.Node {
 	return h.Section(h.Class("panel"), g.Group(children))
 }
 
+// Label is the small heading that names a panel or a part of one.
+func Label(text string, attrs ...g.Node) g.Node {
+	return h.H2(h.Class("panel-label"), g.Group(attrs), g.Text(text))
+}
+
+// Bench lays a tool out as a workbench: the main work area, and beside it
+// on wide screens (below it on narrow ones) a side column for settings or
+// reference notes.
+func Bench(main, side g.Node) g.Node {
+	return h.Div(h.Class("bench"),
+		h.Div(h.Class("bench-main"), main),
+		h.Aside(h.Class("bench-side"), side),
+	)
+}
+
+// Glyph is a line icon on a 24 unit grid, drawn by one path. It is
+// decoration: assistive technology skips it, and its colour and stroke come
+// from the style sheet.
+func Glyph(class, path string) g.Node {
+	return h.SVG(h.Class(class), g.Attr("viewBox", "0 0 24 24"), h.Aria("hidden", "true"), g.Attr("focusable", "false"),
+		g.El("path", g.Attr("d", path)),
+	)
+}
+
+// Spec is a list of terms and values, such as the limits of a tool.
+func Spec(pairs ...[2]string) g.Node {
+	items := make([]g.Node, 0, 2*len(pairs))
+	for _, pair := range pairs {
+		items = append(items, h.Div(h.Dt(g.Text(pair[0])), h.Dd(g.Text(pair[1]))))
+	}
+	return h.Dl(h.Class("spec"), g.Group(items))
+}
+
 // Field pairs a label with the control it names.
 func Field(forID, label string, control ...g.Node) g.Node {
 	return h.Div(h.Class("field"), h.Label(h.For(forID), g.Text(label)), g.Group(control))
@@ -67,14 +100,20 @@ func Checkbox(id, label string, checked bool, attrs ...g.Node) g.Node {
 	)
 }
 
+// dropGlyph is a tray with an arrow into it.
+const dropGlyph = "M12 3.5v10.5M7.5 9.5 12 14l4.5-4.5M4 14.5v5.5h16v-5.5"
+
 // Dropzone is an area that takes files by drag and drop, by click and from
 // the keyboard. The file input inside it stays out of the tab order; the zone
-// itself is the control. Scripts wire it up with lu.bindDropzone.
+// itself is the control. Scripts wire it up with lu.bindDropzone, which also
+// names what was chosen last in the empty line at its foot.
 func Dropzone(id, inputID, title, hint string, inputAttrs ...g.Node) g.Node {
 	return h.Div(h.ID(id), h.Class("dropzone"), h.Role("button"), h.TabIndex("0"),
 		g.If(hint != "", h.Aria("describedby", id+"-hint")),
+		Glyph("dropzone-icon", dropGlyph),
 		h.P(h.Class("dropzone-title"), g.Text(title)),
 		g.If(hint != "", h.P(h.ID(id+"-hint"), h.Class("hint"), g.Text(hint))),
+		h.P(h.Class("dropzone-file"), Hidden()),
 		h.Input(h.Type("file"), h.ID(inputID), Hidden(), h.TabIndex("-1"), g.Group(inputAttrs)),
 	)
 }

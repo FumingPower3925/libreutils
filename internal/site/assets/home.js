@@ -1,6 +1,13 @@
 // The catalog on the home page: search as you type and filter by category.
 // The category is kept in the address (/?category=<id>), so that a filtered
-// view can be linked to and survives a reload.
+// view can be linked to and survives a reload. The / key jumps to the
+// search field from anywhere on the page, and Escape empties it.
+
+const pad = (n) => String(n).padStart(2, '0');
+
+// typing reports whether a key press belongs to a field that takes text.
+const typing = (target) => target instanceof Element
+  && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
 
 export function init(lu) {
   const { $, $$ } = lu;
@@ -9,6 +16,7 @@ export function init(lu) {
   const buttons = $$('#category-nav button');
   const empty = $('#tools-empty');
   const count = $('#tools-count');
+  const tally = $('#tools-tally');
   let category = 'all';
 
   const apply = () => {
@@ -22,6 +30,7 @@ export function init(lu) {
     }
     empty.hidden = shown > 0;
     count.textContent = `${shown} of ${cards.length} tools shown`;
+    tally.textContent = `${pad(shown)} / ${pad(cards.length)}`;
     for (const button of buttons) button.setAttribute('aria-pressed', String(button.dataset.category === category));
   };
 
@@ -40,5 +49,17 @@ export function init(lu) {
     });
   }
   search.addEventListener('input', apply);
+  search.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !search.value) return;
+    event.preventDefault();
+    search.value = '';
+    apply();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || typing(event.target)) return;
+    event.preventDefault();
+    search.focus();
+    search.select();
+  });
   if (category !== 'all' || search.value) apply();
 }

@@ -66,7 +66,7 @@ export function init(lu) {
       return el('tr', {},
         el('th', { scope: 'row', text: box.dataset.label }),
         el('td', {}, el('code', { id, class: 'mono digest', text: digests[box.dataset.algo] })),
-        el('td', {}, el('button', { type: 'button', class: 'btn btn-secondary', data: { copyTarget: id }, text: 'Copy', 'aria-label': `Copy the ${box.dataset.label} checksum` })),
+        el('td', { class: 'cell-action' }, el('button', { type: 'button', class: 'btn btn-quiet', data: { copyTarget: id }, text: 'Copy', 'aria-label': `Copy the ${box.dataset.label} checksum` })),
       );
     }));
     resultPanel.hidden = false;

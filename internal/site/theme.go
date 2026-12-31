@@ -17,59 +17,60 @@ type colorToken struct {
 // two themes cannot drift apart and so that the contrast between the colours
 // that are used together can be tested.
 var colorTokens = []colorToken{
+	// Fields: the well of a text input, a select or a text area. The page
+	// itself sits on the warmer canvas, and panels on the card surface.
 	{"bg", "#ffffff", "#121214"},
-	{"bg-subtle", "#f5f4f8", "#1a1a1e"},
-	{"bg-card", "#ffffff", "#1f1f24"},
-	{"bg-hover", "#ebe8f2", "#2a2a31"},
-	{"text", "#1d1d22", "#f1f1f4"},
-	{"text-secondary", "#4f4f58", "#c8c8d0"},
-	{"text-muted", "#63636d", "#a9a9b4"},
-	{"border", "#dddde4", "#36363e"},
-	{"border-strong", "#85858f", "#80808c"},
-	{"link", "#5a3794", "#c9b8ec"},
-	{"focus", "#613e9c", "#cdbcf2"},
-	{"primary", "#613e9c", "#b9a2ea"},
-	{"primary-hover", "#4f3182", "#cdbcf2"},
-	{"on-primary", "#ffffff", "#17121f"},
-	{"badge-bg", "#ebe6f3", "#322a45"},
-	{"badge-text", "#4a2f76", "#d9ccf3"},
-	{"ok-bg", "#e6f4e7", "#16301a"},
-	{"ok-text", "#1e5c22", "#8fe296"},
-	{"warn-bg", "#fdf0c8", "#3a2c0a"},
-	{"warn-text", "#7a3a06", "#f6c858"},
-	{"error-bg", "#fdeaea", "#3b1515"},
-	{"error-text", "#a11d1d", "#ffa39b"},
-	{"hero-a", "#f1edf8", "#221833"},
-	{"hero-b", "#f8f6fb", "#141417"},
-	{"brand-a", "#613e9c", "#c2abf2"},
-	{"brand-b", "#b83018", "#ff9f88"},
-	{"drop-bg", "#ece6f6", "#2b2140"},
-	// The only colour with transparency: the tint of shadows.
-	{"shadow", "#00000014", "#00000066"},
+	{"canvas", "#f6f5f0", "#101113"},
+	{"bg-card", "#fdfdfb", "#17191c"},
+	{"bg-subtle", "#efeee8", "#1e2126"},
+	{"bg-hover", "#e7e5de", "#262a30"},
+	{"text", "#141517", "#eceae4"},
+	{"text-secondary", "#45474d", "#bdbbb4"},
+	{"text-muted", "#5c5e64", "#9d9b94"},
+	// Hairlines divide; they are decoration and carry no meaning alone.
+	{"border", "#dcdad2", "#2b2e34"},
+	// The edge of a control, which has to be seen to be used.
+	{"border-strong", "#7b7d83", "#73767d"},
+	{"link", "#a8391f", "#ff9474"},
+	{"focus", "#c84326", "#ff7f5c"},
+	// The one signal colour: primary actions, the active marker, focus.
+	{"primary", "#c84326", "#f2734d"},
+	{"primary-hover", "#a8391f", "#ff9474"},
+	{"on-primary", "#ffffff", "#141517"},
+	{"accent-bg", "#f9ebe5", "#2b1913"},
+	{"ok-bg", "#e5efe6", "#13251a"},
+	{"ok-text", "#1d5e33", "#86d49f"},
+	{"warn-bg", "#f8ecd2", "#2c2310"},
+	{"warn-text", "#7d4207", "#efc066"},
+	{"error-bg", "#f8e4e0", "#2f1614"},
+	{"error-text", "#a0241b", "#ff9d90"},
+	// The only colour with transparency: the tint of the update notice's shadow.
+	{"shadow", "#1415171a", "#00000080"},
 }
 
 // textPairs lists every combination of text colour and background the style
 // sheet uses. Each must reach the WCAG AA contrast for body text in both
 // themes.
 var textPairs = [][2]string{
-	{"text", "bg"}, {"text", "bg-subtle"}, {"text", "bg-card"}, {"text", "bg-hover"}, {"text", "drop-bg"}, {"text", "hero-a"},
-	{"text-secondary", "bg"}, {"text-secondary", "bg-subtle"}, {"text-secondary", "bg-card"}, {"text-secondary", "bg-hover"},
-	{"text-secondary", "drop-bg"}, {"text-secondary", "hero-a"}, {"text-secondary", "hero-b"},
-	{"text-muted", "bg"}, {"text-muted", "bg-subtle"}, {"text-muted", "bg-card"},
-	{"link", "bg"}, {"link", "bg-subtle"}, {"link", "bg-card"},
+	{"text", "bg"}, {"text", "canvas"}, {"text", "bg-subtle"}, {"text", "bg-card"}, {"text", "bg-hover"}, {"text", "accent-bg"},
+	{"canvas", "text"}, {"bg-card", "text"},
+	{"text-secondary", "bg"}, {"text-secondary", "canvas"}, {"text-secondary", "bg-subtle"}, {"text-secondary", "bg-card"},
+	{"text-secondary", "bg-hover"}, {"text-secondary", "accent-bg"},
+	{"text-muted", "bg"}, {"text-muted", "canvas"}, {"text-muted", "bg-subtle"}, {"text-muted", "bg-card"}, {"text-muted", "bg-hover"},
+	{"link", "bg"}, {"link", "canvas"}, {"link", "bg-subtle"}, {"link", "bg-card"}, {"link", "bg-hover"}, {"link", "accent-bg"},
 	{"on-primary", "primary"}, {"on-primary", "primary-hover"},
-	{"badge-text", "badge-bg"},
 	{"ok-text", "ok-bg"}, {"warn-text", "warn-bg"}, {"error-text", "error-bg"},
-	{"brand-a", "hero-a"}, {"brand-a", "hero-b"}, {"brand-b", "hero-a"}, {"brand-b", "hero-b"},
+	{"ok-text", "bg-card"}, {"warn-text", "bg-card"}, {"error-text", "bg-card"},
 }
 
 // outlinePairs lists the colours that draw the edge of a control, or the
 // focus ring, against the backgrounds they appear on. WCAG asks for a
 // contrast of 3 there.
 var outlinePairs = [][2]string{
-	{"border-strong", "bg"}, {"border-strong", "bg-subtle"}, {"border-strong", "bg-card"},
-	{"focus", "bg"}, {"focus", "bg-subtle"}, {"focus", "bg-card"}, {"focus", "hero-a"},
-	{"primary", "bg"}, {"primary", "bg-subtle"}, {"primary", "bg-card"},
+	{"border-strong", "bg"}, {"border-strong", "canvas"}, {"border-strong", "bg-subtle"}, {"border-strong", "bg-card"},
+	{"focus", "bg"}, {"focus", "canvas"}, {"focus", "bg-subtle"}, {"focus", "bg-card"}, {"focus", "accent-bg"},
+	{"primary", "bg"}, {"primary", "canvas"}, {"primary", "bg-subtle"}, {"primary", "bg-card"}, {"primary", "accent-bg"},
+	{"text", "bg-card"},
 }
 
 const (

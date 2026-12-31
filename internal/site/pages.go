@@ -2,11 +2,14 @@ package site
 
 import (
 	"path"
+	"strconv"
+	"strings"
 
 	g "maragu.dev/gomponents"
 	h "maragu.dev/gomponents/html"
 
 	"github.com/FumingPower3925/libreutils/internal/registry"
+	"github.com/FumingPower3925/libreutils/internal/ui"
 )
 
 const (
@@ -19,8 +22,8 @@ const (
 // addPages renders every page and stores it.
 func (gen *generator) addPages() error {
 	gen.pages = []page{gen.homePage(), gen.aboutPage(), gen.legalPage(), gen.notFoundPage()}
-	for _, tool := range gen.tools {
-		gen.pages = append(gen.pages, gen.toolPage(tool))
+	for i, tool := range gen.tools {
+		gen.pages = append(gen.pages, gen.toolPage(i, tool))
 	}
 	for _, p := range gen.pages {
 		html, err := gen.renderPage(p)
@@ -34,35 +37,46 @@ func (gen *generator) addPages() error {
 
 func (gen *generator) homePage() page {
 	// Only categories that have a tool get a filter button.
-	used := map[registry.Category]bool{}
+	used := map[registry.Category]int{}
 	for _, tool := range gen.tools {
-		used[tool.Category] = true
+		used[tool.Category]++
 	}
-	filter := func(id, label string, pressed bool) g.Node {
+	filter := func(id, label string, pressed bool, n int) g.Node {
 		state := "false"
 		if pressed {
 			state = "true"
 		}
-		return h.Button(h.Type("button"), h.Class("category-btn"), h.Data("category", id), h.Aria("pressed", state), g.Text(label))
+		return h.Button(h.Type("button"), h.Class("category-btn"), h.Data("category", id), h.Aria("pressed", state),
+			g.Text(label), h.Span(h.Class("category-count"), h.Aria("hidden", "true"), g.Text(strconv.Itoa(n))))
 	}
-	filters := []g.Node{filter("all", "All", true)}
+	filters := []g.Node{filter("all", "All", true, len(gen.tools))}
 	for _, category := range registry.Categories() {
-		if used[category] {
-			filters = append(filters, filter(string(category), category.Label(), false))
+		if used[category] > 0 {
+			filters = append(filters, filter(string(category), category.Label(), false, used[category]))
 		}
 	}
 
 	var cards []g.Node
-	for _, tool := range gen.tools {
+	for i, tool := range gen.tools {
 		cards = append(cards, h.Li(h.Data("category", string(tool.Category)), h.Data("search", tool.SearchText()),
 			h.A(h.Class("tool-card"), h.Href(tool.Path()),
-				h.Span(h.Class("tool-card-top"),
-					h.Span(h.Class("badge"), g.Text(tool.Category.Label())),
+				h.Span(h.Class("tool-card-head"),
+					h.Span(h.Class("tool-index"), g.Text(index(i))),
+					toolGlyph(tool.Slug, "tool-icon"),
 				),
-				h.H3(g.Text(tool.Name)),
-				h.P(g.Text(tool.Description)),
+				h.H3(h.Class("tool-name"), g.Text(tool.Name)),
+				h.P(h.Class("tool-desc"), g.Text(tool.Description)),
+				h.Span(h.Class("tool-card-foot"),
+					h.Span(h.Class("badge"), g.Text(tool.Category.Label())),
+					ui.Glyph("tool-arrow", arrowGlyph),
+				),
 			),
 		))
+	}
+	total := index(len(gen.tools) - 1)
+
+	principle := func(label, text string) g.Node {
+		return h.Li(h.Class("principle"), h.H3(h.Class("principle-label"), g.Text(label)), h.P(g.Text(text)))
 	}
 
 	return page{
@@ -72,37 +86,49 @@ func (gen *generator) homePage() page {
 		Nav:         "tools",
 		Assets:      pageAssets{Module: gen.shared.home},
 		Body: g.Group{
-			h.Section(h.Class("hero"),
-				h.P(h.Class("hero-badge"), g.Text("Runs entirely in your browser")),
-				h.H1(h.Class("hero-title"), g.Text("Your privacy-first toolkit")),
-				h.P(h.Class("hero-desc"), g.Text("Free, open-source tools for everyday jobs with files, text and passwords. Your data stays on your device: there is no upload, no account and no tracking.")),
-				h.Ul(h.Class("hero-pillars"),
-					h.Li(g.Text("No uploads")),
-					h.Li(g.Text("No tracking")),
-					h.Li(g.Text("Works offline")),
-					h.Li(g.Text("Open source")),
+			h.Section(h.Class("intro"),
+				h.Div(h.Class("container intro-grid"),
+					h.P(h.Class("eyebrow"), g.Text("Index of "+total+" tools · runs in your browser")),
+					h.H1(h.Class("intro-title"), g.Text("Exact little tools for files, text and secrets.")),
+					h.P(h.Class("intro-lead"), g.Text("Scrub a photo before you share it, verify a download, pack an archive, make a passphrase. Each tool works inside this tab: there is no upload, no account and no tracking.")),
 				),
 			),
-			h.Div(h.Class("container"),
-				h.H2(g.Text("Tools")),
-				h.Div(h.Class("catalog-controls"),
-					h.Div(
-						h.Label(h.For("tool-search"), h.Class("sr-only"), g.Text("Search the tools")),
-						h.Input(h.Type("search"), h.ID("tool-search"), h.Class("search-input"),
-							h.Placeholder("Search, for example: zip, exif, sha256"), h.AutoComplete("off")),
+			h.Section(h.Class("catalog"), h.Aria("labelledby", "catalog-title"),
+				h.Div(h.Class("container"),
+					h.Div(h.Class("catalog-bar"),
+						h.H2(h.ID("catalog-title"), h.Class("sr-only"), g.Text("Tools")),
+						h.Div(h.Class("search-box"),
+							h.Label(h.For("tool-search"), h.Class("sr-only"), g.Text("Search the tools")),
+							ui.Glyph("search-icon", "M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.5 15.5 20 20"),
+							h.Input(h.Type("search"), h.ID("tool-search"), h.Class("search-input"),
+								h.Placeholder("Search: zip, exif, sha256"), h.AutoComplete("off"), h.SpellCheck("false"), h.Aria("keyshortcuts", "/")),
+							h.Kbd(h.Class("kbd"), h.Aria("hidden", "true"), g.Text("/")),
+						),
+						h.Div(h.ID("category-nav"), h.Class("category-nav"), h.Role("group"), h.Aria("label", "Show one category"), g.Group(filters)),
+						h.P(h.ID("tools-tally"), h.Class("catalog-tally"), h.Aria("hidden", "true"), g.Text(total+" / "+total)),
 					),
-					h.Div(h.ID("category-nav"), h.Class("category-nav"), h.Role("group"), h.Aria("label", "Show one category"), g.Group(filters)),
+					h.P(h.ID("tools-count"), h.Class("sr-only"), h.Role("status")),
+					h.Ul(h.ID("tools-grid"), h.Class("tools-grid"), g.Group(cards)),
+					h.P(h.ID("tools-empty"), h.Class("empty-state"), g.Attr("hidden"), g.Text("No tool matches. Try another word or another category.")),
 				),
-				h.P(h.ID("tools-count"), h.Class("sr-only"), h.Role("status")),
-				h.Ul(h.ID("tools-grid"), h.Class("tools-grid"), g.Group(cards)),
-				h.P(h.ID("tools-empty"), h.Class("empty-state"), g.Attr("hidden"), g.Text("No tool matches. Try another word or another category.")),
+			),
+			h.Section(h.Class("principles"), h.Aria("labelledby", "principles-title"),
+				h.Div(h.Class("container principles-grid"),
+					h.H2(h.ID("principles-title"), h.Class("panel-label"), g.Text("Principles")),
+					h.Ul(h.Class("principle-list"),
+						principle("Local", "Files and text are processed by your browser, in this tab. The security policy of the site does not let a page contact any other address."),
+						principle("Private", "No account, no cookies, no analytics and nothing loaded from other sites. The only thing remembered is your choice of theme."),
+						principle("Offline", "After the first visit your browser keeps the whole site, so every tool goes on working without a connection."),
+						principle("Open", "Free software under the AGPL-3.0. Read the source, or watch the network tab while you use a tool."),
+					),
+				),
 			),
 		},
 	}
 }
 
 // toolPage wraps a tool's own page in the frame every tool shares.
-func (gen *generator) toolPage(tool registry.Tool) page {
+func (gen *generator) toolPage(i int, tool registry.Tool) page {
 	assets := pageAssets{Module: gen.scripts[tool.Slug], Data: gen.data[tool.Slug]}
 	if len(tool.Modules) > 0 {
 		assets.Worker = gen.shared.worker
@@ -116,17 +142,23 @@ func (gen *generator) toolPage(tool registry.Tool) page {
 		Title:       tool.Name + " — " + Name,
 		Description: tool.Description,
 		Assets:      assets,
-		Body: h.Div(h.Class("container-narrow"),
+		Body: h.Div(h.Class("container tool-page"),
 			h.Header(h.Class("tool-header"),
 				h.Nav(h.Class("breadcrumb"), h.Aria("label", "Breadcrumb"),
 					h.A(h.Href(pathHome), g.Text("All tools")),
-					h.Span(h.Aria("hidden", "true"), g.Text(" / ")),
+					h.Span(h.Class("breadcrumb-sep"), h.Aria("hidden", "true"), g.Text("/")),
 					h.Span(h.Aria("current", "page"), g.Text(tool.Name)),
 				),
-				h.H1(g.Text(tool.Name)),
-				h.P(g.Text(tool.Description)),
-				h.Div(h.Class("row"),
-					h.Span(h.Class("badge"), g.Text(tool.Category.Label())),
+				h.Div(h.Class("tool-heading"),
+					h.Span(h.Class("tool-glyph"), toolGlyph(tool.Slug, "tool-glyph-icon")),
+					h.Div(h.Class("tool-heading-text"),
+						h.P(h.Class("tool-kicker"),
+							h.Span(h.Class("tool-index"), g.Text(index(i))),
+							h.Span(h.Class("badge"), g.Text(tool.Category.Label())),
+						),
+						h.H1(g.Text(tool.Name)),
+						h.P(h.Class("tool-lede"), g.Text(tool.Description)),
+					),
 				),
 			),
 			tool.Page(),
@@ -134,12 +166,39 @@ func (gen *generator) toolPage(tool registry.Tool) page {
 	}
 }
 
+// docSection is one part of a prose page: its label in the margin and its
+// text beside it.
+func docSection(title string, children ...g.Node) g.Node {
+	return h.Section(h.Class("doc-section"),
+		h.H2(h.Class("doc-label"), g.Text(title)),
+		h.Div(h.Class("doc-body"), g.Group(children)),
+	)
+}
+
+func docHeader(kicker, title, lede string) g.Node {
+	return h.Header(h.Class("doc-header"),
+		h.P(h.Class("eyebrow"), g.Text(kicker)),
+		h.H1(g.Text(title)),
+		h.P(h.Class("doc-lede"), g.Text(lede)),
+	)
+}
+
 func (gen *generator) aboutPage() page {
 	var engines []g.Node
-	for _, tool := range gen.tools {
+	for i, tool := range gen.tools {
+		module := "None"
+		if len(tool.Modules) > 0 {
+			var names []string
+			for _, m := range tool.Modules {
+				names = append(names, m.Name)
+			}
+			module = strings.Join(names, ", ")
+		}
 		engines = append(engines, h.Tr(
+			h.Td(h.Class("num"), g.Text(index(i))),
 			h.Th(h.Scope("row"), h.A(h.Href(tool.Path()), g.Text(tool.Name))),
 			h.Td(g.Text(tool.Engine.Label())),
+			h.Td(h.Class("mono"), g.Text(module)),
 		))
 	}
 	return page{
@@ -147,34 +206,32 @@ func (gen *generator) aboutPage() page {
 		Title:       "About — " + Name,
 		Description: "How LibreUtils works: static pages, small scripts and Go WebAssembly that run on your device, with no uploads, no tracking and no accounts.",
 		Nav:         "about",
-		Body: h.Div(h.Class("container-narrow"),
-			h.Header(h.Class("tool-header"),
-				h.H1(g.Text("About "+Name)),
-				h.P(g.Text("Small, free tools that do their work on your device and nowhere else.")),
-			),
-			h.Section(h.Class("panel"),
-				h.H2(g.Text("What it is")),
+		Body: h.Div(h.Class("container doc"),
+			docHeader("About", "About "+Name, "Small, free tools that do their work on your device and nowhere else."),
+			docSection("What it is",
 				h.P(g.Text(Name+" is a collection of tools for everyday jobs: cleaning metadata from a photo before sharing it, checking a download, packing a few files, generating a password. Many sites offer the same, but ask you to upload your files to do it. Here nothing is uploaded: the page you open contains the whole tool, and your files never leave your browser.")),
 			),
-			h.Section(h.Class("panel"),
-				h.H2(g.Text("How it works")),
+			docSection("How it works",
 				h.P(g.Text("The site is a set of plain HTML pages, generated ahead of time by a Go program. Each tool loads only its own small script. Where the work is heavy, it is done by Go code compiled to WebAssembly (using TinyGo v0.45.0 for crypto-hash and metadata-scrubber, and standard Go 1.27.5 for archive-manager), which runs in a background worker so the page stays responsive, and which is only downloaded when you first use that tool. Here is what each tool runs on:")),
 				h.Div(h.Class("table-wrap"),
-					h.Table(h.Class("data-table"),
+					h.Table(h.Class("data-table spec-table"),
 						h.Caption(h.Class("sr-only"), g.Text("What each tool runs on")),
-						h.THead(h.Tr(h.Th(h.Scope("col"), g.Text("Tool")), h.Th(h.Scope("col"), g.Text("Runs on")))),
+						h.THead(h.Tr(
+							h.Th(h.Scope("col"), h.Class("num"), g.Text("No.")),
+							h.Th(h.Scope("col"), g.Text("Tool")),
+							h.Th(h.Scope("col"), g.Text("Runs on")),
+							h.Th(h.Scope("col"), g.Text("WebAssembly module")),
+						)),
 						h.TBody(g.Group(engines)),
 					),
 				),
 			),
-			h.Section(h.Class("panel"),
-				h.H2(g.Text("Works offline")),
+			docSection("Works offline",
 				h.P(g.Text("After your first visit the browser keeps a copy of the site, so every tool keeps working without a connection. You can also install the site as an app from your browser's menu. When a new version is published you are told, and it is only applied when you choose to reload.")),
 			),
-			h.Section(h.Class("panel"),
-				h.H2(g.Text("Check it yourself")),
+			docSection("Check it yourself",
 				h.P(g.Text("You do not have to take any of this on trust. The complete source code is public, and the network tab of your browser's developer tools shows that using a tool sends nothing anywhere.")),
-				h.P(h.A(h.Href(SourceURL), h.Rel("noopener noreferrer"), g.Text("Source code on GitHub"))),
+				h.P(h.A(h.Class("link-arrow"), h.Href(SourceURL), h.Rel("noopener noreferrer"), g.Text("Source code on GitHub"))),
 			),
 		),
 	}
@@ -182,7 +239,7 @@ func (gen *generator) aboutPage() page {
 
 func (gen *generator) legalPage() page {
 	license := func(title, file string) g.Node {
-		return h.Details(
+		return h.Details(h.Class("license"),
 			h.Summary(g.Text(title)),
 			h.Pre(h.Class("license-text"), h.TabIndex("0"), g.Text(string(mustRead(path.Join("licenses", file))))),
 		)
@@ -192,28 +249,22 @@ func (gen *generator) legalPage() page {
 		Title:       "Legal and privacy — " + Name,
 		Description: "License, privacy statement and third-party notices for LibreUtils: free software under the AGPL-3.0 that processes everything on your device.",
 		Nav:         "legal",
-		Body: h.Div(h.Class("container-narrow"),
-			h.Header(h.Class("tool-header"),
-				h.H1(g.Text("Legal and privacy")),
-				h.P(g.Text("The license of "+Name+", what happens to your data, and the software it is built on.")),
-			),
-			h.Section(h.Class("panel"),
-				h.H2(g.Text("License")),
+		Body: h.Div(h.Class("container doc"),
+			docHeader("Legal", "Legal and privacy", "The license of "+Name+", what happens to your data, and the software it is built on."),
+			docSection("License",
 				h.P(g.Text(Name+" is free software: you may use, study, share and change it under the terms of the GNU Affero General Public License, version 3 (AGPL-3.0). If you run a changed version as a website, that license asks you to offer your users its source code, as this site does:")),
 				h.P(h.A(h.Href(SourceURL), h.Rel("noopener noreferrer"), g.Text("Source code of "+Name))),
 				h.P(g.Text("The software is provided without warranty of any kind. Check results that matter before you rely on them, and keep the originals of files you process.")),
 			),
-			h.Section(h.Class("panel"),
-				h.H2(g.Text("Privacy")),
-				h.Ul(
+			docSection("Privacy",
+				h.Ul(h.Class("ruled-list"),
 					h.Li(g.Text("The files and text you give to a tool are processed on your device. They are not sent to this site or to anyone else.")),
 					h.Li(g.Text("There are no accounts, no cookies, no analytics, no advertising, and no scripts or fonts from other sites.")),
 					h.Li(g.Text("Your browser stores two things for this site: your choice of light or dark theme, and a copy of the site's own files so that it works offline. Clearing the site data in your browser removes both.")),
 					h.Li(g.Text("The pages are delivered by a hosting provider, currently Cloudflare Pages. As with any website, the provider sees the internet address a request comes from and the browser that sent it, and may log them. "+Name+" adds no tracking of its own.")),
 				),
 			),
-			h.Section(h.Class("panel"),
-				h.H2(g.Text("Third-party software")),
+			docSection("Third-party software",
 				h.P(g.Text(Name+" has no JavaScript dependencies. It is built with the following software:")),
 				h.Div(h.Class("table-wrap"),
 					h.Table(h.Class("data-table"),
@@ -252,11 +303,13 @@ func (gen *generator) legalPage() page {
 						),
 					),
 				),
-				license("License of the Go standard library and runtime", "go.txt"),
-				license("License of TinyGo", "tinygo.txt"),
-				license("License of LLVM compiler-rt", "llvm-compiler-rt.txt"),
-				license("License of wasi-libc, cloudlibc and musl", "wasi-libc.txt"),
-				license("License of gomponents", "gomponents.txt"),
+				h.Div(h.Class("license-list"),
+					license("License of the Go standard library and runtime", "go.txt"),
+					license("License of TinyGo", "tinygo.txt"),
+					license("License of LLVM compiler-rt", "llvm-compiler-rt.txt"),
+					license("License of wasi-libc, cloudlibc and musl", "wasi-libc.txt"),
+					license("License of gomponents", "gomponents.txt"),
+				),
 			),
 		),
 	}
@@ -264,23 +317,26 @@ func (gen *generator) legalPage() page {
 
 func (gen *generator) notFoundPage() page {
 	var tools []g.Node
-	for _, tool := range gen.tools {
-		tools = append(tools, h.Li(h.A(h.Href(tool.Path()), g.Text(tool.Name))))
+	for i, tool := range gen.tools {
+		tools = append(tools, h.Li(h.A(h.Href(tool.Path()),
+			h.Span(h.Class("tool-index"), g.Text(index(i))),
+			h.Span(g.Text(tool.Name)),
+		)))
 	}
 	return page{
 		Path:        pathNotFound,
 		Title:       "Page not found — " + Name,
 		Description: "This page does not exist. Go back to the LibreUtils catalog of privacy-first tools that run in your browser.",
 		NoIndex:     true,
-		Body: h.Div(h.Class("container-narrow"),
-			h.Header(h.Class("tool-header"),
+		Body: h.Div(h.Class("container doc"),
+			h.Header(h.Class("doc-header"),
+				h.P(h.Class("error-code"), h.Aria("hidden", "true"), g.Text("404")),
 				h.H1(g.Text("Page not found")),
-				h.P(g.Text("There is nothing at this address. It may have been mistyped, or the page may have moved.")),
+				h.P(h.Class("doc-lede"), g.Text("There is nothing at this address. It may have been mistyped, or the page may have moved.")),
 			),
-			h.Section(h.Class("panel"),
-				h.H2(g.Text("Looking for a tool?")),
-				h.Ul(g.Group(tools)),
-				h.P(h.A(h.Href(pathHome), g.Text("Back to all tools"))),
+			docSection("Looking for a tool?",
+				h.Ul(h.Class("index-list"), g.Group(tools)),
+				h.P(h.A(h.Class("link-arrow"), h.Href(pathHome), g.Text("Back to all tools"))),
 			),
 		),
 	}

@@ -105,9 +105,9 @@ export function init(lu) {
       $('#am-notices').replaceChildren(...notices(listing).map((text) => el('li', { class: 'status status-warn', text })));
       $('#am-entries').replaceChildren(...listing.entries.slice(0, MAX_ROWS).map((entry) => el('tr', {},
         el('td', { class: 'mono', text: entry.name + (entry.encrypted ? ' (encrypted)' : '') }),
-        el('td', { text: entry.isDir ? 'Folder' : lu.formatBytes(entry.size) }),
-        el('td', { text: entry.isDir ? '' : lu.formatBytes(entry.compressedSize) }),
-        el('td', { text: entry.modTime ? entry.modTime.slice(0, 16).replace('T', ' ') : '' }),
+        el('td', { class: 'num', text: entry.isDir ? 'Folder' : lu.formatBytes(entry.size) }),
+        el('td', { class: 'num', text: entry.isDir ? '' : lu.formatBytes(entry.compressedSize) }),
+        el('td', { class: 'num', text: entry.modTime ? entry.modTime.slice(0, 16).replace('T', ' ') : '' }),
       )));
       moreNote($('#am-more'), MAX_ROWS, listing.entries.length, 'entries');
       extractButton.disabled = listing.encrypted || !listing.entries.some((entry) => !entry.isDir);
@@ -130,9 +130,9 @@ export function init(lu) {
         const blob = new Blob([file.data]);
         return el('tr', {},
           el('td', { class: 'mono', text: file.name }),
-          el('td', { text: lu.formatBytes(blob.size) }),
-          el('td', {}, el('button', {
-            type: 'button', class: 'btn btn-secondary', text: 'Save', 'aria-label': `Save ${file.name}`,
+          el('td', { class: 'num', text: lu.formatBytes(blob.size) }),
+          el('td', { class: 'cell-action' }, el('button', {
+            type: 'button', class: 'btn btn-quiet', text: 'Save', 'aria-label': `Save ${file.name}`,
             on: { click: () => lu.triggerDownload(baseName(file.name), blob) },
           })),
         );
@@ -158,9 +158,9 @@ export function init(lu) {
     const total = queue.reduce((sum, file) => sum + file.size, 0);
     $('#am-queue').replaceChildren(...queue.slice(0, MAX_ROWS).map((file) => el('tr', {},
       el('td', { class: 'mono', text: file.name }),
-      el('td', { text: lu.formatBytes(file.size) }),
-      el('td', {}, el('button', {
-        type: 'button', class: 'btn btn-secondary', text: 'Remove', 'aria-label': `Remove ${file.name}`,
+      el('td', { class: 'num', text: lu.formatBytes(file.size) }),
+      el('td', { class: 'cell-action' }, el('button', {
+        type: 'button', class: 'btn btn-quiet', text: 'Remove', 'aria-label': `Remove ${file.name}`,
         on: { click: () => { queue = queue.filter((other) => other !== file); renderQueue(); } },
       })),
     )));

@@ -43,21 +43,29 @@ export function init(lu) {
   const results = $('#ms-results');
   const clear = $('#ms-clear');
 
-  const list = (title, items) => items.length > 0 && [
-    el('p', { class: 'hint', text: title }),
+  // Each group of the report is a ruled list; its kind sets the marker.
+  const list = (title, items, kind) => items.length > 0 && el('section', { class: 'result-group', data: { kind } },
+    el('h3', { class: 'result-group-label', text: title }),
     el('ul', { class: 'result-items' }, tally(items).map((text) => el('li', { text }))),
-  ];
+  );
+
+  const head = (file, meta) => el('header', { class: 'result-head' },
+    el('h2', { class: 'result-name', text: file.name }),
+    meta && el('p', { class: 'result-meta', text: meta }),
+  );
 
   const resultCard = (file, { data, report }) => {
     const { state, kind, headline } = describe(report);
     const cleaned = new Blob([data], { type: file.type || 'application/octet-stream' });
+    const meta = `${FORMAT_LABELS[report.format] ?? report.format} · ${lu.formatBytes(report.originalSize)} → ${lu.formatBytes(report.scrubbedSize)}`;
     return el('article', { class: 'result-card', data: { state } },
-      el('h2', { class: 'result-name', text: file.name }),
+      head(file, meta),
       el('p', { class: `status status-${kind}`, text: headline }),
-      list('Could not be removed:', report.warnings),
-      list('Removed:', report.fieldsRemoved),
-      list('Kept on purpose, because the file needs it:', report.kept),
-      el('p', { class: 'hint', text: `${FORMAT_LABELS[report.format] ?? report.format} · ${lu.formatBytes(report.originalSize)} before, ${lu.formatBytes(report.scrubbedSize)} after` }),
+      el('div', { class: 'result-groups' },
+        list('Could not be removed', report.warnings, 'left'),
+        list('Removed', report.fieldsRemoved, 'removed'),
+        list('Kept on purpose, because the file needs it', report.kept, 'kept'),
+      ),
       el('div', { class: 'row' },
         el('button', {
           type: 'button', class: 'btn btn-primary', text: state === 'clean' ? 'Download a copy' : 'Download the cleaned file',
@@ -68,7 +76,7 @@ export function init(lu) {
   };
 
   const errorCard = (file, err) => el('article', { class: 'result-card', data: { state: 'error' } },
-    el('h2', { class: 'result-name', text: file.name }),
+    head(file, lu.formatBytes(file.size)),
     el('p', { class: 'status status-error', text: `Not cleaned. ${lu.errorText(err)}` }),
   );
 

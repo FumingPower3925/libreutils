@@ -23,10 +23,12 @@ const (
 
 type point struct{ x, y int }
 
-// The two ends of the brand gradient, top left to bottom right.
+// The colours of the mark: a carbon tile, a white letter and one signal dot.
+// brandStart is the colour of the tile, which fills every corner of an
+// opaque icon.
 var (
-	brandStart = color.NRGBA{R: 0x61, G: 0x3e, B: 0x9c, A: 0xff}
-	brandEnd   = color.NRGBA{R: 0xd3, G: 0x38, B: 0x1c, A: 0xff}
+	brandStart = color.NRGBA{R: 0x14, G: 0x15, B: 0x17, A: 0xff}
+	signal     = color.NRGBA{R: 0xc8, G: 0x43, B: 0x26, A: 0xff}
 	white      = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
 )
 
@@ -110,15 +112,6 @@ func (m *mask) roundedRect(left, top, size, radius int) {
 	})
 }
 
-// gradient is the brand gradient at pixel (x, y) of a w×h picture.
-func gradient(x, y, w, h int) color.NRGBA {
-	num, den := x+y, w+h-2
-	mix := func(a, b uint8) uint8 {
-		return uint8((int(a)*(den-num) + int(b)*num + den/2) / den)
-	}
-	return color.NRGBA{R: mix(brandStart.R, brandEnd.R), G: mix(brandStart.G, brandEnd.G), B: mix(brandStart.B, brandEnd.B), A: 0xff}
-}
-
 // blend lays colour c over dst with a weight of num out of den.
 func blend(dst, c color.NRGBA, num, den int) color.NRGBA {
 	mix := func(a, b uint8) uint8 {
@@ -128,12 +121,17 @@ func blend(dst, c color.NRGBA, num, den int) color.NRGBA {
 }
 
 // The mark is the favicon's path "M38 26V72H66" with a stroke 12 wide, on a
-// square of 100 units.
-var markPath = []point{{38, 26}, {38, 72}, {66, 72}}
+// square of 100 units, and the favicon's signal dot: a circle of radius 7
+// centred on (66, 34).
+var (
+	markPath = []point{{38, 26}, {38, 72}, {66, 72}}
+	markDot  = point{66, 34}
+)
 
 const (
 	markBox    = 100
 	markStroke = 12
+	markDotR   = 7
 )
 
 // drawMark strokes the mark into m, scaled so that its 100-unit square is
@@ -146,20 +144,28 @@ func drawMark(m *mask, left, top, size int) {
 	m.polyline(scaled, markStroke*size*subUnits/markBox/2)
 }
 
+// drawDot fills the signal dot into m, placed and scaled as drawMark places
+// the letter.
+func drawDot(m *mask, left, top, size int) {
+	centre := point{left*subUnits + markDot.x*size*subUnits/markBox, top*subUnits + markDot.y*size*subUnits/markBox}
+	m.stroke(centre, centre, markDotR*size*subUnits/markBox)
+}
+
 // iconPNG draws a square icon. The mark fills markPercent of the width;
 // cornerPercent rounds the corners of the background and leaves what is
 // outside transparent.
 func iconPNG(size, markPercent, cornerPercent int) []byte {
 	shape := newMask(size, size)
 	shape.roundedRect(0, 0, size, size*cornerPercent/100)
-	mark := newMask(size, size)
+	mark, dot := newMask(size, size), newMask(size, size)
 	inner := size * markPercent / 100
 	drawMark(mark, (size-inner)/2, (size-inner)/2, inner)
+	drawDot(dot, (size-inner)/2, (size-inner)/2, inner)
 
 	img := image.NewNRGBA(image.Rect(0, 0, size, size))
 	for y := range size {
 		for x := range size {
-			c := blend(gradient(x, y, size, size), white, mark.coverage(x, y), sampleMax)
+			c := blend(blend(brandStart, signal, dot.coverage(x, y), sampleMax), white, mark.coverage(x, y), sampleMax)
 			c.A = uint8(shape.coverage(x, y) * 0xff / sampleMax)
 			if c.A == 0 {
 				c = color.NRGBA{}
@@ -258,7 +264,7 @@ const (
 )
 
 // ogImagePNG draws the picture shown when a page is shared: the icon and the
-// name, white on the brand gradient.
+// name, white on the carbon of the tile.
 func ogImagePNG() []byte {
 	const (
 		tileSize  = 200
@@ -272,15 +278,17 @@ func ogImagePNG() []byte {
 	// The icon is a lighter tile with the mark on it, so that the mark does
 	// not read as one more letter of the name.
 	tile := newMask(ogWidth, ogHeight)
-	tile.roundedRect(left, tileTop, tileSize, tileSize*18/100)
-	shapes := newMask(ogWidth, ogHeight)
+	tile.roundedRect(left, tileTop, tileSize, tileSize*14/100)
+	shapes, dot := newMask(ogWidth, ogHeight), newMask(ogWidth, ogHeight)
 	drawMark(shapes, left, tileTop, tileSize)
+	drawDot(dot, left, tileTop, tileSize)
 	drawWordmark(shapes, left+tileSize+gap, (ogHeight-capHeight)/2, capHeight)
 
 	img := image.NewNRGBA(image.Rect(0, 0, ogWidth, ogHeight))
 	for y := range ogHeight {
 		for x := range ogWidth {
-			c := blend(gradient(x, y, ogWidth, ogHeight), white, tile.coverage(x, y), sampleMax*5)
+			c := blend(brandStart, white, tile.coverage(x, y), sampleMax*12)
+			c = blend(c, signal, dot.coverage(x, y), sampleMax)
 			img.SetNRGBA(x, y, blend(c, white, shapes.coverage(x, y), sampleMax))
 		}
 	}

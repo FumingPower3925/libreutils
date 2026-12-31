@@ -1,0 +1,50 @@
+package site
+
+import (
+	"fmt"
+
+	g "maragu.dev/gomponents"
+
+	"github.com/FumingPower3925/libreutils/internal/ui"
+)
+
+// toolGlyphs holds the line icon of each tool, as one path on a 24 unit
+// grid. A tool without one gets fallbackGlyph, so a new tool never breaks
+// the catalog.
+var toolGlyphs = map[string]glyphPath{
+	// A crate with its lid lifted.
+	"archive-manager": {"M3.5 8.5h17V20h-17zM2.5 4.5h19v4h-19zM10 12.5h4"},
+	// The number sign, as in a digest.
+	"checksum-generator": {"M10 3.5 8 20.5M16 3.5l-2 17M4.5 8.75h16M3.5 15.25h16"},
+	// A padlock.
+	"encryption-decryption": {"M5 11h14v9.5H5zM8 11V7.5a4 4 0 0 1 8 0V11M12 14.5v2.5"},
+	// A picture frame with a horizon and a sun.
+	"image-compressor": {"M3.5 5h17v14h-17zM3.5 15.5l5-5 5 5 2.5-2.5 4.5 4.5M15.5 7.75a1.25 1.25 0 1 0 0 2.5 1.25 1.25 0 0 0 0-2.5z"},
+	// An eye, struck through.
+	"metadata-scrubber": {"M2.5 12S6 6.5 12 6.5s9.5 5.5 9.5 5.5-3.5 5.5-9.5 5.5S2.5 12 2.5 12zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM4.5 19.5l15-15"},
+	// A masked field: three asterisks on a line.
+	"password-generator": {"M5 7.5v6M2.4 9l5.2 3M2.4 12l5.2-3M12 7.5v6M9.4 9l5.2 3M9.4 12l5.2-3M19 7.5v6M16.4 9l5.2 3M16.4 12l5.2-3M3 18h18"},
+	// Angle brackets around a slash.
+	"text-encoder": {"M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 4.5l-3 15"},
+}
+
+// glyphPath is the d attribute of an SVG path.
+type glyphPath struct{ d string }
+
+var fallbackGlyph = glyphPath{"M4.5 4.5h15v15h-15zM9 12h6"}
+
+// arrowGlyph points onwards, at the foot of a catalog entry.
+const arrowGlyph = "M4 12h15M13.5 6.5 19 12l-5.5 5.5"
+
+func toolGlyph(slug, class string) g.Node {
+	path, ok := toolGlyphs[slug]
+	if !ok {
+		path = fallbackGlyph
+	}
+	return ui.Glyph(class, path.d)
+}
+
+// index is the two-digit number of the n-th entry, counted from one.
+func index(n int) string {
+	return fmt.Sprintf("%02d", n+1)
+}
