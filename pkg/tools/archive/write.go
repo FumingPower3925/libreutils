@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"bytes"
+	"compress/flate"
 	"compress/gzip"
 	"errors"
 	"fmt"
@@ -43,10 +44,15 @@ func IsSingleFileFormat(format Format) bool {
 	}
 }
 
-// Create builds a new archive in memory in the requested format. File names
-// are validated against traversal; repeated names are made unique by adding a
-// numeric suffix, so no input is silently dropped.
+// Create builds a new archive in memory in the requested format using default
+// compression and no password.
 func Create(files []InputFile, format Format) ([]byte, error) {
+	return CreateWithOptions(files, format, CreateOptions{})
+}
+
+// CreateWithOptions builds a new archive in memory with the requested format,
+// compression level and optional password (WinZip AES-256 for ZIP).
+func CreateWithOptions(files []InputFile, format Format, opts CreateOptions) ([]byte, error) {
 	streams := make([]InputStream, len(files))
 	for i, f := range files {
 		streams[i] = InputStream{
@@ -56,17 +62,32 @@ func Create(files []InputFile, format Format) ([]byte, error) {
 		}
 	}
 	var buf bytes.Buffer
-	if err := CreateTo(&buf, streams, format); err != nil {
+	if err := CreateToWithOptions(&buf, streams, format, opts); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil
 }
 
-// CreateTo streams files into w in the requested archive format using a
-// bounded copy buffer so large files never need to be held completely in RAM.
+// CreateTo streams files into w in the requested archive format using default
+// compression and no password.
 func CreateTo(w io.Writer, files []InputStream, format Format) error {
+	return CreateToWithOptions(w, files, format, CreateOptions{})
+}
+
+// CreateToWithOptions streams files into w in the requested archive format
+// using a bounded copy buffer so large files never need to be held completely
+// in RAM.
+func CreateToWithOptions(w io.Writer, files []InputStream, format Format, opts CreateOptions) error {
 	if len(files) == 0 {
 		return errors.New("at least one file is required")
+	}
+
+	level, err := normalizeLevel(opts.Level, format)
+	if err != nil {
+		return err
+	}
+	if opts.Password != "" && format != FormatZIP {
+		return errors.New("password encryption is only supported for ZIP archives")
 	}
 
 	sanitized := make([]InputStream, 0, len(files))
@@ -87,21 +108,27 @@ func CreateTo(w io.Writer, files []InputStream, format Format) error {
 
 	now := time.Now().UTC().Truncate(time.Second)
 	buf := make([]byte, streamBufSize)
-	var err error
 
 	switch format {
 	case FormatZIP:
-		err = writeZIPStreams(w, sanitized, now, buf)
+		if opts.Password != "" {
+			err = writeEncryptedZIPStreams(w, sanitized, now, buf, level, opts.Password)
+		} else {
+			err = writeZIPStreams(w, sanitized, now, buf, level)
+		}
 	case FormatTAR:
 		err = writeTARStreams(w, sanitized, now, buf)
 	case FormatTarGz:
-		gw := gzip.NewWriter(w)
-		if err = writeTARStreams(gw, sanitized, now, buf); err == nil {
-			err = gw.Close()
+		var gw *gzip.Writer
+		gw, err = gzip.NewWriterLevel(w, gzipLevel(level))
+		if err == nil {
+			if err = writeTARStreams(gw, sanitized, now, buf); err == nil {
+				err = gw.Close()
+			}
 		}
 	case FormatTarZst:
 		var zw *zstd.Encoder
-		zw, err = zstd.NewWriter(w, zstd.WithEncoderConcurrency(1))
+		zw, err = zstd.NewWriter(w, zstd.WithEncoderConcurrency(1), zstd.WithEncoderLevel(zstdLevel(level)))
 		if err == nil {
 			if err = writeTARStreams(zw, sanitized, now, buf); err == nil {
 				err = zw.Close()
@@ -111,7 +138,7 @@ func CreateTo(w io.Writer, files []InputStream, format Format) error {
 		}
 	case FormatTarXz:
 		var xw *xz.Writer
-		xw, err = xz.NewWriter(w)
+		xw, err = newXZWriter(w, level)
 		if err == nil {
 			if err = writeTARStreams(xw, sanitized, now, buf); err == nil {
 				err = xw.Close()
@@ -119,7 +146,7 @@ func CreateTo(w io.Writer, files []InputStream, format Format) error {
 		}
 	case FormatTarBz2:
 		var bw *dsbzip2.Writer
-		bw, err = dsbzip2.NewWriter(w, &dsbzip2.WriterConfig{Level: dsbzip2.DefaultCompression})
+		bw, err = dsbzip2.NewWriter(w, &dsbzip2.WriterConfig{Level: bzip2Level(level)})
 		if err == nil {
 			if err = writeTARStreams(bw, sanitized, now, buf); err == nil {
 				err = bw.Close()
@@ -129,13 +156,13 @@ func CreateTo(w io.Writer, files []InputStream, format Format) error {
 		if len(sanitized) != 1 {
 			return errors.New("gzip holds exactly one file (use tar.gz for several)")
 		}
-		err = writeGzipStream(w, sanitized[0], now, buf)
+		err = writeGzipStream(w, sanitized[0], now, buf, level)
 	case FormatZstd:
 		if len(sanitized) != 1 {
 			return errors.New("zstd holds exactly one file (use tar.zst for several)")
 		}
 		var zw *zstd.Encoder
-		zw, err = zstd.NewWriter(w, zstd.WithEncoderConcurrency(1))
+		zw, err = zstd.NewWriter(w, zstd.WithEncoderConcurrency(1), zstd.WithEncoderLevel(zstdLevel(level)))
 		if err == nil {
 			if _, err = io.CopyBuffer(zw, sanitized[0].Reader, buf); err == nil {
 				err = zw.Close()
@@ -148,7 +175,7 @@ func CreateTo(w io.Writer, files []InputStream, format Format) error {
 			return errors.New("xz holds exactly one file (use tar.xz for several)")
 		}
 		var xw *xz.Writer
-		xw, err = xz.NewWriter(w)
+		xw, err = newXZWriter(w, level)
 		if err == nil {
 			if _, err = io.CopyBuffer(xw, sanitized[0].Reader, buf); err == nil {
 				err = xw.Close()
@@ -159,7 +186,7 @@ func CreateTo(w io.Writer, files []InputStream, format Format) error {
 			return errors.New("bzip2 holds exactly one file (use tar.bz2 for several)")
 		}
 		var bw *dsbzip2.Writer
-		bw, err = dsbzip2.NewWriter(w, &dsbzip2.WriterConfig{Level: dsbzip2.DefaultCompression})
+		bw, err = dsbzip2.NewWriter(w, &dsbzip2.WriterConfig{Level: bzip2Level(level)})
 		if err == nil {
 			if _, err = io.CopyBuffer(bw, sanitized[0].Reader, buf); err == nil {
 				err = bw.Close()
@@ -172,6 +199,86 @@ func CreateTo(w io.Writer, files []InputStream, format Format) error {
 		return fmt.Errorf("create %s archive: %w", format, err)
 	}
 	return nil
+}
+
+func normalizeLevel(level CompressionLevel, format Format) (CompressionLevel, error) {
+	if level == "" {
+		return LevelDefault, nil
+	}
+	switch level {
+	case LevelStore:
+		if format != FormatZIP && format != FormatTAR {
+			return "", fmt.Errorf("store (no compression) is only supported for ZIP and TAR archives, not %q", format)
+		}
+		return LevelStore, nil
+	case LevelFast, LevelDefault, LevelBetter, LevelBest:
+		return level, nil
+	default:
+		return "", fmt.Errorf("unknown compression level %q", level)
+	}
+}
+
+func flateLevel(level CompressionLevel) int {
+	switch level {
+	case LevelFast:
+		return flate.BestSpeed // 1
+	case LevelBetter:
+		return 7
+	case LevelBest:
+		return flate.BestCompression // 9
+	default:
+		return flate.DefaultCompression // 6
+	}
+}
+
+func gzipLevel(level CompressionLevel) int {
+	switch level {
+	case LevelFast:
+		return gzip.BestSpeed // 1
+	case LevelBetter:
+		return 7
+	case LevelBest:
+		return gzip.BestCompression // 9
+	default:
+		return gzip.DefaultCompression // 6
+	}
+}
+
+func zstdLevel(level CompressionLevel) zstd.EncoderLevel {
+	switch level {
+	case LevelFast:
+		return zstd.SpeedFastest
+	case LevelBetter:
+		return zstd.SpeedBetterCompression
+	case LevelBest:
+		return zstd.SpeedBestCompression
+	default:
+		return zstd.SpeedDefault
+	}
+}
+
+func bzip2Level(level CompressionLevel) int {
+	switch level {
+	case LevelFast:
+		return dsbzip2.BestSpeed // 1
+	case LevelBetter:
+		return 7
+	case LevelBest:
+		return dsbzip2.BestCompression // 9
+	default:
+		return dsbzip2.DefaultCompression // 6
+	}
+}
+
+func newXZWriter(w io.Writer, level CompressionLevel) (*xz.Writer, error) {
+	dictCap := 8 << 20 // Balanced: 8 MiB dictionary (xz default)
+	switch level {
+	case LevelFast:
+		dictCap = 1 << 20 // Fast: 1 MiB dictionary
+	case LevelBetter, LevelBest:
+		dictCap = 16 << 20 // Maximum: 16 MiB dictionary (safe in WASM)
+	}
+	return xz.WriterConfig{DictCap: dictCap}.NewWriter(w)
 }
 
 // uniqueName returns name, or name with " (n)" inserted before its extension
@@ -190,10 +297,19 @@ func uniqueName(name string, taken map[string]bool) string {
 	}
 }
 
-func writeZIPStreams(w io.Writer, files []InputStream, now time.Time, buf []byte) error {
+func writeZIPStreams(w io.Writer, files []InputStream, now time.Time, buf []byte, level CompressionLevel) error {
 	zw := zip.NewWriter(w)
+	method := zip.Deflate
+	if level == LevelStore {
+		method = zip.Store
+	} else {
+		lvl := flateLevel(level)
+		zw.RegisterCompressor(zip.Deflate, func(out io.Writer) (io.WriteCloser, error) {
+			return flate.NewWriter(out, lvl)
+		})
+	}
 	for _, f := range files {
-		fw, err := zw.CreateHeader(&zip.FileHeader{Name: f.Name, Method: zip.Deflate, Modified: now})
+		fw, err := zw.CreateHeader(&zip.FileHeader{Name: f.Name, Method: method, Modified: now})
 		if err != nil {
 			return err
 		}
@@ -224,8 +340,11 @@ func writeTARStreams(w io.Writer, files []InputStream, now time.Time, buf []byte
 	return tw.Close()
 }
 
-func writeGzipStream(w io.Writer, f InputStream, now time.Time, buf []byte) error {
-	gw := gzip.NewWriter(w)
+func writeGzipStream(w io.Writer, f InputStream, now time.Time, buf []byte, level CompressionLevel) error {
+	gw, err := gzip.NewWriterLevel(w, gzipLevel(level))
+	if err != nil {
+		return err
+	}
 	// The gzip header can only store Latin-1 names; leave it out otherwise
 	// rather than fail the whole archive.
 	if name := baseName(f.Name); isLatin1(name) {

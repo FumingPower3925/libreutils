@@ -1,7 +1,8 @@
 // Archive Manager. Reading, previewing, extracting and packing archives runs
 // in the Go WebAssembly module archive-manager via streaming File.slice()
-// handles; this script manages the browser UI, search/sort/pagination, safe
-// previews, and downloads.
+// handles; this script manages the browser UI, search/sort/pagination,
+// hovering preview modal, password unlock/create, compression levels, and
+// downloads.
 
 export const INITIAL_ROWS = 5;
 export const ROW_STEP = 50;
@@ -26,6 +27,8 @@ export const FORMATS = {
   xz: { extension: 'xz', mime: 'application/x-xz', label: 'XZ', single: true },
   bz2: { extension: 'bz2', mime: 'application/x-bzip2', label: 'BZ2', single: true },
 };
+
+export const COMPRESSION_LEVELS = ['store', 'fast', 'default', 'best'];
 
 const READ_LABELS = {
   ...Object.fromEntries(Object.entries(FORMATS).map(([id, format]) => [id, format.label])),
@@ -77,6 +80,19 @@ export function fileExtension(path) {
   const dot = name.lastIndexOf('.');
   if (dot <= 0 || dot === name.length - 1) return name;
   return name.slice(dot + 1);
+}
+
+// classifyPasswordError inspects a WASM error for structured password tags.
+export function classifyPasswordError(err) {
+  const msg = String(err?.message ?? err ?? '');
+  if (msg.startsWith('ERR_WRONG_PASSWORD:')) return 'wrong';
+  if (msg.startsWith('ERR_PASSWORD_REQUIRED:')) return 'required';
+  return null;
+}
+
+// stripErrorCode removes a structured machine prefix before displaying text.
+export function stripErrorCode(err) {
+  return String(err?.message ?? err ?? '').replace(/^ERR_[A-Z_]+:\s*/, '');
 }
 
 // classifyPreview determines how an archive entry should be previewed and how
@@ -188,8 +204,12 @@ export function summarize(listing, formatBytes) {
 // notices lists what the user must know before trusting a listing.
 export function notices(listing) {
   const out = [];
-  if (listing.encrypted) out.push('This archive is password-protected. Its contents are listed, but encrypted entries cannot be extracted here.');
-  if (listing.truncated) out.push(`This archive has more entries than can be listed at once. Only the first ${listing.entries.length} are shown.`);
+  if (listing.encrypted && !listing.unlocked) {
+    out.push('This archive contains password-protected entries. Enter the password above to preview or extract them.');
+  }
+  if (listing.truncated) {
+    out.push(`This archive has more entries than can be listed at once. Only the first ${listing.entries.length} are shown.`);
+  }
   const skipped = listing.skipped ?? [];
   if (skipped.length) {
     const shown = skipped.slice(0, 5).map((entry) => `${entry.name} (${entry.reason})`).join('; ');
@@ -218,16 +238,33 @@ async function writeToDirectory(rootHandle, relativePath, bytes) {
   }
 }
 
+function bindPasswordToggle(input, button) {
+  button.addEventListener('click', () => {
+    const reveal = input.type === 'password';
+    input.type = reveal ? 'text' : 'password';
+    button.setAttribute('aria-pressed', String(reveal));
+  });
+}
+
 export function init(lu) {
   const { $, el } = lu;
   const status = $('#am-status');
-  const fail = (err) => lu.setStatus(status, lu.errorText(err), 'error');
+  const fail = (err) => lu.setStatus(status, lu.errorText(stripErrorCode(err)), 'error');
 
-  lu.bindTabs($('.tab-group'));
+  lu.bindTabs($('.tab-group'), () => lu.setStatus(status, ''));
 
   // --- Open an archive -------------------------------------------------------
 
   const openZone = $('#am-drop');
+  const unlockBox = $('#am-unlock');
+  const unlockTitle = $('#am-unlock-title');
+  const unlockDesc = $('#am-unlock-desc');
+  const unlockInput = $('#am-unlock-password');
+  const unlockShow = $('#am-unlock-show');
+  const unlockSubmit = $('#am-unlock-submit');
+  const unlockCancel = $('#am-unlock-cancel');
+  const unlockError = $('#am-unlock-error');
+
   const listingBox = $('#am-listing');
   const extractButton = $('#am-extract');
   const extractFolderButton = $('#am-extract-folder');
@@ -247,7 +284,7 @@ export function init(lu) {
   const showAllBtn = $('#am-show-all');
   const collapseBtn = $('#am-collapse');
 
-  const previewDrawer = $('#am-preview');
+  const previewDialog = $('#am-preview');
   const previewName = $('#am-preview-name');
   const previewMeta = $('#am-preview-meta');
   const previewNotice = $('#am-preview-notice');
@@ -261,6 +298,8 @@ export function init(lu) {
   const filesMore = $('#am-files-more');
   const filesShowMore = $('#am-files-show-more');
 
+  bindPasswordToggle(unlockInput, unlockShow);
+
   const supportsDirPicker = typeof window.showDirectoryPicker === 'function';
   if (supportsDirPicker) {
     extractFolderButton.hidden = false;
@@ -268,15 +307,19 @@ export function init(lu) {
   }
 
   let opened = null; // File handle currently inspected
-  let currentListing = null; // latest listing result
+  let sessionPassword = ''; // In-memory only for the current open archive
+  let archiveUnlocked = false;
+  let pendingAction = null;
+  let currentListing = null;
   let sortedEntries = [];
   let filteredEntries = [];
   let visibleRows = INITIAL_ROWS;
-  let extractedFiles = []; // [{ name, blob }]
+  let extractedFiles = [];
   let visibleExtracted = ROW_STEP;
   let previewObjectURL = null;
   let previewEntry = null;
   let previewFullBlob = null;
+  let previewTrigger = null;
 
   const revokePreviewURL = () => {
     if (previewObjectURL) {
@@ -285,17 +328,72 @@ export function init(lu) {
     }
   };
 
-  const closePreview = () => {
+  const resetPreviewState = () => {
     revokePreviewURL();
     previewEntry = null;
     previewFullBlob = null;
-    previewDrawer.hidden = true;
     previewNotice.hidden = true;
+    previewNotice.textContent = '';
     previewBody.replaceChildren();
   };
 
+  const closePreview = () => {
+    if (previewDialog.open) {
+      previewDialog.close();
+    } else {
+      resetPreviewState();
+    }
+  };
+
+  previewDialog.addEventListener('close', () => {
+    const trigger = previewTrigger;
+    previewTrigger = null;
+    resetPreviewState();
+    if (trigger && trigger.isConnected) {
+      trigger.focus();
+    }
+  });
+
+  previewDialog.addEventListener('click', (event) => {
+    if (event.target === previewDialog) {
+      previewDialog.close();
+    }
+  });
+
+  const resetUnlockPrompt = () => {
+    unlockBox.hidden = true;
+    unlockInput.value = '';
+    unlockInput.type = 'password';
+    unlockShow.setAttribute('aria-pressed', 'false');
+    unlockError.hidden = true;
+    unlockError.textContent = '';
+  };
+
+  const showUnlockPrompt = (description, { errorMessage = '', focus = true } = {}) => {
+    if (!opened) return;
+    unlockTitle.textContent = `Unlock ${opened.name}`;
+    unlockDesc.textContent = description;
+    if (errorMessage) {
+      unlockError.textContent = errorMessage;
+      unlockError.hidden = false;
+    } else {
+      unlockError.textContent = '';
+      unlockError.hidden = true;
+    }
+    unlockBox.hidden = false;
+    if (focus) {
+      unlockInput.focus();
+      if (errorMessage) unlockInput.select();
+    }
+  };
+
   const clearOpened = () => {
+    previewTrigger = null;
     closePreview();
+    sessionPassword = '';
+    archiveUnlocked = false;
+    pendingAction = null;
+    resetUnlockPrompt();
     currentListing = null;
     sortedEntries = [];
     filteredEntries = [];
@@ -313,22 +411,73 @@ export function init(lu) {
     $('#am-notices').replaceChildren();
   };
 
+  const applyListing = (file, listing) => {
+    currentListing = listing;
+    archiveUnlocked = Boolean(listing.unlocked || (listing.encrypted && sessionPassword !== ''));
+    sortedEntries = sortEntries(listing.entries, sortSelect.value);
+    visibleRows = INITIAL_ROWS;
+
+    $('#am-title').textContent = file.name;
+    $('#am-summary').textContent = summarize(listing, lu.formatBytes);
+    const listingNotices = notices(listing);
+    $('#am-notices').replaceChildren(...listingNotices.map((text) => el('li', { class: 'status status-warn', text })));
+
+    const hasFiles = listing.entries.some((entry) => !entry.isDir);
+    const locked = Boolean(listing.encrypted && !archiveUnlocked);
+    extractButton.disabled = locked || !hasFiles;
+    extractFolderButton.disabled = locked || !hasFiles;
+    listingBox.hidden = false;
+    renderBrowser();
+
+    if (locked) {
+      showUnlockPrompt('Encrypted entries detected. Enter the archive password to preview or extract them. The password stays in memory for this archive only.');
+    } else {
+      resetUnlockPrompt();
+    }
+  };
+
+  const handlePasswordFailure = (err, retryAction) => {
+    const kind = classifyPasswordError(err);
+    if (!kind) return false;
+    pendingAction = retryAction ?? null;
+    if (kind === 'wrong') {
+      sessionPassword = '';
+      archiveUnlocked = false;
+      lu.setStatus(status, '');
+      showUnlockPrompt('Enter the password for this archive. It stays in memory for this session only.', {
+        errorMessage: 'Wrong password — try again.',
+        focus: true,
+      });
+    } else {
+      lu.setStatus(status, '');
+      showUnlockPrompt('This archive is password-protected. Enter its password to inspect and extract its contents. The password stays in memory for this archive only.', {
+        focus: true,
+      });
+    }
+    return true;
+  };
+
   const downloadSingleEntry = async (entry) => {
     if (!opened) return;
     lu.setStatus(status, `Extracting ${entry.name}…`);
     try {
+      const args = sessionPassword
+        ? [opened.name, opened, entry.name, sessionPassword]
+        : [opened.name, opened, entry.name];
       const res = await lu.busy([openZone, extractButton, extractFolderButton], () =>
-        lu.callWasm('archive-manager', 'extractOne', [opened.name, opened, entry.name], { timeout: SLOW_CALL }),
+        lu.callWasm('archive-manager', 'extractOne', args, { timeout: SLOW_CALL }),
       );
       const blob = new Blob([res.data]);
       lu.triggerDownload(baseName(res.name), blob);
       lu.setStatus(status, `Extracted ${baseName(res.name)} (${lu.formatBytes(blob.size)}).`, 'ok');
     } catch (err) {
-      fail(err);
+      if (!handlePasswordFailure(err, () => downloadSingleEntry(entry))) {
+        fail(err);
+      }
     }
   };
 
-  const openPreview = async (entry) => {
+  const openPreview = async (entry, trigger = null) => {
     if (!opened) return;
     const plan = classifyPreview(entry.name);
     const requestBytes = plan.kind === 'auto' && entry.size > TEXT_PREVIEW_LIMIT
@@ -338,23 +487,31 @@ export function init(lu) {
     revokePreviewURL();
     previewEntry = entry;
     previewFullBlob = null;
+    previewTrigger = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     previewName.textContent = entry.name;
     previewMeta.textContent = `Loading preview (${lu.formatBytes(entry.size)})…`;
     previewNotice.hidden = true;
+    previewNotice.textContent = '';
     previewBody.replaceChildren();
-    previewDrawer.hidden = false;
+    if (!previewDialog.open) {
+      previewDialog.showModal();
+    }
 
     try {
+      const args = sessionPassword
+        ? [opened.name, opened, entry.name, requestBytes, sessionPassword]
+        : [opened.name, opened, entry.name, requestBytes];
       const res = await lu.busy([openZone, extractButton, extractFolderButton], () =>
-        lu.callWasm('archive-manager', 'previewOne', [opened.name, opened, entry.name, requestBytes], { timeout: SLOW_CALL }),
+        lu.callWasm('archive-manager', 'previewOne', args, { timeout: SLOW_CALL }),
       );
+      if (!previewDialog.open || previewEntry !== entry) return;
+
       const bytes = res.data;
       const totalSize = Math.max(res.size ?? 0, entry.size ?? 0, bytes.byteLength);
       if (!res.truncated) {
         previewFullBlob = new Blob([bytes], { type: plan.mime });
       }
 
-      // Resolve 'auto' by inspecting UTF-8 validity.
       let kind = plan.kind;
       let label = plan.label;
       if (kind === 'auto') {
@@ -439,11 +596,11 @@ export function init(lu) {
           ),
         );
       }
-
-      previewDrawer.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     } catch (err) {
       closePreview();
-      fail(err);
+      if (!handlePasswordFailure(err, () => openPreview(entry, trigger))) {
+        fail(err);
+      }
     }
   };
 
@@ -460,12 +617,13 @@ export function init(lu) {
 
   const renderEntryRow = (entry) => {
     const actionCell = el('td', { class: 'cell-action' });
-    if (!entry.isDir && !entry.encrypted) {
+    const entryLocked = Boolean(entry.encrypted && !archiveUnlocked);
+    if (!entry.isDir && !entryLocked) {
       actionCell.append(
         el('div', { class: 'cell-actions' },
           el('button', {
             type: 'button', class: 'btn btn-quiet', text: 'Preview', 'aria-label': `Preview ${entry.name}`,
-            on: { click: () => openPreview(entry) },
+            on: { click: (event) => openPreview(entry, event.currentTarget) },
           }),
           el('button', {
             type: 'button', class: 'btn btn-quiet', text: 'Download', 'aria-label': `Download ${entry.name}`,
@@ -473,11 +631,19 @@ export function init(lu) {
           }),
         ),
       );
-    } else if (entry.encrypted) {
-      actionCell.append(el('span', { class: 'entry-tag', text: 'Encrypted' }));
+    } else if (entryLocked) {
+      actionCell.append(
+        el('div', { class: 'cell-actions' },
+          el('span', { class: 'entry-tag', text: 'Encrypted' }),
+          el('button', {
+            type: 'button', class: 'btn btn-quiet', text: 'Unlock', 'aria-label': `Unlock ${entry.name}`,
+            on: { click: () => unlockInput.focus() },
+          }),
+        ),
+      );
     }
     return el('tr', {},
-      el('td', { class: 'mono', text: entry.name + (entry.encrypted ? ' (encrypted)' : '') }),
+      el('td', { class: 'mono', text: entry.name + (entryLocked ? ' (encrypted)' : '') }),
       el('td', { class: 'num', text: entry.isDir ? 'Folder' : lu.formatBytes(entry.size) }),
       el('td', { class: 'num', text: entry.isDir || !entry.compressedSize ? '' : lu.formatBytes(entry.compressedSize) }),
       el('td', { class: 'num', text: entry.modTime ? entry.modTime.slice(0, 16).replace('T', ' ') : '' }),
@@ -584,40 +750,90 @@ export function init(lu) {
     renderExtractedList();
   });
 
-  lu.bindDropzone(openZone, $('#am-file'), async ([file]) => {
-    opened = file;
+  const submitUnlock = async () => {
+    if (!opened) return;
+    const pw = unlockInput.value;
+    if (!pw) {
+      unlockError.textContent = 'Enter a password to unlock this archive.';
+      unlockError.hidden = false;
+      unlockInput.focus();
+      return;
+    }
+    unlockError.hidden = true;
+    unlockError.textContent = '';
+    lu.setStatus(status, `Unlocking ${opened.name}…`);
+    try {
+      const listing = await lu.busy(
+        [openZone, unlockInput, unlockShow, unlockSubmit, unlockCancel, extractButton, extractFolderButton],
+        () => lu.callWasm('archive-manager', 'list', [opened.name, opened, pw], { timeout: SLOW_CALL }),
+      );
+      sessionPassword = pw;
+      const resume = pendingAction;
+      pendingAction = null;
+      applyListing(opened, listing);
+      if (resume) {
+        lu.setStatus(status, '');
+        await resume();
+      } else {
+        lu.setStatus(status, 'Archive unlocked.', 'ok');
+      }
+    } catch (err) {
+      if (classifyPasswordError(err) === 'wrong') {
+        lu.setStatus(status, '');
+        unlockError.textContent = 'Wrong password — try again.';
+        unlockError.hidden = false;
+        unlockInput.focus();
+        unlockInput.select();
+      } else {
+        fail(err);
+      }
+    }
+  };
+
+  unlockSubmit.addEventListener('click', submitUnlock);
+  unlockInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      submitUnlock();
+    }
+  });
+  unlockCancel.addEventListener('click', () => {
+    opened = null;
     clearOpened();
+    const strip = $('.dropzone-file', openZone);
+    if (strip) {
+      strip.replaceChildren();
+      strip.hidden = true;
+    }
+    lu.setStatus(status, '');
+  });
+
+  lu.bindDropzone(openZone, $('#am-file'), async ([file]) => {
+    clearOpened();
+    opened = file;
     lu.setStatus(status, `Inspecting ${file.name}…`);
     try {
       const listing = await lu.busy([openZone, extractButton, extractFolderButton], () =>
         lu.callWasm('archive-manager', 'list', [file.name, file], { timeout: SLOW_CALL }),
       );
-      currentListing = listing;
-      sortedEntries = sortEntries(listing.entries, sortSelect.value);
-      visibleRows = INITIAL_ROWS;
-
-      $('#am-title').textContent = file.name;
-      $('#am-summary').textContent = summarize(listing, lu.formatBytes);
-      const listingNotices = notices(listing);
-      $('#am-notices').replaceChildren(...listingNotices.map((text) => el('li', { class: 'status status-warn', text })));
-
-      const hasFiles = listing.entries.some((entry) => !entry.isDir);
-      extractButton.disabled = listing.encrypted || !hasFiles;
-      extractFolderButton.disabled = listing.encrypted || !hasFiles;
-      listingBox.hidden = false;
-      renderBrowser();
+      applyListing(file, listing);
       // Reserve status notices for meaningful user actions or warnings/errors;
       // the header already displays the opened archive summary.
       lu.setStatus(status, '');
     } catch (err) {
-      opened = null;
-      fail(err);
+      if (!handlePasswordFailure(err, null)) {
+        opened = null;
+        fail(err);
+      }
     }
   });
 
   // runStreamingExtract iterates through all archive entries in one pass.
   const runStreamingExtract = async (onEntry) => {
-    const { handle } = await lu.callWasm('archive-manager', 'extractOpen', [opened.name, opened], { timeout: SLOW_CALL });
+    const args = sessionPassword
+      ? [opened.name, opened, sessionPassword]
+      : [opened.name, opened];
+    const { handle } = await lu.callWasm('archive-manager', 'extractOpen', args, { timeout: SLOW_CALL });
     try {
       while (true) {
         const step = await lu.callWasm('archive-manager', 'extractNext', [handle], { timeout: SLOW_CALL });
@@ -653,7 +869,9 @@ export function init(lu) {
         skippedCount ? 'warn' : 'ok',
       );
     } catch (err) {
-      fail(err);
+      if (!handlePasswordFailure(err, runInMemoryExtract)) {
+        fail(err);
+      }
     }
   };
 
@@ -704,7 +922,9 @@ export function init(lu) {
         skippedCount ? 'warn' : 'ok',
       );
     } catch (err) {
-      fail(err);
+      if (!handlePasswordFailure(err, null)) {
+        fail(err);
+      }
     }
   });
 
@@ -715,9 +935,45 @@ export function init(lu) {
   const createSaveButton = $('#am-create-save');
   const clearButton = $('#am-clear');
   const formatSelect = $('#am-format');
+  const levelSelect = $('#am-level');
+  const levelNote = $('#am-level-note');
+  const storeOption = $('option[value="store"]', levelSelect);
+  const createPassword = $('#am-create-password');
+  const createPasswordShow = $('#am-create-password-show');
+  const passwordNote = $('#am-password-note');
+
+  bindPasswordToggle(createPassword, createPasswordShow);
+
   const supportsSavePicker = typeof window.showSaveFilePicker === 'function';
   if (supportsSavePicker) createSaveButton.hidden = false;
   let queue = [];
+
+  const syncCreateOptions = () => {
+    const format = formatSelect.value;
+    const isZip = format === 'zip';
+    const isTar = format === 'tar';
+
+    if (storeOption) {
+      storeOption.hidden = !isZip;
+      storeOption.disabled = !isZip;
+    }
+    if (!isZip && levelSelect.value === 'store') {
+      levelSelect.value = 'default';
+    }
+    levelSelect.disabled = isTar;
+    levelNote.hidden = !isTar;
+
+    createPassword.disabled = !isZip;
+    createPasswordShow.disabled = !isZip;
+    passwordNote.hidden = isZip;
+    if (!isZip) {
+      createPassword.type = 'password';
+      createPasswordShow.setAttribute('aria-pressed', 'false');
+    }
+  };
+
+  formatSelect.addEventListener('change', syncCreateOptions);
+  syncCreateOptions();
 
   const renderQueue = () => {
     const total = queue.reduce((sum, file) => sum + file.size, 0);
@@ -745,6 +1001,9 @@ export function init(lu) {
 
   clearButton.addEventListener('click', () => {
     queue = [];
+    createPassword.value = '';
+    createPassword.type = 'password';
+    createPasswordShow.setAttribute('aria-pressed', 'false');
     renderQueue();
     lu.setStatus(status, '');
   });
@@ -756,7 +1015,14 @@ export function init(lu) {
       fail(new Error(`A ${info.label} file holds exactly one file. Choose ZIP or TAR.${info.extension.toUpperCase()} to pack several.`));
       return null;
     }
-    return { format, info, name: archiveFileName($('#am-name').value, format, queue[0].name) };
+    const level = format === 'tar' ? 'store' : levelSelect.value;
+    const password = format === 'zip' ? createPassword.value : '';
+    return {
+      format,
+      info,
+      options: { level, password },
+      name: archiveFileName($('#am-name').value, format, queue[0].name),
+    };
   };
 
   createButton.addEventListener('click', async () => {
@@ -765,15 +1031,17 @@ export function init(lu) {
     lu.setStatus(status, `Packing ${queue.length} file${queue.length === 1 ? '' : 's'}…`);
     try {
       const chunks = [];
-      const result = await lu.busy([addZone, createButton, createSaveButton, clearButton, formatSelect], () =>
-        lu.callWasm('archive-manager', 'create', [spec.format, queue], {
+      const result = await lu.busy(
+        [addZone, createButton, createSaveButton, clearButton, formatSelect, levelSelect, createPassword, createPasswordShow],
+        () => lu.callWasm('archive-manager', 'create', [spec.format, queue, spec.options], {
           timeout: SLOW_CALL,
           onChunk: (chunk) => chunks.push(chunk),
         }),
       );
       const blob = new Blob(chunks, { type: spec.info.mime });
       lu.triggerDownload(spec.name, blob);
-      lu.setStatus(status, `Created ${spec.name} (${lu.formatBytes(result.totalBytes ?? blob.size)}).`, 'ok');
+      const encryptedTag = spec.options.password ? 'AES-256 encrypted, ' : '';
+      lu.setStatus(status, `Created ${spec.name} (${encryptedTag}${lu.formatBytes(result.totalBytes ?? blob.size)}).`, 'ok');
     } catch (err) {
       fail(err);
     }
@@ -796,8 +1064,9 @@ export function init(lu) {
     let writeChain = Promise.resolve();
     let writeErr = null;
     try {
-      const result = await lu.busy([addZone, createButton, createSaveButton, clearButton, formatSelect], () =>
-        lu.callWasm('archive-manager', 'create', [spec.format, queue], {
+      const result = await lu.busy(
+        [addZone, createButton, createSaveButton, clearButton, formatSelect, levelSelect, createPassword, createPasswordShow],
+        () => lu.callWasm('archive-manager', 'create', [spec.format, queue, spec.options], {
           timeout: SLOW_CALL,
           onChunk: (chunk) => {
             writeChain = writeChain.then(() => writable.write(chunk)).catch((err) => { writeErr ??= err; });
@@ -807,7 +1076,8 @@ export function init(lu) {
       await writeChain;
       if (writeErr) throw writeErr;
       await writable.close();
-      lu.setStatus(status, `Created ${fileHandle.name} (${lu.formatBytes(result.totalBytes)}).`, 'ok');
+      const encryptedTag = spec.options.password ? 'AES-256 encrypted, ' : '';
+      lu.setStatus(status, `Created ${fileHandle.name} (${encryptedTag}${lu.formatBytes(result.totalBytes)}).`, 'ok');
     } catch (err) {
       await writable.abort().catch(() => {});
       fail(err);

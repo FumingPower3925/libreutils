@@ -15,13 +15,13 @@ var script []byte
 var Tool = registry.Tool{
 	Slug:        "archive-manager",
 	Name:        "Archive Manager",
-	Description: "Inspect, search, preview and extract ZIP, 7z, RAR, TAR, ZST, XZ and BZ2 archives, or pack new archives locally on your device.",
+	Description: "Inspect, search, preview and extract ZIP, 7z, RAR, TAR, ZST, XZ and BZ2 archives, or pack password-protected archives locally on your device.",
 	Category:    registry.CategoryCompression,
 	Engine:      registry.EngineWASM,
 	Keywords: []string{
 		"archive", "zip", "unzip", "7z", "7zip", "rar", "tar", "gzip", "gz", "tgz",
 		"bzip2", "bz2", "tbz2", "xz", "txz", "zstd", "zst", "tzst", "lz4", "brotli", "br",
-		"extract", "compress", "pack", "preview",
+		"extract", "compress", "pack", "preview", "password", "aes", "encrypted",
 	},
 	Modules: []registry.WASMModule{{
 		Name:    "archive-manager",

@@ -233,15 +233,84 @@ func skippedEntries(skipped []archive.SkippedEntry) []wasmrt.Object {
 	return out
 }
 
-// list(name, fileOrBytes) returns the entries of an archive without unpacking it.
+func optionalString(a wasmrt.Args, idx int) (string, error) {
+	if a.Len() <= idx {
+		return "", nil
+	}
+	v, err := a.Value(idx)
+	if err != nil {
+		return "", err
+	}
+	if v.IsUndefined() || v.IsNull() {
+		return "", nil
+	}
+	return a.String(idx)
+}
+
+func isPlainOptionsObject(v js.Value) bool {
+	if v.Type() != js.TypeObject || v.IsNull() {
+		return false
+	}
+	if js.Global().Get("Array").Call("isArray", v).Bool() {
+		return false
+	}
+	if v.InstanceOf(js.Global().Get("Uint8Array")) {
+		return false
+	}
+	return !isFileDescriptor(v)
+}
+
+func parseCreateOptions(v js.Value) (archive.CreateOptions, error) {
+	if v.IsUndefined() || v.IsNull() {
+		return archive.CreateOptions{}, nil
+	}
+	if !isPlainOptionsObject(v) {
+		return archive.CreateOptions{}, errors.New("archive options must be an object")
+	}
+	var opts archive.CreateOptions
+	if lv := v.Get("level"); !lv.IsUndefined() && !lv.IsNull() {
+		if lv.Type() != js.TypeString {
+			return archive.CreateOptions{}, errors.New("compression level must be a string")
+		}
+		opts.Level = archive.CompressionLevel(lv.String())
+	}
+	if pv := v.Get("password"); !pv.IsUndefined() && !pv.IsNull() {
+		if pv.Type() != js.TypeString {
+			return archive.CreateOptions{}, errors.New("password must be a string")
+		}
+		opts.Password = pv.String()
+	}
+	return opts, nil
+}
+
+func formatArchiveError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, archive.ErrWrongPassword) {
+		return errors.New("ERR_WRONG_PASSWORD: wrong password")
+	}
+	if errors.Is(err, archive.ErrPasswordRequired) {
+		return errors.New("ERR_PASSWORD_REQUIRED: archive is password-protected")
+	}
+	return err
+}
+
+// list(name, fileOrBytes [, password]) returns the entries of an archive without unpacking it.
 func list(a wasmrt.Args) (any, error) {
 	src, _, _, err := sourceFromArgs(a)
 	if err != nil {
 		return nil, err
 	}
-	listing, err := archive.List(src, archive.StreamingLimits(sourceSize(src)))
+	password, err := optionalString(a, 2)
 	if err != nil {
 		return nil, err
+	}
+	src.Password = password
+
+	listing, err := archive.List(src, archive.StreamingLimits(sourceSize(src)))
+	if err != nil {
+		return nil, formatArchiveError(err)
 	}
 	entries := make([]wasmrt.Object, len(listing.Entries))
 	for i, entry := range listing.Entries {
@@ -256,10 +325,11 @@ func list(a wasmrt.Args) (any, error) {
 		"skipped":   skippedEntries(listing.Skipped),
 		"truncated": listing.Truncated,
 		"encrypted": listing.Encrypted,
+		"unlocked":  listing.Unlocked,
 	}, nil
 }
 
-// extractOne(name, fileOrBytes, entryName) unpacks a single file from the archive.
+// extractOne(name, fileOrBytes, entryName [, password]) unpacks a single file from the archive.
 func extractOne(a wasmrt.Args) (any, error) {
 	src, _, _, err := sourceFromArgs(a)
 	if err != nil {
@@ -269,9 +339,15 @@ func extractOne(a wasmrt.Args) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	file, err := archive.ExtractOne(src, entryName, archive.StreamingLimits(sourceSize(src)))
+	password, err := optionalString(a, 3)
 	if err != nil {
 		return nil, err
+	}
+	src.Password = password
+
+	file, err := archive.ExtractOne(src, entryName, archive.StreamingLimits(sourceSize(src)))
+	if err != nil {
+		return nil, formatArchiveError(err)
 	}
 	return wasmrt.Object{
 		"name": archive.DisplayName(file.Name),
@@ -279,8 +355,8 @@ func extractOne(a wasmrt.Args) (any, error) {
 	}, nil
 }
 
-// previewOne(name, fileOrBytes, entryName, maxBytes) reads up to maxBytes of a
-// single entry for safe in-archive previewing.
+// previewOne(name, fileOrBytes, entryName, maxBytes [, password]) reads up to
+// maxBytes of a single entry for safe in-archive previewing.
 func previewOne(a wasmrt.Args) (any, error) {
 	src, _, _, err := sourceFromArgs(a)
 	if err != nil {
@@ -297,9 +373,15 @@ func previewOne(a wasmrt.Args) (any, error) {
 	if maxBytes <= 0 {
 		return nil, errors.New("preview byte limit must be positive")
 	}
-	res, err := archive.ExtractOneBounded(src, entryName, int64(maxBytes), archive.StreamingLimits(sourceSize(src)))
+	password, err := optionalString(a, 4)
 	if err != nil {
 		return nil, err
+	}
+	src.Password = password
+
+	res, err := archive.ExtractOneBounded(src, entryName, int64(maxBytes), archive.StreamingLimits(sourceSize(src)))
+	if err != nil {
+		return nil, formatArchiveError(err)
 	}
 	return wasmrt.Object{
 		"name":      archive.DisplayName(res.Name),
@@ -320,15 +402,21 @@ var (
 	nextExtractHandle = 1
 )
 
-// extractOpen(name, fileOrBytes) opens a single-pass streaming extractor.
+// extractOpen(name, fileOrBytes [, password]) opens a single-pass streaming extractor.
 func extractOpen(a wasmrt.Args) (any, error) {
 	src, fileID, streaming, err := sourceFromArgs(a)
 	if err != nil {
 		return nil, err
 	}
-	ex, err := archive.OpenExtractor(src, archive.StreamingLimits(sourceSize(src)))
+	password, err := optionalString(a, 2)
 	if err != nil {
 		return nil, err
+	}
+	src.Password = password
+
+	ex, err := archive.OpenExtractor(src, archive.StreamingLimits(sourceSize(src)))
+	if err != nil {
+		return nil, formatArchiveError(err)
 	}
 	if streaming {
 		if pin := js.Global().Get("__luPinFile"); pin.Type() == js.TypeFunction {
@@ -366,7 +454,7 @@ func extractNext(a wasmrt.Args) (any, error) {
 		}, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, formatArchiveError(err)
 	}
 	return wasmrt.Object{
 		"done":  false,
@@ -398,30 +486,58 @@ func extractClose(a wasmrt.Args) (any, error) {
 
 // create packs files into a new archive.
 //
-// Streaming mode: create(format, [fileDescriptor, ...]) streams each File via
-// __luReadAt and writes output chunks via __luWriteChunk, returning
-// {format, totalBytes}.
+// Streaming mode: create(format, [fileDescriptor, ...] [, options]) streams
+// each File via __luReadAt and writes output chunks via __luWriteChunk,
+// returning {format, totalBytes}.
 //
-// Direct mode (used by tests): create(format, name, bytes, ...) packs in
-// memory and returns {format, data}.
+// Direct mode (used by tests): create(format [, options], name, bytes, ...)
+// packs in memory and returns {format, data}.
 func create(a wasmrt.Args) (any, error) {
 	format, err := a.String(0)
 	if err != nil {
 		return nil, err
 	}
-	if a.Len() == 2 {
+	if a.Len() == 2 || a.Len() == 3 {
 		v, err := a.Value(1)
 		if err != nil {
 			return nil, err
 		}
 		if v.Type() == js.TypeObject && js.Global().Get("Array").Call("isArray", v).Bool() {
-			return createStreaming(archive.Format(format), v)
+			var opts archive.CreateOptions
+			if a.Len() == 3 {
+				optVal, err := a.Value(2)
+				if err != nil {
+					return nil, err
+				}
+				opts, err = parseCreateOptions(optVal)
+				if err != nil {
+					return nil, err
+				}
+			}
+			return createStreaming(archive.Format(format), v, opts)
 		}
 	}
 
-	count := (a.Len() - 1) / 2
+	var opts archive.CreateOptions
+	startIdx := 1
+	if a.Len() >= 2 {
+		v, err := a.Value(1)
+		if err != nil {
+			return nil, err
+		}
+		if isPlainOptionsObject(v) {
+			opts, err = parseCreateOptions(v)
+			if err != nil {
+				return nil, err
+			}
+			startIdx = 2
+		}
+	}
+
+	rem := a.Len() - startIdx
+	count := rem / 2
 	switch {
-	case a.Len()%2 != 1:
+	case rem%2 != 0:
 		return nil, errors.New("every file needs a name and its data")
 	case count == 0:
 		return nil, errors.New("add at least one file")
@@ -429,24 +545,24 @@ func create(a wasmrt.Args) (any, error) {
 
 	files := make([]archive.InputFile, 0, count)
 	for i := range count {
-		name, err := a.String(1 + 2*i)
+		name, err := a.String(startIdx + 2*i)
 		if err != nil {
 			return nil, err
 		}
-		data, err := a.Bytes(2+2*i, math.MaxInt)
+		data, err := a.Bytes(startIdx+1+2*i, math.MaxInt)
 		if err != nil {
 			return nil, err
 		}
 		files = append(files, archive.InputFile{Name: name, Data: data})
 	}
-	packed, err := archive.Create(files, archive.Format(format))
+	packed, err := archive.CreateWithOptions(files, archive.Format(format), opts)
 	if err != nil {
 		return nil, err
 	}
 	return wasmrt.Object{"format": format, "data": packed}, nil
 }
 
-func createStreaming(format archive.Format, list js.Value) (any, error) {
+func createStreaming(format archive.Format, list js.Value, opts archive.CreateOptions) (any, error) {
 	count := list.Length()
 	if count == 0 {
 		return nil, errors.New("add at least one file")
@@ -468,7 +584,7 @@ func createStreaming(format archive.Format, list js.Value) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := archive.CreateTo(cw, streams, format); err != nil {
+	if err := archive.CreateToWithOptions(cw, streams, format, opts); err != nil {
 		return nil, err
 	}
 	cw.Flush()

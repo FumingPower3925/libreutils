@@ -125,7 +125,9 @@ jobs:
             github.com/spf13/afero \
             github.com/stangelandcl/ppmd \
             github.com/ulikunitz/xz \
+            github.com/yeka/zip \
             go4.org \
+            golang.org/x/crypto \
             golang.org/x/text)"
           if [ "$archive_mods" != "$allowed_archive_mods" ]; then
             echo "archive-manager compiled unexpected modules."

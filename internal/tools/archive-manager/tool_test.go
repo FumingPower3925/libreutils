@@ -109,16 +109,23 @@ func TestScriptMatchesEngine(t *testing.T) {
 			MIME      string `json:"mime"`
 			Single    bool   `json:"single"`
 		} `json:"formats"`
-		Names        []string   `json:"names"`
-		BaseNames    []string   `json:"baseNames"`
-		Summaries    []string   `json:"summaries"`
-		Notices      [][]string `json:"notices"`
-		SortedBySize []string   `json:"sortedBySize"`
-		SortedByName []string   `json:"sortedByName"`
-		SortedByPath []string   `json:"sortedByPath"`
-		Filtered     []string   `json:"filtered"`
-		Previews     []string   `json:"previews"`
-		UTF8Checks   struct {
+		CompressionLevels []string   `json:"compressionLevels"`
+		Names             []string   `json:"names"`
+		BaseNames         []string   `json:"baseNames"`
+		Summaries         []string   `json:"summaries"`
+		Notices           [][]string `json:"notices"`
+		SortedBySize      []string   `json:"sortedBySize"`
+		SortedByName      []string   `json:"sortedByName"`
+		SortedByPath      []string   `json:"sortedByPath"`
+		Filtered          []string   `json:"filtered"`
+		Previews          []string   `json:"previews"`
+		PasswordErrors    struct {
+			Required string `json:"required"`
+			Wrong    string `json:"wrong"`
+			Other    string `json:"other"`
+			Stripped string `json:"stripped"`
+		} `json:"passwordErrors"`
+		UTF8Checks struct {
 			ASCII  bool `json:"ascii"`
 			Binary bool `json:"binary"`
 		} `json:"utf8Checks"`
@@ -192,6 +199,13 @@ func TestScriptMatchesEngine(t *testing.T) {
 	}
 	if !slices.Equal(response.Previews, []string{"text", "image", "audio", "video", "pdf", "auto"}) {
 		t.Errorf("previews = %v", response.Previews)
+	}
+	if !slices.Equal(response.CompressionLevels, []string{"store", "fast", "default", "best"}) {
+		t.Errorf("compressionLevels = %v", response.CompressionLevels)
+	}
+	if response.PasswordErrors.Required != "required" || response.PasswordErrors.Wrong != "wrong" ||
+		response.PasswordErrors.Other != "" || response.PasswordErrors.Stripped != "Wrong password — try again." {
+		t.Errorf("passwordErrors = %+v", response.PasswordErrors)
 	}
 	if !response.UTF8Checks.ASCII || response.UTF8Checks.Binary {
 		t.Errorf("utf8Checks = %+v", response.UTF8Checks)

@@ -85,11 +85,60 @@ var (
 	ErrSizeLimitExceeded = errors.New("archive size limit exceeded")
 	// ErrFileLimitExceeded is returned when an archive holds more entries than Limits.MaxFiles.
 	ErrFileLimitExceeded = errors.New("archive file count limit exceeded")
-	// ErrEncrypted is returned when reading or extraction meets a password-protected archive or entry.
-	ErrEncrypted = errors.New("encrypted archives and entries are not supported")
+	// ErrEncrypted is returned when reading or extraction meets a password-protected archive or entry without a password.
+	ErrEncrypted = errors.New("encrypted archive requires a password")
+	// ErrPasswordRequired is returned when reading or extraction meets a password-protected archive or entry without a password.
+	ErrPasswordRequired = errors.New("password required to open encrypted archive")
+	// ErrWrongPassword is returned when the supplied password fails to decrypt an archive or entry.
+	ErrWrongPassword = errors.New("wrong password")
 	// ErrEntryNotFound is returned by ExtractOne when the requested path is not in the archive.
 	ErrEntryNotFound = errors.New("archive entry not found")
 )
+
+type passwordRequiredError struct {
+	detail string
+}
+
+func (e passwordRequiredError) Error() string {
+	if e.detail == "" {
+		return ErrPasswordRequired.Error()
+	}
+	return ErrPasswordRequired.Error() + ": " + e.detail
+}
+
+func (e passwordRequiredError) Unwrap() []error {
+	return []error{ErrPasswordRequired, ErrEncrypted}
+}
+
+func errPasswordRequired(detail string) error {
+	return passwordRequiredError{detail: detail}
+}
+
+// CompressionLevel controls the speed-versus-size trade-off when creating archives.
+type CompressionLevel string
+
+const (
+	// LevelStore disables compression (ZIP and TAR only).
+	LevelStore CompressionLevel = "store"
+	// LevelFast prioritizes speed over output size.
+	LevelFast CompressionLevel = "fast"
+	// LevelDefault selects a balanced speed-versus-size level.
+	LevelDefault CompressionLevel = "default"
+	// LevelBetter selects higher compression where supported (e.g. Zstandard).
+	LevelBetter CompressionLevel = "better"
+	// LevelBest prioritizes smallest output size.
+	LevelBest CompressionLevel = "best"
+)
+
+// CreateOptions configures how CreateWithOptions and CreateToWithOptions pack
+// an archive. The zero value uses LevelDefault and no password.
+type CreateOptions struct {
+	// Level selects the compression level. Empty defaults to LevelDefault.
+	Level CompressionLevel
+	// Password encrypts ZIP entries using WinZip AES-256 when non-empty.
+	// Formats other than ZIP reject a non-empty password.
+	Password string
+}
 
 // Limits bounds the work done by List and Extract. A zero or negative field
 // selects the matching default, so the zero Limits is safe to use.
@@ -169,6 +218,8 @@ type Source struct {
 	// Format overrides detection when set to anything but the zero value or
 	// FormatUnknown.
 	Format Format
+	// Password decrypts password-protected ZIP, 7z and RAR archives when set.
+	Password string
 }
 
 func (s Source) readerAt() (io.ReaderAt, int64) {
@@ -213,7 +264,7 @@ type Entry struct {
 	IsDir          bool  `json:"isDir"`
 	// ModTime is the modification time in RFC 3339 UTC, or empty.
 	ModTime string `json:"modTime,omitempty"`
-	// Encrypted reports a password-protected entry, which cannot be extracted.
+	// Encrypted reports a password-protected entry.
 	Encrypted bool `json:"encrypted,omitempty"`
 }
 
@@ -234,6 +285,8 @@ type ListResult struct {
 	Truncated bool `json:"truncated"`
 	// Encrypted reports that at least one entry is password-protected.
 	Encrypted bool `json:"encrypted"`
+	// Unlocked reports that a password was supplied and verified for this archive.
+	Unlocked bool `json:"unlocked,omitempty"`
 }
 
 // InputFile is a file supplied in memory to Create.

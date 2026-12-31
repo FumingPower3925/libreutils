@@ -8,6 +8,7 @@ import (
 	"compress/gzip"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"io/fs"
 	"math"
@@ -19,6 +20,7 @@ import (
 	"github.com/nwaples/rardecode/v2"
 	"github.com/pierrec/lz4/v4"
 	"github.com/ulikunitz/xz"
+	yzip "github.com/yeka/zip"
 )
 
 // List returns the entries of an archive without keeping any file contents.
@@ -35,12 +37,12 @@ func List(src Source, limits Limits) (*ListResult, error) {
 	switch format {
 	case FormatZIP:
 		ra, size := src.readerAt()
-		err = listZIP(ra, size, limits, res)
+		err = listZIP(ra, size, src.Password, limits, res)
 	case Format7z:
 		ra, size := src.readerAt()
-		err = list7z(ra, size, limits, res)
+		err = list7z(ra, size, src.Password, limits, res)
 	case FormatRAR:
-		err = listRAR(src.streamReader(), limits, res)
+		err = listRAR(src.streamReader(), src.Password, limits, res)
 	case FormatTAR:
 		err = listTAR(src.streamReader(), nil, limits, res)
 	case FormatTarGz, FormatTarBz2, FormatTarXz, FormatTarZst, FormatTarLz4:
@@ -79,12 +81,12 @@ func Extract(src Source, limits Limits) (*ExtractResult, error) {
 	switch format {
 	case FormatZIP:
 		ra, size := src.readerAt()
-		err = extractZIP(ra, size, limits, res)
+		err = extractZIP(ra, size, src.Password, limits, res)
 	case Format7z:
 		ra, size := src.readerAt()
-		err = extract7z(ra, size, limits, res)
+		err = extract7z(ra, size, src.Password, limits, res)
 	case FormatRAR:
-		err = extractRAR(src.streamReader(), limits, res)
+		err = extractRAR(src.streamReader(), src.Password, limits, res)
 	case FormatTAR:
 		err = extractTAR(src.streamReader(), nil, limits, res)
 	case FormatTarGz, FormatTarBz2, FormatTarXz, FormatTarZst, FormatTarLz4:
@@ -220,7 +222,7 @@ func openZIP(r io.ReaderAt, size int64) (*zip.Reader, error) {
 	return zr, nil
 }
 
-func listZIP(r io.ReaderAt, size int64, limits Limits, res *ListResult) error {
+func listZIP(r io.ReaderAt, size int64, password string, limits Limits, res *ListResult) error {
 	zr, err := openZIP(r, size)
 	if err != nil {
 		return err
@@ -258,20 +260,32 @@ func listZIP(r io.ReaderAt, size int64, limits Limits, res *ListResult) error {
 			Encrypted:      encrypted,
 		})
 	}
+	if res.Encrypted && password != "" {
+		if err := verifyZIPPassword(r, size, password, limits); err != nil {
+			return err
+		}
+		res.Unlocked = true
+	}
 	return nil
 }
 
-func wrap7zError(err error) error {
+func wrap7zError(err error, password string) error {
 	if re, ok := errors.AsType[*sevenzip.ReadError](err); ok && re.Encrypted {
-		return fmt.Errorf("%w: this 7z archive is password-protected", ErrEncrypted)
+		if password == "" {
+			return errPasswordRequired("this 7z archive is password-protected")
+		}
+		return fmt.Errorf("%w: could not unlock 7z archive", ErrWrongPassword)
+	}
+	if password != "" && strings.Contains(strings.ToLower(err.Error()), "checksum") {
+		return fmt.Errorf("%w: could not unlock 7z archive", ErrWrongPassword)
 	}
 	return fmt.Errorf("invalid 7z archive: %w", err)
 }
 
-func open7z(r io.ReaderAt, size int64) (*sevenzip.Reader, error) {
-	zr, err := sevenzip.NewReader(r, size)
+func open7z(r io.ReaderAt, size int64, password string) (*sevenzip.Reader, error) {
+	zr, err := sevenzip.NewReaderWithPassword(r, size, password)
 	if err != nil {
-		return nil, wrap7zError(err)
+		return nil, wrap7zError(err, password)
 	}
 	return zr, nil
 }
@@ -284,11 +298,12 @@ func sevenZipEntryKind(f *sevenzip.File) (isDir bool, skipReason string) {
 	return isDir, skipReason
 }
 
-func list7z(r io.ReaderAt, size int64, limits Limits, res *ListResult) error {
-	zr, err := open7z(r, size)
+func list7z(r io.ReaderAt, size int64, password string, limits Limits, res *ListResult) error {
+	zr, err := open7z(r, size, password)
 	if err != nil {
 		return err
 	}
+	var firstFile *sevenzip.File
 	for i, f := range zr.File {
 		if i >= limits.MaxFiles {
 			res.Truncated = true
@@ -311,6 +326,9 @@ func list7z(r io.ReaderAt, size int64, limits Limits, res *ListResult) error {
 			res.Skipped = append(res.Skipped, SkippedEntry{Name: name, Reason: skipReason})
 			continue
 		}
+		if !isDir && firstFile == nil {
+			firstFile = f
+		}
 		res.Entries = append(res.Entries, Entry{
 			Name:    name,
 			Size:    int64(f.UncompressedSize),
@@ -318,16 +336,113 @@ func list7z(r io.ReaderAt, size int64, limits Limits, res *ListResult) error {
 			ModTime: formatTime(f.Modified),
 		})
 	}
+	if password != "" {
+		if firstFile != nil {
+			rc, err := firstFile.Open()
+			if err != nil {
+				return wrap7zError(err, password)
+			}
+			const maxVerifyBytes = 4 << 20
+			var readErr error
+			if firstFile.UncompressedSize <= maxVerifyBytes {
+				h := crc32.NewIEEE()
+				_, readErr = io.Copy(h, io.LimitReader(rc, maxVerifyBytes+1))
+				if readErr == nil && firstFile.CRC32 != 0 && h.Sum32() != firstFile.CRC32 {
+					readErr = fmt.Errorf("%w: could not unlock 7z archive", ErrWrongPassword)
+				}
+			} else {
+				var probe [64 << 10]byte
+				_, readErr = io.ReadFull(rc, probe[:])
+				if errors.Is(readErr, io.EOF) || errors.Is(readErr, io.ErrUnexpectedEOF) {
+					readErr = nil
+				}
+			}
+			_ = rc.Close()
+			if readErr != nil {
+				if errors.Is(readErr, ErrWrongPassword) {
+					return readErr
+				}
+				return wrap7zError(readErr, password)
+			}
+		}
+		res.Unlocked = true
+	}
 	return nil
 }
 
-func wrapRARError(err error) error {
+// verify7zCRC verifies a fully extracted 7z entry's CRC32 when declared.
+// Uncompressed AES-encrypted 7z entries decrypt to garbage with a missing or
+// wrong password, so a CRC mismatch on an AES-encrypted archive signals a
+// password error rather than silently returning corrupt plaintext.
+func verify7zCRC(r io.ReaderAt, size int64, f *sevenzip.File, data []byte, password string) error {
+	if f.CRC32 == 0 || crc32.ChecksumIEEE(data) == f.CRC32 {
+		return nil
+	}
+	if password != "" {
+		return fmt.Errorf("%w: could not unlock 7z archive", ErrWrongPassword)
+	}
+	if sevenZipHasAESCodec(r, size) {
+		return errPasswordRequired("this 7z archive is password-protected")
+	}
+	return fmt.Errorf("invalid 7z archive: checksum mismatch for %q", DisplayName(f.Name))
+}
+
+// sevenZipHasAESCodec scans the 7z signature header's NextHeader for the
+// 4-byte 7z AES-256-SHA256 codec identifier (06 F1 07 01).
+func sevenZipHasAESCodec(r io.ReaderAt, size int64) bool {
+	if size < 32 {
+		return false
+	}
+	var sig [32]byte
+	if _, err := r.ReadAt(sig[:], 0); err != nil {
+		return false
+	}
+	if !is7z(sig[:]) {
+		return false
+	}
+	nextOff := int64(sig[12]) | int64(sig[13])<<8 | int64(sig[14])<<16 | int64(sig[15])<<24 |
+		int64(sig[16])<<32 | int64(sig[17])<<40 | int64(sig[18])<<48 | int64(sig[19])<<56
+	nextLen := int64(sig[20]) | int64(sig[21])<<8 | int64(sig[22])<<16 | int64(sig[23])<<24 |
+		int64(sig[24])<<32 | int64(sig[25])<<40 | int64(sig[26])<<48 | int64(sig[27])<<56
+	headerOff := 32 + nextOff
+	if nextOff < 0 || nextLen <= 0 || nextLen > 4<<20 || headerOff < 32 || headerOff+nextLen > size {
+		return false
+	}
+	hdr := make([]byte, nextLen)
+	if _, err := r.ReadAt(hdr, headerOff); err != nil {
+		return false
+	}
+	return bytes.Contains(hdr, []byte{0x06, 0xF1, 0x07, 0x01})
+}
+
+func wrapRARError(err error, password string) error {
+	if errors.Is(err, rardecode.ErrBadPassword) {
+		return fmt.Errorf("%w: could not unlock RAR archive", ErrWrongPassword)
+	}
 	if errors.Is(err, rardecode.ErrArchiveEncrypted) ||
-		errors.Is(err, rardecode.ErrArchivedFileEncrypted) ||
-		errors.Is(err, rardecode.ErrBadPassword) {
-		return fmt.Errorf("%w: this RAR archive is password-protected", ErrEncrypted)
+		errors.Is(err, rardecode.ErrArchivedFileEncrypted) {
+		if password == "" {
+			return errPasswordRequired("this RAR archive is password-protected")
+		}
+		return fmt.Errorf("%w: could not unlock RAR archive", ErrWrongPassword)
+	}
+	if password != "" && (errors.Is(err, rardecode.ErrBadHeaderCRC) ||
+		errors.Is(err, rardecode.ErrBadBlockHeader) ||
+		errors.Is(err, rardecode.ErrCorruptBlockHeader) ||
+		errors.Is(err, rardecode.ErrCorruptFileHeader)) {
+		return fmt.Errorf("%w: could not unlock RAR archive", ErrWrongPassword)
 	}
 	return fmt.Errorf("invalid rar archive: %w", err)
+}
+
+func wrapRARReadError(err error, password string, encrypted bool) error {
+	if errors.Is(err, ErrSizeLimitExceeded) {
+		return err
+	}
+	if password != "" && encrypted {
+		return fmt.Errorf("%w: could not unlock RAR archive", ErrWrongPassword)
+	}
+	return wrapRARError(err, password)
 }
 
 func rarEntryKind(hdr *rardecode.FileHeader) (isDir bool, skipReason string) {
@@ -344,29 +459,40 @@ func rarEntryKind(hdr *rardecode.FileHeader) (isDir bool, skipReason string) {
 	return hdr.IsDir || isDir, ""
 }
 
-func openRAR(r io.Reader) (*rardecode.Reader, error) {
-	rr, err := rardecode.NewReader(r, rardecode.MaxDictionarySize(maxCodecWindow))
+func openRAR(r io.Reader, password string) (*rardecode.Reader, error) {
+	opts := []rardecode.Option{rardecode.MaxDictionarySize(maxCodecWindow)}
+	if password != "" {
+		opts = append(opts, rardecode.Password(password))
+	}
+	rr, err := rardecode.NewReader(r, opts...)
 	if err != nil {
-		return nil, wrapRARError(err)
+		return nil, wrapRARError(err, password)
 	}
 	return rr, nil
 }
 
-func listRAR(r io.Reader, limits Limits, res *ListResult) error {
-	rr, err := openRAR(r)
+func listRAR(r io.Reader, password string, limits Limits, res *ListResult) error {
+	rr, err := openRAR(r, password)
 	if err != nil {
 		return err
 	}
+	verified := false
 	for count := 0; ; count++ {
 		hdr, err := rr.Next()
 		if errors.Is(err, io.EOF) {
+			if res.Encrypted && password != "" {
+				res.Unlocked = true
+			}
 			return nil
 		}
 		if err != nil {
-			return wrapRARError(err)
+			return wrapRARError(err, password)
 		}
 		if count >= limits.MaxFiles {
 			res.Truncated = true
+			if res.Encrypted && password != "" {
+				res.Unlocked = true
+			}
 			return nil
 		}
 		isDir, skipReason := rarEntryKind(hdr)
@@ -385,6 +511,23 @@ func listRAR(r io.Reader, limits Limits, res *ListResult) error {
 		}
 		encrypted := hdr.Encrypted || hdr.HeaderEncrypted
 		res.Encrypted = res.Encrypted || encrypted
+		if password != "" && encrypted && !verified && !isDir {
+			const maxVerifyBytes = 4 << 20
+			var readErr error
+			if hdr.UnPackedSize >= 0 && hdr.UnPackedSize <= maxVerifyBytes {
+				_, readErr = io.Copy(io.Discard, io.LimitReader(rr, maxVerifyBytes+1))
+			} else {
+				var probe [64 << 10]byte
+				_, readErr = io.ReadFull(rr, probe[:])
+				if errors.Is(readErr, io.EOF) || errors.Is(readErr, io.ErrUnexpectedEOF) {
+					readErr = nil
+				}
+			}
+			if readErr != nil {
+				return wrapRARReadError(readErr, password, true)
+			}
+			verified = true
+		}
 		res.Entries = append(res.Entries, Entry{
 			Name:           name,
 			Size:           max(hdr.UnPackedSize, 0),
@@ -594,7 +737,7 @@ func (x *extraction) addFile(name string, r io.Reader, sizeHint int64) error {
 	return nil
 }
 
-func extractZIP(r io.ReaderAt, size int64, limits Limits, res *ExtractResult) error {
+func extractZIP(r io.ReaderAt, size int64, password string, limits Limits, res *ExtractResult) error {
 	zr, err := openZIP(r, size)
 	if err != nil {
 		return err
@@ -603,8 +746,9 @@ func extractZIP(r io.ReaderAt, size int64, limits Limits, res *ExtractResult) er
 		return ErrFileLimitExceeded
 	}
 
+	var yzr *yzip.Reader
 	x := newExtraction(limits, res)
-	for _, f := range zr.File {
+	for i, f := range zr.File {
 		isDir, skipReason := zipEntryKind(f)
 		rawName := strings.TrimSuffix(f.Name, "/")
 		if isDir && isRootName(rawName) {
@@ -622,20 +766,41 @@ func extractZIP(r io.ReaderAt, size int64, limits Limits, res *ExtractResult) er
 			x.addDir(name)
 			continue
 		}
-		if zipEncrypted(f) {
-			return fmt.Errorf("%w: %q is password-protected", ErrEncrypted, name)
-		}
 		if f.UncompressedSize64 > math.MaxInt64 {
 			return ErrSizeLimitExceeded
 		}
 
-		rc, err := f.Open()
-		if err != nil {
-			return fmt.Errorf("open zip entry %q: %w", name, err)
+		encrypted := zipEncrypted(f)
+		var rc io.ReadCloser
+		if encrypted {
+			if password == "" {
+				return errPasswordRequired(fmt.Sprintf("%q is password-protected", name))
+			}
+			if yzr == nil {
+				yzr, err = openYekaZIP(r, size)
+				if err != nil {
+					return err
+				}
+			}
+			if i >= len(yzr.File) {
+				return fmt.Errorf("invalid zip archive: missing encrypted entry %q", name)
+			}
+			rc, err = openEncryptedZIPEntry(r, yzr.File[i], name, password, limits)
+			if err != nil {
+				return err
+			}
+		} else {
+			rc, err = f.Open()
+			if err != nil {
+				return fmt.Errorf("open zip entry %q: %w", name, err)
+			}
 		}
 		err = x.addFile(name, rc, int64(f.UncompressedSize64))
 		_ = rc.Close()
 		if err != nil {
+			if encrypted {
+				return wrapEncryptedZIPReadError(err, name)
+			}
 			if errors.Is(err, ErrSizeLimitExceeded) {
 				return err
 			}
@@ -645,8 +810,8 @@ func extractZIP(r io.ReaderAt, size int64, limits Limits, res *ExtractResult) er
 	return nil
 }
 
-func extract7z(r io.ReaderAt, size int64, limits Limits, res *ExtractResult) error {
-	zr, err := open7z(r, size)
+func extract7z(r io.ReaderAt, size int64, password string, limits Limits, res *ExtractResult) error {
+	zr, err := open7z(r, size, password)
 	if err != nil {
 		return err
 	}
@@ -679,22 +844,29 @@ func extract7z(r io.ReaderAt, size int64, limits Limits, res *ExtractResult) err
 
 		rc, err := f.Open()
 		if err != nil {
-			return wrap7zError(err)
+			return wrap7zError(err, password)
 		}
+		before := len(res.Files)
 		err = x.addFile(name, rc, int64(f.UncompressedSize))
 		_ = rc.Close()
 		if err != nil {
 			if errors.Is(err, ErrSizeLimitExceeded) {
 				return err
 			}
-			return wrap7zError(err)
+			return wrap7zError(err, password)
+		}
+		if len(res.Files) > before {
+			if err := verify7zCRC(r, size, f, res.Files[len(res.Files)-1].Data, password); err != nil {
+				res.Files = res.Files[:before]
+				return err
+			}
 		}
 	}
 	return nil
 }
 
-func extractRAR(r io.Reader, limits Limits, res *ExtractResult) error {
-	rr, err := openRAR(r)
+func extractRAR(r io.Reader, password string, limits Limits, res *ExtractResult) error {
+	rr, err := openRAR(r, password)
 	if err != nil {
 		return err
 	}
@@ -705,7 +877,7 @@ func extractRAR(r io.Reader, limits Limits, res *ExtractResult) error {
 			return nil
 		}
 		if err != nil {
-			return wrapRARError(err)
+			return wrapRARError(err, password)
 		}
 		if count >= limits.MaxFiles {
 			return ErrFileLimitExceeded
@@ -727,14 +899,12 @@ func extractRAR(r io.Reader, limits Limits, res *ExtractResult) error {
 			x.addDir(name)
 			continue
 		}
-		if hdr.Encrypted || hdr.HeaderEncrypted {
-			return fmt.Errorf("%w: %q is password-protected", ErrEncrypted, name)
+		encrypted := hdr.Encrypted || hdr.HeaderEncrypted
+		if encrypted && password == "" {
+			return errPasswordRequired(fmt.Sprintf("%q is password-protected", name))
 		}
 		if err := x.addFile(name, rr, max(hdr.UnPackedSize, 0)); err != nil {
-			if errors.Is(err, ErrSizeLimitExceeded) {
-				return err
-			}
-			return wrapRARError(err)
+			return wrapRARReadError(err, password, encrypted)
 		}
 	}
 }
