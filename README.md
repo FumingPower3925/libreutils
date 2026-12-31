@@ -1,91 +1,166 @@
+<div align="center">
+
+<img src="docs/assets/logo.svg" alt="LibreUtils logo" width="52">
+
 # LibreUtils
 
-**Privacy-first web tools that run entirely in your browser.**
+**Privacy-first, client-side utility suite — built with pure Go, static HTML, and lazy WebAssembly Web Workers.**
 
-No uploads · No tracking · No ads · No npm dependencies · Open source (AGPL-3.0)
+[![CI](https://img.shields.io/github/actions/workflow/status/FumingPower3925/libreutils/ci.yml?branch=main&label=CI&logo=githubactions&logoColor=white)](https://github.com/FumingPower3925/libreutils/actions/workflows/ci.yml)
+[![Go 1.27](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)](https://go.dev/)
+[![TinyGo 0.45](https://img.shields.io/badge/TinyGo-0.45-2f6f4f)](https://tinygo.org/)
+[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue)](LICENSE)
+[![Live App: libreutils.org](https://img.shields.io/badge/Live_App-libreutils.org-c84326)](https://libreutils.org)
 
-Published at <https://libreutils.org>.
+[Live Suite](https://libreutils.org) · [Tools](#tools) · [Architecture](#architecture) · [Privacy & Isolation](#privacy-and-isolation) · [Quick Start](#quick-start) · [Adding a Tool](#adding-a-tool) · [Roadmap](#roadmap) · [License](#license)
 
----
+<br>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/home-dark.png">
+  <img src="docs/assets/home-light.png" alt="The LibreUtils catalog: eight numbered tools, a search bar and a category filter" width="100%">
+</picture>
+
+</div>
+
+LibreUtils is a set of small, exact tools for files, text and secrets: scrub a photo before you share it, verify a download, pack an archive, make a passphrase. Every tool does its work inside the browser tab. There is no upload, no account and no tracking, and the whole site is a directory of static files that Go generates and anyone can host.
+
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/workbench-dark.png">
+  <img src="docs/assets/workbench-light.png" alt="The Archive Manager workbench with a ZIP archive open: sizes, packed sizes and Preview and Download actions for each entry" width="100%">
+</picture>
+
+<sub>The Archive Manager with a ZIP open. The archive is read in the page by a WebAssembly worker and is never sent anywhere.</sub>
+
+</div>
+
+## Privacy and isolation
+
+Why LibreUtils exists, in claims you can check yourself rather than take on trust:
+
+- **Everything runs on your device.** Open your browser's DevTools, switch to the Network tab and use any tool: nothing you enter is uploaded. The only requests are the site's own files and, the first time a tool needs it, its WebAssembly module. After the first visit the site works offline as an installable PWA.
+- **A strict content security policy.** `default-src 'none'`, with scripts, styles, workers and connections limited to the site's own origin. There are no inline scripts, no `style=` attributes anywhere in the HTML (CI greps the build for them), no `eval`, no CDN, no web fonts, no analytics, no ads and no accounts. The policy is generated into `dist/_headers`.
+- **Reproducible builds.** `go run ./cmd/build` names every script, style sheet and WebAssembly module after a hash of its content. CI builds twice and runs `diff -r`: the two outputs must be byte-identical.
+- **Isolated dependencies, per compile target.** A WebAssembly module only ships the code its tool needs. CI runs `go list -deps` for every target and fails the build if a module outside that target's allowlist is compiled in (see [Dependency isolation](#dependency-isolation)).
+- **No npm, anywhere.** Not at build time and not at run time. Node.js is only used to run tests.
+- **No cookies.** The one thing stored is your light or dark theme choice, in `localStorage`.
 
 ## Tools
 
-Every tool does its work on your device. The **Engine** column says what does that work, matching the table on the About page.
+Eight tools at [libreutils.org](https://libreutils.org). The runtime column says what does the work; every tool runs on the user's device.
 
-| Tool | Address | Engine | What it does |
-|------|---------|--------|--------------|
-| Text Encoder / Decoder | `/tools/text-encoder/` | JavaScript | Base64, Base64URL, URL percent-encoding, HTML entities, Unicode escapes, hexadecimal and binary text |
-| Diff Checker | `/tools/diff-checker/` | JavaScript | Side-by-side and unified Myers line diff with intra-line word/character highlights, file drop/picker, whitespace and case toggles, collapsible unchanged context, and standard unified `.patch` export |
-| Password Generator | `/tools/password-generator/` | Web Crypto | Random passwords, and passphrases drawn from the 7,776-word EFF Large Wordlist, with the exact entropy of what was generated |
-| Encryption / Decryption | `/tools/encryption-decryption/` | Web Crypto + Go WebAssembly | Authenticated encryption (AES-256/192/128-GCM, ChaCha20-Poly1305, XChaCha20-Poly1305) with Argon2id, PBKDF2-SHA256/SHA512, scrypt, raw symmetric keys, or keyfiles, optional AAD, `LUE2` + `Raw + IV` output, and auto-detected `LUE1` / legacy v1 decryption |
-| Checksum Generator | `/tools/checksum-generator/` | Go WebAssembly | 25 checksums in one pass, of text and of files of any size (read in 1 MiB pieces inside the worker): BLAKE3, BLAKE2b/2s, SHA-2 (SHA-224 to SHA-512/256), SHA-3, MD5, SHA-1, RIPEMD-160, CRC32, CRC64, Adler-32, FNV-1a and xxHash64. Ticking more algorithms computes only the missing ones, and a pasted checksum (bare, or a `sha256sum` / BSD line) is verified, finding its algorithm by length |
-| Metadata Scrubber | `/tools/metadata-scrubber/` | Go WebAssembly | Inspects and removes location, camera, author and dates from JPEG, PNG, WebP, GIF, SVG, TIFF, HEIC, AVIF, MP4/MOV/M4A, MKV/WebM, MP3, WAV, FLAC, OGG/Opus, PDF, Office (DOCX/XLSX/PPTX) and OpenDocument (ODT/ODS/ODP) without re-encoding, streaming large media containers in chunks |
-| Image Compressor | `/tools/image-compressor/` | Browser Canvas + Go WebAssembly | Compresses, resizes and converts JPEG, PNG (lossy palette-quantized or lossless), WebP, animated & static GIF, AVIF, BMP, TIFF, ICO and SVG with batch ZIP export |
-| Archive Manager | `/tools/archive-manager/` | Go WebAssembly | Streams, searches, previews (in a hovering modal), unlocks password-protected (ZIP AES-256/ZipCrypto, 7z, RAR) and extracts ZIP, 7z, RAR, TAR, TAR.GZ, TAR.ZST, TAR.XZ, TAR.BZ2, TAR.LZ4, GZ, ZST, XZ, BZ2, LZ4 and BR without fixed size or file-count caps, and packs ZIP (with optional AES-256 encryption), TAR, TAR.GZ, TAR.ZST, TAR.XZ, TAR.BZ2, GZ, ZST, XZ and BZ2 with configurable compression levels |
+| Tool | What it does | Runtime |
+|------|--------------|---------|
+| [**Archive Manager**](https://libreutils.org/tools/archive-manager/) | Opens 15 formats (ZIP, 7z, RAR, TAR, TAR.GZ/ZST/XZ/BZ2/LZ4, GZ, ZST, XZ, BZ2, LZ4, BR) and creates 10 (ZIP, TAR, TAR.GZ/ZST/XZ/BZ2, GZ, ZST, XZ, BZ2) at configurable compression levels. Searches and previews entries in a modal, unlocks password-protected ZIP (AES-256 and ZipCrypto), 7z and RAR, and packs ZIP with optional AES-256 encryption. Streams with `File.slice()`, so there is no fixed size or file-count cap, and refuses entries that would escape the archive. | Go WASM |
+| [**Checksum Generator**](https://libreutils.org/tools/checksum-generator/) | 25 algorithms in one pass over text or files of any size, read in 1 MiB pieces: BLAKE3, BLAKE2b/2s, SHA-2, SHA-3, MD5, SHA-1, RIPEMD-160, CRC32, CRC64, Adler-32, FNV-1a and xxHash64. Paste a checksum (bare, `sha256sum` or BSD style) and the algorithm is found from its length and verified. | TinyGo WASM |
+| [**Diff Checker**](https://libreutils.org/tools/diff-checker/) | Compares two texts or files side by side or unified, using a Myers line diff with word and character highlights inside changed lines. Whitespace and case toggles, collapsible unchanged context, and export as a standard unified `.patch`. | JavaScript |
+| [**Encryption / Decryption**](https://libreutils.org/tools/encryption-decryption/) | Five AEAD ciphers (AES-256/192/128-GCM, ChaCha20-Poly1305, XChaCha20-Poly1305), keyed by password through Argon2id, scrypt or PBKDF2, by a raw key, or by a keyfile. Optional AAD, the authenticated `LUE2` envelope, ASCII Armor, Base64, Base64URL, Hex and `Raw + IV` output. Decryption detects `LUE2`, `LUE1` and legacy v1 files. | Web Crypto + TinyGo WASM |
+| [**Image Compressor**](https://libreutils.org/tools/image-compressor/) | Compresses, resizes and converts JPEG, PNG, WebP, animated and static GIF, AVIF, BMP, TIFF, ICO and SVG. Lossy palette-quantized or lossless PNG, a before and after preview, batch processing and a single ZIP download. | Browser Canvas + TinyGo WASM |
+| [**Metadata Scrubber**](https://libreutils.org/tools/metadata-scrubber/) | Inspects and removes location, camera, author and date metadata from 25 photo, video, audio, PDF, Office and OpenDocument formats, with an inspector for every removed value. Files are rewritten without re-encoding, and large media streams in chunks. | TinyGo WASM |
+| [**Password Generator**](https://libreutils.org/tools/password-generator/) | Random passwords and passphrases from the 7,776-word EFF Large Wordlist, drawn with the browser's CSPRNG, with the exact entropy of what was generated. | Web Crypto |
+| [**Text Encoder / Decoder**](https://libreutils.org/tools/text-encoder/) | Base64, Base64URL, URL percent-encoding, HTML entities, Unicode escapes, hexadecimal and binary text, both ways. | JavaScript |
 
-What the engines mean:
+Tools whose runtime is only JavaScript or Web Crypto download no WebAssembly. WebAssembly modules are fetched the first time a tool needs them and run in a Web Worker, so the page stays responsive.
 
-- **JavaScript** and **Web Crypto** tools are small scripts on top of what the browser already has. They download no WebAssembly.
-- **Go WebAssembly** tools run Go code from `pkg/tools` in a Web Worker. The module is fetched the first time the tool is used, and the page stays responsive while it works.
-- **Encryption / Decryption** runs AEAD ciphers (AES-GCM, ChaCha20-Poly1305, XChaCha20-Poly1305), memory-hard KDFs (Argon2id, scrypt), PBKDF2, HKDF-SHA256, and legacy v1 decryption in the TinyGo `crypto-hash` WebAssembly worker, alongside Web Crypto random key generation and fast-path `LUE1` decryption.
-- **Image Compressor** uses fast browser-native canvas codecs for JPEG, WebP, AVIF and SVG, and lazy-loads its pure-Go TinyGo WebAssembly module when optimizing animated/static GIFs, quantizing lossy PNGs, or handling TIFF, BMP and ICO.
+## Architecture
 
-Some Go packages are reference implementations rather than what the browser runs: `pkg/tools/diffcheck`, `pkg/tools/textencode` and `pkg/tools/password` define the behaviour, and tests hold the browser scripts to them.
+The site is generated, not served by an application. `cmd/build` renders every page with [gomponents](https://www.gomponents.com/) at build time, compiles the WebAssembly modules, and writes the result to `dist/`. In the browser each tool is one ES module, and the heavy lifting happens in a worker that loads its module on first use.
 
-## How it is built
+```mermaid
+flowchart LR
+    subgraph BUILD["Build: go run ./cmd/build"]
+        direction TB
+        REG["internal/registry<br/>one Tool value per tool"] --> SITE["gomponents<br/>static pages"]
+        TG["TinyGo v0.45.0<br/>crypto-hash · image-compressor · metadata-scrubber"]
+        GO["Go 1.27.5<br/>archive-manager"]
+    end
+    SITE --> MPA["Static MPA<br/>dist/ + _headers (CSP)"]
+    TG --> MPA
+    GO --> MPA
+    subgraph RUN["Runtime: your browser"]
+        direction TB
+        ESM["Content-hashed<br/>ES module per tool"] --> WRK["wasm-worker.js<br/>Web Worker"]
+        WRK --> W1["crypto-hash.wasm<br/>image-compressor.wasm<br/>metadata-scrubber.wasm"]
+        WRK --> W2["archive-manager.wasm"]
+    end
+    MPA --> ESM
+    MPA -. "service worker caches<br/>the whole site" .-> OFF["Offline PWA"]
+```
 
-- **Minimal, isolated Go dependencies.** [`maragu.dev/gomponents`](https://www.gomponents.com/) renders the HTML at build time. [`golang.org/x/image`](https://pkg.go.dev/golang.org/x/image) (BMP, TIFF and WebP decoding) is scoped strictly to `pkg/tools/imagecompress` and `image-compressor.wasm`. Audited pure-Go archive codec modules (`ulikunitz/xz`, `yeka/zip`, `klauspost/compress`, `bodgit/sevenzip`, `nwaples/rardecode/v2`, `dsnet/compress`, `pierrec/lz4/v4`, `andybalholm/brotli`) are scoped strictly to `pkg/tools/archive` and `archive-manager.wasm`. Audited hash and cryptography modules ([`golang.org/x/crypto`](https://pkg.go.dev/golang.org/x/crypto) for BLAKE2, RIPEMD-160, Argon2id, scrypt, ChaCha20-Poly1305, and XChaCha20-Poly1305, [`lukechampine.com/blake3`](https://github.com/lukechampine/blake3), and [`github.com/cespare/xxhash`](https://github.com/cespare/xxhash)) are scoped strictly to `pkg/tools/checksum`, `pkg/tools/envelope/v2`, and `crypto-hash.wasm` (`golang.org/x/crypto/pbkdf2` is also used by `yeka/zip` inside `archive-manager.wasm`). Tests and the CI check `go list -deps` per target keep every other tool and module, including `metadata-scrubber` and `pkg/tools/envelope`, stdlib-only. There is no npm package anywhere, at build time or at run time.
-- **Mixed TinyGo + Go WebAssembly.** `crypto-hash`, `image-compressor` and `metadata-scrubber` are compiled with TinyGo v0.45.0 (`-target=wasm -no-debug -stack-size=256KB`) for small downloads (< 400 KiB gzipped), while `archive-manager` is compiled with standard Go 1.27.5. Each module is paired with its matching content-hashed `wasm_exec.js` runtime script. Note that `runtime/debug.SetMemoryLimit` in `internal/wasmrt` enforces the 1 GiB soft GC limit under standard Go (`archive-manager`), whereas in TinyGo v0.45.0 it is a no-op stub (TinyGo modules rely on explicit per-action input size limits and the 256 KiB stack cap instead).
-- **Static pages.** `go run ./cmd/build` writes the whole site to `dist/`: one HTML page per tool, scripts as ES modules, four WebAssembly modules, icons, the service worker and the hosting files.
-- **One list of tools.** Each tool lives in `internal/tools/<slug>/` and describes itself with one `registry.Tool` value. The pages, the catalog, the sitemap, the service worker and the tests all read that list.
-- **Engines without the browser.** `pkg/tools/` is plain Go with no `syscall/js`, so the same code runs in tests, under fuzzing and in WebAssembly. Every package under `pkg/tools/` except `archive`, `checksum`, `envelope/v2` and `imagecompress` imports only the Go standard library.
-- **A strict content security policy.** No inline scripts or styles and no third-party origins. The policy and the other security headers are generated into `dist/_headers`.
-- **Works offline.** A service worker keeps a copy of the whole site. A new version never replaces the one in use: it waits until you choose to reload.
-- **Reproducible.** Every script, style sheet and WebAssembly module is named after a hash of its content, and building twice gives the same bytes.
+### Dependency isolation
+
+Each compile target may import only what the tool needs. CI enforces these allowlists with `go list -deps` on every pull request, and `cmd/build` fails if a module exceeds its size budget. Sizes below are from `mage build` at the current `main`.
+
+| Target | Compiler | Third-party modules allowed (checked in CI) | Raw / gzip | Budget raw / gzip |
+|--------|----------|---------------------------------------------|-----------:|------------------:|
+| `metadata-scrubber.wasm` | TinyGo 0.45.0 | none: standard library only | 843.2 KiB / 314.0 KiB | 1 MiB / 400 KiB |
+| `crypto-hash.wasm` | TinyGo 0.45.0 | `golang.org/x/crypto`, `lukechampine.com/blake3`, `github.com/cespare/xxhash/v2` (and their `x/sys` and `cpuid` support) | 662.9 KiB / 254.4 KiB | 1 MiB / 400 KiB |
+| `image-compressor.wasm` | TinyGo 0.45.0 | `golang.org/x/image` only | 761.6 KiB / 279.1 KiB | 1 MiB / 400 KiB |
+| `archive-manager.wasm` | Go 1.27.5 | 16 audited pure-Go codec modules (`ulikunitz/xz`, `klauspost/compress`, `yeka/zip`, `bodgit/sevenzip`, `rardecode`, `pierrec/lz4`, `brotli`, `dsnet/compress` and their support modules), exact list in [`ci.yml`](.github/workflows/ci.yml) | 11.47 MiB / 3.12 MiB | 14 MiB / 4 MiB |
+| Site build, pages, registry and every other engine | Go 1.27.5 | `maragu.dev/gomponents` only | n/a | n/a |
+
+TinyGo keeps the three small modules under 400 KiB compressed. The Archive Manager stays on standard Go and accepts a larger one-time download (budget 14 MiB raw, 4 MiB compressed). Each compiler has its own content-hashed `wasm_exec.js` runtime. The engines in `pkg/tools/` are plain Go with no `syscall/js`, so the same code runs in unit tests, under fuzzing, and as WebAssembly.
+
+### Repository layout
+
+```text
+libreutils/
+├── cmd/
+│   ├── build/                 # The build: compiles modules, generates and writes the site
+│   └── wasm/                  # One small main package per WebAssembly module
+│       ├── archive-manager/
+│       ├── crypto-hash/
+│       ├── image-compressor/
+│       └── metadata-scrubber/
+├── internal/
+│   ├── registry/              # What a tool is, and the rules every tool must meet
+│   ├── site/                  # Site generator, shared scripts and styles, service worker
+│   ├── tools/<slug>/          # One package per tool: catalog entry, page and script
+│   ├── ui/                    # HTML components the tool pages share
+│   ├── wasmrt/                # Runtime shared by the WebAssembly modules
+│   ├── devserver/             # Local server that behaves like the hosting
+│   └── jstest/                # Runs browser scripts under Node.js for Go tests
+├── pkg/tools/                 # The engines: plain Go, no syscall/js
+│   ├── archive/  checksum/  diffcheck/  envelope/  imagecompress/
+│   └── metadatascrubber/  password/  textencode/
+├── e2e/                       # End-to-end tests in headless Chromium, standard library only
+├── magefiles/                 # Build, test, lint and check targets (own go.mod)
+└── docs/assets/               # README images; not part of the site build
+```
 
 ## Quick start
 
-You need Go 1.27.5 or newer. TinyGo v0.45.0 is used if found on `PATH`; otherwise `cmd/build` automatically downloads the official v0.45.0 release archive for your platform (`linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`), verifies its SHA-256 digest and caches it under your user cache directory (`libreutils/tinygo-0.45.0`). Node.js and a Chromium or Chrome are only used by some tests, which are skipped without them.
+You need **Go 1.27.5 or newer**. TinyGo is not a prerequisite: if v0.45.0 is not on your `PATH`, `cmd/build` downloads the official release for your platform (`linux` and `darwin`, `amd64` and `arm64`), verifies its SHA-256 digest and caches it under your user cache directory. Node.js and Chromium (or Chrome) are only used by some tests, and those tests are skipped without them.
 
-Build and test tasks live in `magefiles/` using [Mage](https://magefile.org/). Run them with `mage <target>`, or with zero install via `go tool -modfile=magefiles/go.mod mage <target>`:
-
-```bash
-mage build     # go run ./cmd/build -out dist (default target)
-mage serve     # build, then serve dist/ at http://127.0.0.1:8080
-```
-
-The local server behaves like the hosting: it applies `dist/_headers`, serves clean addresses and answers unknown ones with the 404 page.
+Tasks live in `magefiles/` and run with [Mage](https://magefile.org/). Nothing needs installing: Go's tool runner uses the version pinned in `magefiles/go.mod`.
 
 ```bash
-mage test       # unit tests, with the race detector
-mage testWasm   # the same engines compiled to WebAssembly, run by Node.js
-mage testTinyGo # runtime tests compiled with TinyGo v0.45.0 (-target=wasm)
-mage e2e        # build dist/ and test the site in a headless Chromium or Chrome
-mage lint       # golangci-lint across host, WebAssembly, e2e and magefiles
-mage check      # formatting, fix, vet, unit tests, WebAssembly tests, TinyGo tests and module checks
+git clone https://github.com/FumingPower3925/libreutils.git
+cd libreutils
+go tool -modfile=magefiles/go.mod mage serve   # build, then serve dist/ at http://127.0.0.1:8080
 ```
 
-Without a global `mage` binary, invoke any target through Go's tool runner:
+The local server behaves like the real hosting: it applies `dist/_headers`, serves clean addresses and answers unknown ones with the 404 page. If you have `mage` installed globally, drop the `go tool -modfile=magefiles/go.mod` prefix.
 
-```bash
-go tool -modfile=magefiles/go.mod mage -l
-go tool -modfile=magefiles/go.mod mage check
-```
+| Command (`go tool -modfile=magefiles/go.mod mage …`) | What it does |
+|------------------------------------------------------|--------------|
+| `serve` | Builds the site and serves `dist/` locally |
+| `build` | Compiles the WebAssembly modules and writes the static site to `dist/` (default target) |
+| `check` | Formatting, `go fix`, vet, unit tests, WebAssembly tests, TinyGo tests and module checks |
+| `lint` | `golangci-lint` across host, WebAssembly, end-to-end and `magefiles` packages |
+| `testTinyGo` | Runtime and checksum tests compiled by TinyGo v0.45.0 and run as WebAssembly |
+| `e2e` | Builds `dist/` and tests every page and tool in headless Chromium, including offline use |
+| `clean` | Removes `dist/` |
 
-`cmd/build` accepts:
+`test`, `testWasm`, `vet`, `fix`, `fmt` and `fuzz` are also available; `mage -l` lists every target. Details are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
-| Flag | Meaning |
-|------|---------|
-| `-out dist` | Directory the site is written to. It is replaced as a whole; a directory that holds anything but an earlier build is refused. |
-| `-serve 127.0.0.1:8080` | Serve the site at this address after building. |
-| `-no-build` | With `-serve`: serve the directory as it is. |
-| `-site-url https://libreutils.org` | Public address of the site, for canonical links and the sitemap. |
-| `-force` | Replace the output directory even if this tool did not make it. |
-| `-ensure-tinygo` | Ensure TinyGo v0.45.0 is available (downloading and SHA-256-verifying it if needed), print its binary path, and exit. |
+### Self-hosting
 
-## Deploying
+The output is a directory of static files, so any static host works: Cloudflare Pages, Nginx or Caddy. A host needs to serve `dist/` with directory indexes, `application/wasm` for `.wasm` files, `404.html` for unknown paths, and the headers in `dist/_headers`. The content security policy in that file is what enforces the guarantees above, so translate it faithfully if your host does not read the Cloudflare Pages format. Serve over HTTPS (or `localhost`) so the service worker can install.
 
-The output is a directory of static files. On Cloudflare Pages:
+On Cloudflare Pages:
 
 | Setting | Value |
 |---------|-------|
@@ -93,54 +168,38 @@ The output is a directory of static files. On Cloudflare Pages:
 | Build output directory | `dist` |
 | Environment variable | `GO_VERSION=1.27.5` |
 
-`dist/_headers` carries the content security policy and the caching rules in the format Cloudflare Pages reads. Any other static host works if it is given the same headers. For a site at another address, add `-site-url https://your.domain` to the build command.
+For another domain, add `-site-url https://your.domain` to the build command so canonical links and the sitemap are right. `cmd/build` also takes `-serve addr`, `-no-build`, `-force` and `-ensure-tinygo`; run `go run ./cmd/build -h` for the full list.
 
-## Project structure
+## Adding a tool
 
-```text
-libreutils/
-├── cmd/
-│   ├── build/               # The build: compiles the modules, generates and writes the site
-│   └── wasm/                # One small main package per WebAssembly module
-│       ├── archive-manager/
-│       ├── crypto-hash/
-│       ├── image-compressor/
-│       └── metadata-scrubber/
-├── internal/
-│   ├── registry/            # What a tool is, and the rules every tool must meet
-│   ├── tools/               # One package per tool: catalog entry, page and script
-│   ├── site/                # The site generator and the shared scripts and styles
-│   ├── ui/                  # HTML components the tool pages share
-│   ├── wasmrt/              # The runtime the WebAssembly modules share
-│   ├── devserver/           # A local server that behaves like the hosting
-│   └── jstest/              # Runs browser scripts under Node.js for Go tests
-├── pkg/tools/               # The engines: plain Go, no syscall/js
-│   ├── archive/             # Streaming ZIP, 7z, RAR, TAR, gzip, bzip2, xz, zstd, lz4 and brotli, with safety checks
-│   ├── checksum/            # 25 checksum algorithms, streaming; imports audited hash modules
-│   ├── diffcheck/           # Myers line diff, intra-line word/character spans and unified .patch formatting
-│   ├── envelope/            # Stdlib LUE1 + legacy v1 encryption, and v2/ LUE2 multi-AEAD + Raw+IV engine
-│   ├── imagecompress/       # Animated GIF, quantized PNG, JPEG, BMP, TIFF, ICO and resizing
-│   ├── metadatascrubber/    # Metadata removal for images, video, audio and PDF
-│   ├── password/            # Passwords, passphrases and their entropy
-│   └── textencode/          # Text encodings
-├── e2e/                     # End-to-end tests in a headless browser, standard library only
-├── magefiles/               # Build, test, lint and check targets (isolated go.mod)
-├── .golangci.yml            # Linter configuration
-├── go.mod                   # gomponents, image codecs (pkg/tools/imagecompress), archive codecs (pkg/tools/archive) and crypto/hash modules (pkg/tools/checksum, pkg/tools/envelope/v2)
-└── LICENSE                  # AGPL-3.0
-```
+Every tool is one `registry.Tool` value, and the pages, catalog, sitemap, service worker and tests all read that list. In short:
 
-## Privacy
+1. Write the engine and its tests in `pkg/tools/<name>/`: plain Go, standard library first, with a fuzz target for any parser.
+2. Create `internal/tools/<slug>/` with `tool.go` (the `registry.Tool` entry), `page.go` (the workspace, built from `internal/ui`) and `tool.js` (an ES module exporting `init(lu)`).
+3. Add the tool to `All` in `internal/tools/all.go`.
+4. If it needs Go in the browser, add a `cmd/wasm/<module>/` entry point, or a new action on an existing module.
+5. Add a scenario in `e2e/` that uses the tool the way a person would.
 
-- **Everything stays on your device.** Files and text are never sent anywhere; the content security policy does not allow a page to contact any other origin.
-- **No analytics, no trackers, no third-party resources.**
-- **No cookies.** The only thing stored is your choice of light or dark theme, in `localStorage`.
-- **Open source**, so that all of this can be checked.
+The registry tests reject an incomplete entry, and the dependency allowlists above decide whether a new module may be compiled into a target. [CONTRIBUTING.md](CONTRIBUTING.md) has the full rules of the house.
+
+## Roadmap
+
+Work is planned in three waves, tracked as [GitHub milestones](https://github.com/FumingPower3925/libreutils/milestones):
+
+| Milestone | Theme |
+|-----------|-------|
+| **v0.4.0** | Core Developer Suite |
+| **v0.5.0** | Privacy, Crypto and Systems |
+| **v0.6.0** | Data, Visual and Scaling UX |
+
+## Security
+
+Everything runs client-side, so the main risks are in parsers and in the build. Parsers check sizes before allocating and have unpack limits, and new ones ship with a fuzz target. Please report a vulnerability through the repository's [Security tab](https://github.com/FumingPower3925/libreutils/security) instead of a public issue. See also the [legal and privacy page](https://libreutils.org/legal/), which lists the third-party code that ships in the site.
 
 ## Contributing
 
-See [CONTRIBUTING.md](./CONTRIBUTING.md).
+Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first, and run `mage check` and `mage lint` before you open a pull request.
 
 ## License
 
-GNU Affero General Public License v3.0 (AGPL-3.0). See [LICENSE](./LICENSE).
+LibreUtils is free software under the [GNU Affero General Public License v3.0](https://www.gnu.org/licenses/agpl-3.0.en.html). See [LICENSE](LICENSE). Contributions are accepted under the same license.
