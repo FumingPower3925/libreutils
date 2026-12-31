@@ -20,6 +20,7 @@ import (
 	regextester "github.com/FumingPower3925/libreutils/internal/tools/regex-tester"
 	textencoder "github.com/FumingPower3925/libreutils/internal/tools/text-encoder"
 	urlparser "github.com/FumingPower3925/libreutils/internal/tools/url-parser"
+	uuidulidtool "github.com/FumingPower3925/libreutils/internal/tools/uuid-ulid"
 )
 
 // All is every tool, sorted by slug.
@@ -36,4 +37,5 @@ var All = []registry.Tool{
 	regextester.Tool,
 	textencoder.Tool,
 	urlparser.Tool,
+	uuidulidtool.Tool,
 }

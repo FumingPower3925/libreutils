@@ -52,6 +52,7 @@ import (
 	"github.com/FumingPower3925/libreutils/pkg/tools/regextool"
 	"github.com/FumingPower3925/libreutils/pkg/tools/textencode"
 	"github.com/FumingPower3925/libreutils/pkg/tools/urltool"
+	"github.com/FumingPower3925/libreutils/pkg/tools/uuidulid"
 )
 
 // repoFile returns the path of a file of this repository.
@@ -3697,5 +3698,189 @@ func TestRegexTester(t *testing.T) {
 	p.click("#rx-clear")
 	if state, _ := pill(); state != "empty" || p.value("#rx-pattern") != "" || p.value("#rx-input") != "" || p.value("#rx-replace") != "" {
 		t.Errorf("clear did not reset: state=%q pattern=%q input=%q", state, p.value("#rx-pattern"), p.value("#rx-input"))
+	}
+}
+
+func TestUUIDULID(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/uuid-ulid/")
+
+	// Record clipboard writes in headless Chromium.
+	p.run(nil, `() => {
+		window.__copied = [];
+		Object.defineProperty(navigator, 'clipboard', {
+			value: { writeText: async (text) => { window.__copied.push(text); } },
+			configurable: true,
+		});
+	}`)
+
+	// 1. Default view generates a valid RFC 9562 UUID v7 in single-item mode.
+	first := p.value("#uu-output")
+	info, err := uuidulid.Inspect(first)
+	if err != nil || info.Type != "UUID v7" || info.Variant != "RFC 9562 / RFC 4122" {
+		t.Fatalf("initial output = %q (info=%+v, err=%v), want valid UUID v7", first, info, err)
+	}
+	if !p.visible("#uu-single-wrap") || p.visible("#uu-bulk-wrap") {
+		t.Error("expected single-item view on load")
+	}
+
+	// Regenerating produces a strictly monotonic UUID v7.
+	p.click("#uu-regenerate")
+	second := p.value("#uu-output")
+	if second <= first {
+		t.Errorf("regenerated UUID v7 %q is not strictly greater than %q", second, first)
+	}
+
+	// Style and casing options reformat the same UUID without regenerating.
+	p.set("#uu-style", "compact")
+	if got := p.value("#uu-output"); got != strings.ReplaceAll(second, "-", "") {
+		t.Errorf("compact format = %q, want %q", got, strings.ReplaceAll(second, "-", ""))
+	}
+	p.set("#uu-style", "urn")
+	p.click("#uu-upper")
+	if got, want := p.value("#uu-output"), "urn:uuid:"+strings.ToUpper(second); got != want {
+		t.Errorf("uppercase URN = %q, want %q", got, want)
+	}
+	p.set("#uu-style", "braces")
+	if got, want := p.value("#uu-output"), "{"+strings.ToUpper(second)+"}"; got != want {
+		t.Errorf("uppercase braces = %q, want %q", got, want)
+	}
+	p.click("#uu-upper")
+	p.set("#uu-style", "plain")
+
+	// 2. UUID v4 generation.
+	p.set("#uu-kind", "uuidv4")
+	v4Str := p.value("#uu-output")
+	if v4Info, err := uuidulid.Inspect(v4Str); err != nil || v4Info.Type != "UUID v4" {
+		t.Errorf("UUID v4 output = %q (%+v, %v)", v4Str, v4Info, err)
+	}
+
+	// 3. ULID generation (hides UUID formatting controls).
+	p.set("#uu-kind", "ulid")
+	ulidStr := p.value("#uu-output")
+	if uInfo, err := uuidulid.Inspect(ulidStr); err != nil || uInfo.Type != "ULID" || len(ulidStr) != 26 {
+		t.Errorf("ULID output = %q (%+v, %v)", ulidStr, uInfo, err)
+	}
+	if p.visible("#uu-format-fields") {
+		t.Error("UUID formatting fields should be hidden for ULID")
+	}
+
+	// 4. Deterministic UUID v5 generation (RFC 9562 Appendix A.4 vector + custom namespace).
+	p.set("#uu-kind", "uuidv5")
+	if got, want := p.value("#uu-output"), "2ed6657d-e927-568b-95e1-2665a8aea6a2"; got != want {
+		t.Errorf("UUID v5 DNS www.example.com = %q, want %q", got, want)
+	}
+	p.set("#uu-ns", "url")
+	p.fill("#uu-name", "https://libreutils.org")
+	wantURLV5 := uuidulid.GenerateV5(uuidulid.NamespaceURL, "https://libreutils.org").String()
+	if got := p.value("#uu-output"); got != wantURLV5 {
+		t.Errorf("UUID v5 URL = %q, want %q", got, wantURLV5)
+	}
+	p.set("#uu-ns", "custom")
+	p.fill("#uu-ns-custom", "not-a-uuid")
+	if message, kind := p.status("#uu-gen-status"); kind != "error" || message == "" {
+		t.Errorf("invalid custom namespace status = (%q, %q), want error", message, kind)
+	}
+	p.fill("#uu-ns-custom", uuidulid.NamespaceOID.String())
+	wantCustomV5 := uuidulid.GenerateV5(uuidulid.NamespaceOID, "https://libreutils.org").String()
+	if got := p.value("#uu-output"); got != wantCustomV5 {
+		t.Errorf("UUID v5 custom namespace = %q, want %q", got, wantCustomV5)
+	}
+
+	// 5. Bulk generation (10 monotonic UUID v7s), Copy all (JSON/CSV/newline) and Download .txt.
+	p.set("#uu-kind", "uuidv7")
+	p.click(`.uu-qty-preset[data-qty="10"]`)
+	if !p.visible("#uu-bulk-wrap") || p.visible("#uu-single-wrap") {
+		t.Fatal("expected bulk list view for quantity 10")
+	}
+	var bulkItems []string
+	p.run(&bulkItems, `() => Array.from(document.querySelectorAll('#uu-bulk-list .uu-bulk-val'), (el) => el.textContent)`)
+	if len(bulkItems) != 10 {
+		t.Fatalf("bulk count = %d, want 10", len(bulkItems))
+	}
+	for i, item := range bulkItems {
+		if info, err := uuidulid.Inspect(item); err != nil || info.Type != "UUID v7" {
+			t.Fatalf("bulk item[%d] %q invalid: %+v, %v", i, item, info, err)
+		}
+		if i > 0 && item <= bulkItems[i-1] {
+			t.Fatalf("bulk UUID v7 not monotonic at %d: %q <= %q", i, item, bulkItems[i-1])
+		}
+	}
+
+	p.set("#uu-export-format", "json")
+	p.click("#uu-copy-all")
+	var copied []string
+	p.run(&copied, `() => window.__copied`)
+	wantJSON, _ := uuidulid.FormatBatch(bulkItems, uuidulid.ExportJSON)
+	if len(copied) == 0 || copied[len(copied)-1] != wantJSON {
+		t.Errorf("Copy all JSON mismatch:\n got: %q\nwant: %q", copied, wantJSON)
+	}
+
+	p.set("#uu-export-format", "csv")
+	dlName, dlData := p.download(func() { p.click("#uu-download-bulk") })
+	wantCSV, _ := uuidulid.FormatBatch(bulkItems, uuidulid.ExportCSV)
+	if dlName != "uuids.txt" || string(dlData) != wantCSV+"\n" {
+		t.Errorf("bulk download = (%q, %q), want (uuids.txt, %q)", dlName, string(dlData), wantCSV+"\n")
+	}
+
+	// 6. Clicking Inspect on a generated row opens Inspect & Convert tab with that ID.
+	p.click(`#uu-bulk-list li:first-child button:last-child`)
+	if !p.visible("#uu-tab-inspect") || p.value("#uu-inspect-input") != bulkItems[0] {
+		t.Fatalf("Inspect button did not open inspector for %q (got %q)", bulkItems[0], p.value("#uu-inspect-input"))
+	}
+	if p.text("#uu-validity") != "Valid" || p.text("#uu-type-label") != "UUID v7" {
+		t.Errorf("inspector header = (%q, %q), want (Valid, UUID v7)", p.text("#uu-validity"), p.text("#uu-type-label"))
+	}
+	var byteCount int
+	p.run(&byteCount, `() => document.querySelectorAll('#uu-byte-grid .uu-byte').length`)
+	if byteCount != 16 {
+		t.Errorf("hex byte grid has %d cells, want 16", byteCount)
+	}
+
+	// 7. Inspect UUID v1 (Gregorian timestamp + clock_seq + node), ULID -> UUID conversion, and invalid input.
+	p.fill("#uu-inspect-input", "C232AB00-9414-11EC-B3C8-9F6BDECED846")
+	if p.text("#uu-validity") != "Valid" || p.text("#uu-type-label") != "UUID v1" {
+		t.Errorf("UUID v1 inspect header = (%q, %q)", p.text("#uu-validity"), p.text("#uu-type-label"))
+	}
+	metaText := p.text("#uu-meta-spec")
+	for _, want := range []string{"2022-02-22T19:22:22.000Z", "1645557742000", "9f:6b:de:ce:d8:46"} {
+		if !strings.Contains(metaText, want) {
+			t.Errorf("UUID v1 metadata lacks %q:\n%s", want, metaText)
+		}
+	}
+
+	p.fill("#uu-inspect-input", "01ARZ3NDEKTSV4RRFFQ69G5FAV")
+	if p.text("#uu-validity") != "Valid" || p.text("#uu-type-label") != "ULID" {
+		t.Errorf("ULID inspect header = (%q, %q)", p.text("#uu-validity"), p.text("#uu-type-label"))
+	}
+	wantConvUUID, _ := uuidulid.ULIDToUUID("01ARZ3NDEKTSV4RRFFQ69G5FAV")
+	if formsText := p.text("#uu-forms-list"); !strings.Contains(formsText, wantConvUUID) {
+		t.Errorf("ULID canonical forms lacks converted UUID %q:\n%s", wantConvUUID, formsText)
+	}
+
+	// Invalid ULID (overflow) shows Invalid pill and error status.
+	p.fill("#uu-inspect-input", "80000000000000000000000000")
+	if p.text("#uu-validity") != "Invalid" || p.visible("#uu-inspect-result") {
+		t.Errorf("invalid ULID state: pill=%q resultVisible=%v", p.text("#uu-validity"), p.visible("#uu-inspect-result"))
+	}
+	if message, kind := p.status("#uu-inspect-status"); kind != "error" || message == "" {
+		t.Errorf("invalid ULID status = (%q, %q), want error", message, kind)
+	}
+
+	// Clear resets inspector cleanly.
+	p.click("#uu-inspect-clear")
+	if p.value("#uu-inspect-input") != "" || p.text("#uu-validity") != "Empty" {
+		t.Errorf("clear did not reset inspector: value=%q pill=%q", p.value("#uu-inspect-input"), p.text("#uu-validity"))
+	}
+
+	// 8. Narrow 320px viewport has zero horizontal overflow on both tabs.
+	p.viewport(320, 640, true)
+	p.click("#uu-inspect-sample")
+	if wide := overflow(p); wide != "" {
+		t.Errorf("Inspect tab at 320px: %s", wide)
+	}
+	p.click("#uu-tab-generate-tab")
+	if wide := overflow(p); wide != "" {
+		t.Errorf("Generate tab (bulk) at 320px: %s", wide)
 	}
 }

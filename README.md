@@ -65,6 +65,7 @@ Eleven tools at [libreutils.org](https://libreutils.org). The runtime column say
 | [**Regex Tester and Explainer**](https://libreutils.org/tools/regex-tester/) | Live regular expression testing with alternating match and capture group highlights, flag toggles (`g`, `i`, `m`, `s`, `u`), replacement previews (`$1`, `$<name>`, `$&`), and a plain-English AST explainer held to `pkg/tools/regextool` by tests. | JavaScript |
 | [**Text Encoder / Decoder**](https://libreutils.org/tools/text-encoder/) | Base64, Base64URL (padded or raw), URL percent-encoding, HTML entities (named, hex and decimal), Unicode escapes, hexadecimal, binary and JSON/Go/Regex/Shell string escaping, with side-by-side encoding comparison, File ↔ Base64/Data URI conversion with magic-byte detection and a searchable HTML entity reference. | JavaScript |
 | [**URL Parser and Builder**](https://libreutils.org/tools/url-parser/) | Splits a URL into scheme, user, password, host, port, path, query and fragment, and edits any of them with the URL bar following live in both directions. A query parameter table keeps repeated names and the original encoding of every row you do not touch, sorts, copies and imports JSON, and writes spaces as `%20` or `+`. Flags embedded credentials and broken or mixed percent-encoding, and has an `encodeURIComponent`, `encodeURI` and form-encoding strip. A browser script, held to the pure-Go reference engine `pkg/tools/urltool` by tests. | JavaScript |
+| [**UUID / ULID Generator**](https://libreutils.org/tools/uuid-ulid/) | Monotonic RFC 9562 UUID v7, random UUID v4, deterministic SHA-1 UUID v5 (DNS, URL, OID, X.500 or custom namespace) and Crockford Base32 ULIDs in single or bulk batches (newline, JSON, CSV). Inspects UUID v1–v8, Nil/Max and ULIDs with timestamp extraction, lossless 128-bit UUID ↔ ULID conversion and a 16-byte layout view. | Web Crypto |
 
 Tools whose runtime is only JavaScript or Web Crypto download no WebAssembly. WebAssembly modules are fetched the first time a tool needs them and run in a Web Worker, so the page stays responsive.
 
@@ -128,7 +129,7 @@ libreutils/
 │   └── jstest/                # Runs browser scripts under Node.js for Go tests
 ├── pkg/tools/                 # The engines: plain Go, no syscall/js
 │   ├── archive/  checksum/  diffcheck/  envelope/  imagecompress/
-│   └── jsonfmt/  jwttool/  metadatascrubber/  password/  regextool/  textencode/  urltool/
+│   └── jsonfmt/  jwttool/  metadatascrubber/  password/  regextool/  textencode/  urltool/  uuidulid/
 ├── e2e/                       # End-to-end tests in headless Chromium, standard library only
 ├── magefiles/                 # Build, test, lint and check targets (own go.mod)
 └── docs/assets/               # README images; not part of the site build
