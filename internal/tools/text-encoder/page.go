@@ -22,27 +22,39 @@ var modeLabels = map[string]string{
 
 func page() g.Node {
 	return ui.Panel(
-		ui.Field("te-mode", "Format",
-			h.Select(h.ID("te-mode"), g.Map(textencode.Modes(), func(mode string) g.Node {
-				return h.Option(h.Value(mode), g.Text(modeLabels[mode]))
-			})),
+		h.Div(h.Class("toolbar"),
+			ui.Field("te-mode", "Format",
+				h.Select(h.ID("te-mode"), g.Map(textencode.Modes(), func(mode string) g.Node {
+					return h.Option(h.Value(mode), g.Text(modeLabels[mode]))
+				})),
+			),
+			ui.Row(
+				ui.Button("te-encode", "Encode", "primary"),
+				ui.Button("te-decode", "Decode", "secondary"),
+				ui.Button("te-swap", "Swap", "secondary"),
+				ui.Button("te-clear", "Clear", "secondary"),
+			),
 		),
-		h.Div(h.Class("grid-2"),
-			ui.Field("te-input", "Input",
+		h.Div(h.Class("grid-2 panes"),
+			h.Div(h.Class("field"),
+				h.Div(h.Class("field-head"),
+					h.Label(h.For("te-input"), g.Text("Input")),
+					h.Span(h.ID("te-input-size"), h.Class("pane-size"), g.Text("0 chars · 0 B")),
+				),
 				h.Textarea(h.ID("te-input"), h.Class("mono"), h.SpellCheck("false"), h.AutoComplete("off"),
 					h.Placeholder("Text to encode or decode")),
 			),
-			ui.Field("te-output", "Output",
+			h.Div(h.Class("field"),
+				h.Div(h.Class("field-head"),
+					h.Label(h.For("te-output"), g.Text("Output")),
+					h.Span(h.Class("pane-tools"),
+						h.Span(h.ID("te-output-size"), h.Class("pane-size"), g.Text("0 chars · 0 B")),
+						ui.CopyButton("te-output", "Copy output"),
+					),
+				),
 				h.Textarea(h.ID("te-output"), h.Class("mono"), h.ReadOnly(), h.SpellCheck("false"),
 					h.Placeholder("The result appears here")),
 			),
-		),
-		ui.Row(
-			ui.Button("te-encode", "Encode", "primary"),
-			ui.Button("te-decode", "Decode", "primary"),
-			ui.Button("te-swap", "Swap", "secondary"),
-			ui.CopyButton("te-output", "Copy output"),
-			ui.Button("te-clear", "Clear", "secondary"),
 		),
 		ui.Status("te-status"),
 	)

@@ -425,6 +425,33 @@ func TestHomeSearchAndCategories(t *testing.T) {
 		t.Errorf("clearing the search shows %v", got)
 	}
 
+	// The tally beside the filters counts what is shown, in two digits.
+	total := fmt.Sprintf("%02d", len(all))
+	if got := p.text("#tools-tally"); got != total+" / "+total {
+		t.Errorf("the tally says %q with every tool shown", got)
+	}
+
+	// The / key jumps to the search field from anywhere on the page without
+	// typing itself into it, and Escape empties the field again.
+	p.run(nil, `() => document.activeElement?.blur()`)
+	p.press("/")
+	var focused struct {
+		ID    string `json:"id"`
+		Value string `json:"value"`
+	}
+	p.run(&focused, `() => ({ id: document.activeElement?.id ?? '', value: document.getElementById('tool-search').value })`)
+	if focused.ID != "tool-search" || focused.Value != "" {
+		t.Errorf("after pressing /, the focus is on %q and the search holds %q", focused.ID, focused.Value)
+	}
+	p.fill("#tool-search", "exif")
+	if got := p.text("#tools-tally"); got != "01 / "+total {
+		t.Errorf("the tally says %q for one match", got)
+	}
+	p.press("Escape")
+	if got := visible(); !slices.Equal(got, all) || p.value("#tool-search") != "" {
+		t.Errorf("Escape left %q in the search, showing %v", p.value("#tool-search"), got)
+	}
+
 	// Each category shows its tools, and puts itself in the address, so that
 	// the view can be linked to and survives a reload.
 	for _, category := range registry.Categories() {

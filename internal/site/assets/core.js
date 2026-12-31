@@ -57,8 +57,12 @@ export async function copyText(text, button) {
   // Remember the label once, so that a second click cannot store "Copied".
   button.dataset.origLabel ??= button.textContent;
   button.textContent = 'Copied';
+  button.classList.add('copied');
   clearTimeout(button.copyTimer);
-  button.copyTimer = setTimeout(() => { button.textContent = button.dataset.origLabel; }, 1400);
+  button.copyTimer = setTimeout(() => {
+    button.textContent = button.dataset.origLabel;
+    button.classList.remove('copied');
+  }, 1400);
 }
 
 // setStatus writes a message into a status area. Errors go to the assertive
@@ -101,6 +105,19 @@ export async function busy(controls, task) {
 }
 
 export function bindDropzone(zone, input, onFiles) {
+  // The foot of the zone names what was chosen last, and how large it is.
+  const strip = $('.dropzone-file', zone);
+  const take = (files) => {
+    if (strip) {
+      const total = files.reduce((sum, file) => sum + file.size, 0);
+      strip.replaceChildren(
+        el('span', { class: 'dropzone-file-name', text: files.length === 1 ? files[0].name : `${files.length} files` }),
+        el('span', { class: 'dropzone-file-size', text: formatBytes(total) }),
+      );
+      strip.hidden = false;
+    }
+    onFiles(files);
+  };
   const open = () => {
     if (!isOff(zone)) input.click();
   };
@@ -134,13 +151,13 @@ export function bindDropzone(zone, input, onFiles) {
     event.preventDefault();
     leave();
     const files = Array.from(event.dataTransfer?.files ?? []);
-    if (files.length && !isOff(zone)) onFiles(input.multiple ? files : files.slice(0, 1));
+    if (files.length && !isOff(zone)) take(input.multiple ? files : files.slice(0, 1));
   });
   input.addEventListener('change', () => {
     const files = Array.from(input.files ?? []);
     // Reset, so that choosing the same file again fires another change.
     input.value = '';
-    if (files.length) onFiles(files);
+    if (files.length) take(files);
   });
 }
 

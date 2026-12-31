@@ -299,12 +299,26 @@ export function decode(mode, text) {
   }
 }
 
+// measure describes a text by its length in characters and in UTF-8 bytes.
+export function measure(text) {
+  const chars = [...text].length;
+  const bytes = new TextEncoder().encode(text).length;
+  return `${chars} char${chars === 1 ? '' : 's'} · ${bytes} B`;
+}
+
 export function init(lu) {
   const { $ } = lu;
   const mode = $('#te-mode');
   const input = $('#te-input');
   const output = $('#te-output');
   const status = $('#te-status');
+  const inputSize = $('#te-input-size');
+  const outputSize = $('#te-output-size');
+  const sizes = () => {
+    inputSize.textContent = measure(input.value);
+    outputSize.textContent = measure(output.value);
+  };
+  input.addEventListener('input', sizes);
 
   const run = async (operation, done) => {
     try {
@@ -315,6 +329,7 @@ export function init(lu) {
       output.value = '';
       lu.setStatus(status, err.message, 'error');
     }
+    sizes();
   };
 
   $('#te-encode').addEventListener('click', () => run(encode, 'Encoded.'));
@@ -322,11 +337,14 @@ export function init(lu) {
   $('#te-swap').addEventListener('click', () => {
     [input.value, output.value] = [output.value, input.value];
     lu.setStatus(status, '');
+    sizes();
   });
   $('#te-clear').addEventListener('click', () => {
     input.value = '';
     output.value = '';
     lu.setStatus(status, '');
+    sizes();
     input.focus();
   });
+  sizes();
 }

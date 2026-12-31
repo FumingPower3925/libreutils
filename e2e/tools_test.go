@@ -102,21 +102,21 @@ func (p *page) find(function string, args ...any) string {
 // press presses and releases a key.
 func (p *page) press(key string) {
 	p.t.Helper()
-	codes := map[string]int{"Enter": 13, " ": 32, "ArrowLeft": 37, "ArrowRight": 39, "Home": 36, "End": 35}
+	codes := map[string]int{"Enter": 13, " ": 32, "ArrowLeft": 37, "ArrowRight": 39, "Home": 36, "End": 35, "Escape": 27, "/": 191}
 	code, ok := codes[key]
 	if !ok {
 		p.t.Fatalf("no key code for %q", key)
 	}
-	name := key
-	if key == " " {
-		name = "Space"
+	name := map[string]string{" ": "Space", "/": "Slash"}[key]
+	if name == "" {
+		name = key
 	}
 	down := map[string]any{"type": "keyDown", "key": key, "code": name, "windowsVirtualKeyCode": code}
 	switch key {
 	case "Enter":
 		down["text"] = "\r"
-	case " ":
-		down["text"] = " "
+	case " ", "/":
+		down["text"] = key
 	}
 	p.cmd("Input.dispatchKeyEvent", down)
 	p.cmd("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": key, "code": name, "windowsVirtualKeyCode": code})
@@ -211,6 +211,12 @@ func TestPasswordGenerator(t *testing.T) {
 	}
 	if got := p.text("#pw-meter"); got != meter(report.Bits) {
 		t.Errorf("password meter %q, want %q", got, meter(report.Bits))
+	}
+	// The segments of the bar follow the strength: five for Very Strong.
+	var level string
+	p.run(&level, `() => document.getElementById('pw-strength').dataset.level`)
+	if want := map[string]string{"Weak": "1", "Fair": "2", "Good": "3", "Strong": "4", "Very Strong": "5"}[password.Strength(report.Bits)]; level != want {
+		t.Errorf("the strength bar shows level %q for %s, want %q", level, password.Strength(report.Bits), want)
 	}
 	p.click("#pw-regenerate")
 	if again := p.value("#pw-output"); again == first || len(again) != password.DefaultLength {
@@ -796,6 +802,10 @@ func TestDropzone(t *testing.T) {
 	if message, kind := p.waitStatus("#ms-status"); message != "Done: 1 file cleaned." || kind != "ok" {
 		t.Errorf("after dropping a file: %q (%s)", message, kind)
 	}
+	// The foot of the zone names what was dropped, and its size.
+	if got, want := p.text("#ms-drop .dropzone-file"), "dropped.jpg"+formatSize(len(readFile(t, photo))); got != want {
+		t.Errorf("the dropzone names %q, want %q", got, want)
+	}
 
 	// The zone is a button for the keyboard: Enter and Space open the file
 	// chooser, once each.
@@ -839,6 +849,14 @@ func TestDropzone(t *testing.T) {
 	if results != 5 {
 		t.Errorf("%d files were cleaned, want 5", results)
 	}
+}
+
+// formatSize is lu.formatBytes for sizes below a mebibyte.
+func formatSize(n int) string {
+	if n < 1024 {
+		return fmt.Sprintf("%d B", n)
+	}
+	return fmt.Sprintf("%.1f KB", float64(n)/1024)
 }
 
 func mustAbs(t *testing.T, path string) string {

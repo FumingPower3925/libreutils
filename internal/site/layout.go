@@ -55,7 +55,9 @@ func (p page) file() string {
 	return name
 }
 
-const themeColor = "#613e9c"
+// themeColor tints the browser's own frame around the site: the canvas of
+// the light theme.
+const themeColor = "#f6f5f0"
 
 func (gen *generator) renderPage(p page) ([]byte, error) {
 	assets, err := json.Marshal(p.Assets)
@@ -138,6 +140,17 @@ func (gen *generator) renderPage(p page) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// brandMark is the favicon drawn inline: a carbon tile, the letter L and
+// the signal dot. Its colours come from the style sheet, so it follows the
+// theme.
+func brandMark() g.Node {
+	return h.SVG(h.Class("brand-mark"), g.Attr("viewBox", "0 0 100 100"), h.Aria("hidden", "true"), g.Attr("focusable", "false"),
+		g.El("rect", h.Class("brand-tile"), g.Attr("width", "100"), g.Attr("height", "100"), g.Attr("rx", "14")),
+		g.El("path", h.Class("brand-letter"), g.Attr("d", "M38 26V72H66")),
+		g.El("circle", h.Class("brand-dot"), g.Attr("cx", "66"), g.Attr("cy", "34"), g.Attr("r", "7")),
+	)
+}
+
 func siteHeader(active string) g.Node {
 	link := func(href, label, id string) g.Node {
 		return h.A(h.Class("nav-link"), h.Href(href), g.If(active == id, h.Aria("current", "page")), g.Text(label))
@@ -145,8 +158,8 @@ func siteHeader(active string) g.Node {
 	return h.Header(h.Class("site-header"),
 		h.Div(h.Class("header-inner"),
 			h.A(h.Class("brand"), h.Href("/"),
-				h.Img(h.Class("brand-mark"), h.Src("/favicon.svg"), h.Alt(""), h.Width("28"), h.Height("28")),
-				h.Span(g.Text(Name)),
+				brandMark(),
+				h.Span(h.Class("brand-name"), g.Text(Name)),
 			),
 			h.Nav(h.Class("site-nav"), h.Aria("label", "Main"),
 				link("/", "Tools", "tools"),
@@ -162,7 +175,10 @@ func siteHeader(active string) g.Node {
 func siteFooter() g.Node {
 	return h.Footer(h.Class("site-footer"),
 		h.Div(h.Class("footer-inner"),
-			h.Span(g.Text(Name+" is free software under the AGPL-3.0. Everything runs in your browser.")),
+			h.Div(h.Class("footer-brand"),
+				h.P(h.Class("footer-name"), g.Text(Name)),
+				h.P(h.Class("footer-note"), g.Text("Free software under the AGPL-3.0. Every tool runs on your device; nothing you give it is sent anywhere.")),
+			),
 			h.Nav(h.Class("footer-links"), h.Aria("label", "Footer"),
 				h.A(h.Href("/"), g.Text("All tools")),
 				h.A(h.Href("/about/"), g.Text("About")),

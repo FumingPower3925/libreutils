@@ -232,8 +232,8 @@ func (g *generator) addAssets(opts Options) {
 func (g *generator) addIcons() {
 	g.add("favicon.svg", mustRead("assets/favicon.svg"))
 	// Shown as they are: a rounded square with transparent corners.
-	g.add("icon-192.png", iconPNG(192, 100, 18))
-	g.add("icon-512.png", iconPNG(512, 100, 18))
+	g.add("icon-192.png", iconPNG(192, 100, 14))
+	g.add("icon-512.png", iconPNG(512, 100, 14))
 	// Cropped by the system to its own shape: the background fills the whole
 	// square and the mark stays inside the middle that is always visible.
 	g.add("icon-maskable-512.png", iconPNG(512, 72, 0))

@@ -109,7 +109,7 @@ async function compress(file, { format, quality, maxWidth, maxHeight }) {
 }
 
 export function init(lu) {
-  const { $ } = lu;
+  const { $, el } = lu;
   const zone = $('#ic-drop');
   const formatSelect = $('#ic-format');
   const quality = $('#ic-quality');
@@ -117,6 +117,7 @@ export function init(lu) {
   const status = $('#ic-status');
   const resultBox = $('#ic-result');
   const preview = $('#ic-preview');
+  const stats = $('#ic-stats');
   const options = [formatSelect, quality, $('#ic-max-width'), $('#ic-max-height')];
 
   let file = null;
@@ -153,6 +154,14 @@ export function init(lu) {
 
       const larger = done.blob.size > source.size;
       const resized = done.width !== done.originalWidth || done.height !== done.originalHeight;
+      const stat = (term, value, trend) => el('div', { class: 'stat', data: trend ? { trend } : {} },
+        el('dt', { text: term }), el('dd', { text: value }));
+      stats.replaceChildren(
+        stat('Original', lu.formatBytes(source.size)),
+        stat('Result', lu.formatBytes(done.blob.size)),
+        stat('Change', changeText(source.size, done.blob.size), larger ? 'up' : 'down'),
+        stat('Pixels', `${done.width}×${done.height}`),
+      );
       const fallback = done.blob.type !== FORMATS[formatSelect.value].mime;
       lu.setStatus(status, [
         `${lu.formatBytes(source.size)} → ${lu.formatBytes(done.blob.size)} (${changeText(source.size, done.blob.size)}),`,
