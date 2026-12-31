@@ -32,10 +32,14 @@ const instrumentation = `(() => {
     Worker.prototype.postMessage = function (data) {
       const views = data && Array.isArray(data.args) ? data.args.filter((arg) => ArrayBuffer.isView(arg)) : [];
       const bytes = views.reduce((sum, view) => sum + view.byteLength, 0);
+      const strings = data && Array.isArray(data.args) ? data.args.filter((arg) => typeof arg === 'string') : [];
+      // A file handed to the worker to be read there: its size, and that the
+      // page made no copy of its bytes.
+      const streamed = data && data.stream && data.stream.blob ? data.stream.blob.size : 0;
       const result = post.apply(this, arguments);
       if (data && typeof data.action === 'string') {
         // A buffer that was handed over, not copied, is empty on this side.
-        report({ kind: 'wasm', module: data.module, action: data.action, bytes, transferred: bytes > 0 && views.every((view) => view.byteLength === 0) });
+        report({ kind: 'wasm', module: data.module, action: data.action, bytes, strings, streamed, transferred: bytes > 0 && views.every((view) => view.byteLength === 0) });
       }
       return result;
     };
@@ -48,6 +52,10 @@ type wasmCall struct {
 	Action      string `json:"action"`
 	Bytes       int    `json:"bytes"`
 	Transferred bool   `json:"transferred"`
+	// Strings are the text arguments of the call, such as algorithm names.
+	Strings []string `json:"strings"`
+	// Streamed is the size of a file the call handed to the worker to read.
+	Streamed int `json:"streamed"`
 }
 
 // document is one answer to a navigation.

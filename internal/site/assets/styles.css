@@ -1300,20 +1300,6 @@ progress::-moz-progress-bar {
   color: var(--lu-text-muted);
 }
 
-.options-stack {
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0;
-}
-
-.options-stack > .checkbox-row:first-of-type {
-  border-top: 1px solid var(--lu-border);
-}
-
-.options-stack > .checkbox-row {
-  padding: 0.5625rem 0;
-  border-bottom: 1px solid var(--lu-border);
-}
-
 .checkbox-row {
   display: inline-flex;
   align-items: center;
@@ -2228,6 +2214,154 @@ progress::-moz-progress-bar {
   margin-bottom: 0;
 }
 
+/* Checksum Generator ------------------------------------------------------ */
+
+.btn-small {
+  min-height: 1.875rem;
+  padding: 0 0.75rem;
+  font-size: 0.75rem;
+}
+
+.result-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin-bottom: 0.75rem;
+}
+
+.result-head .panel-label {
+  margin: 0;
+}
+
+.result-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+
+.preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.25rem;
+}
+
+.preset-count {
+  margin: 0 0 0 auto;
+  font-size: 0.75rem;
+}
+
+/* The algorithms, in ruled groups: a name, one line on what to trust it for,
+   and the choices in two columns. */
+.algo-group {
+  padding: 0.875rem 0 0.75rem;
+  border-bottom: 1px solid var(--lu-border);
+}
+
+.preset-row + div > .algo-group:first-child {
+  margin-top: 0.75rem;
+  border-top: 1px solid var(--lu-border);
+}
+
+.algo-group:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.algo-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.algo-group-name {
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.algo-group-head .btn {
+  min-height: 1.625rem;
+  padding: 0 0.5rem;
+  font-size: 0.75rem;
+}
+
+.algo-group-note {
+  margin: 0.125rem 0 0.625rem;
+  font-size: 0.75rem;
+  line-height: 1.45;
+}
+
+.algo-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem 0.75rem;
+}
+
+.algo-grid .checkbox-row {
+  min-width: 0;
+  font-size: 0.8125rem;
+}
+
+.algo-name {
+  font-weight: 500;
+}
+
+/* The name of an algorithm and its label stay on one line; the digest wraps. */
+.data-table tbody th:has(.algo-name) {
+  white-space: nowrap;
+}
+
+/* Which checksums can be trusted to catch tampering, said in words. */
+.tier,
+.match-mark {
+  display: inline-block;
+  margin-left: 0.5rem;
+  padding: 0 0.375rem;
+  border: 1px solid currentColor;
+  border-radius: 2px;
+  font-family: ui-monospace, 'SF Mono', 'Cascadia Mono', 'JetBrains Mono', 'Roboto Mono', Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace;
+  font-size: 0.625rem;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  line-height: 1.5;
+  text-transform: uppercase;
+  vertical-align: 0.0625rem;
+}
+
+.tier-legacy {
+  color: var(--lu-warn-text);
+}
+
+.tier-checksum {
+  color: var(--lu-text-muted);
+}
+
+.match-mark {
+  border-color: var(--lu-ok-text);
+  background: var(--lu-ok-bg);
+  color: var(--lu-ok-text);
+}
+
+/* A digest on its way keeps its place, dimmed. */
+.data-table tbody tr.is-pending .digest {
+  color: var(--lu-text-muted);
+}
+
+.data-table tbody tr.is-match,
+.data-table tbody tr.is-match:hover {
+  background: var(--lu-ok-bg);
+  box-shadow: inset 2px 0 0 var(--lu-ok-text);
+}
+
+.data-table tbody tr.is-match th:first-child {
+  padding-left: 0.75rem;
+}
+
 /* Password readout and strength */
 
 .secret {
@@ -2694,6 +2828,56 @@ details.license > summary:hover {
 
   .doc {
     padding-top: 2rem;
+  }
+}
+
+@media (max-width: 40rem) {
+  /* A checksum is long: on a narrow screen each one gets the full width, with
+     its name and its Copy button above it. */
+  .table-wrap:has(.digest-row) thead {
+    display: none;
+  }
+
+  .data-table tbody tr.digest-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    padding: 0.5rem 0;
+    border-bottom: 1px solid var(--lu-border);
+  }
+
+  .data-table tbody tr.digest-row th,
+  .data-table tbody tr.digest-row td {
+    padding: 0;
+    border-bottom: 0;
+  }
+
+  .data-table tbody tr.digest-row td:nth-child(2) {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    padding-bottom: 0.25rem;
+  }
+
+  .data-table tbody tr.digest-row td.cell-action {
+    grid-column: 2;
+    grid-row: 1;
+    width: auto;
+  }
+
+  .data-table tbody tr.digest-row td.cell-action > .btn {
+    margin-right: -0.625rem;
+  }
+
+  .data-table tbody tr.is-match th:first-child {
+    padding-left: 0.75rem;
+  }
+
+  .data-table tbody tr.is-match td:nth-child(2) {
+    padding-left: 0.75rem;
+  }
+
+  .data-table tbody tr.is-match td.cell-action {
+    padding-right: 0.5rem;
   }
 }
 

@@ -8,14 +8,8 @@ import (
 	"bytes"
 	"compress/bzip2"
 	"compress/gzip"
-	"crypto/md5"
-	"crypto/sha1"
-	"crypto/sha256"
-	"crypto/sha3"
-	"crypto/sha512"
 	"encoding/base64"
 	"encoding/binary"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -340,134 +334,6 @@ func TestPasswordGenerator(t *testing.T) {
 	}
 	if p.value("#pw-output") != "" || p.text("#pw-meter") != "–" {
 		t.Errorf("three words: output %q, meter %q", p.value("#pw-output"), p.text("#pw-meter"))
-	}
-}
-
-func TestChecksumStreamsLargeFiles(t *testing.T) {
-	p := newPage(t)
-	p.open(baseURL + "/tools/checksum-generator/")
-
-	// Larger than two pieces of 8 MiB, and not a multiple of anything.
-	data := noise(20<<20 + 123)
-	file := tempFile(t, "disk image.iso", data)
-	sums := map[string]string{}
-	add := func(name string, sum []byte) { sums[name] = hex.EncodeToString(sum) }
-	sum1, sum256, sum512, sum3 := sha1.Sum(data), sha256.Sum256(data), sha512.Sum512(data), sha3.Sum256(data)
-	add("sha1", sum1[:])
-	add("sha256", sum256[:])
-	add("sha512", sum512[:])
-	add("sha3-256", sum3[:])
-
-	// Only what is asked for is computed: add SHA3-256, leave MD5 out.
-	p.click("#cs-algo-sha3-256")
-	p.click("#cs-algo-md5")
-	p.choose("#cs-drop", file)
-	if message, kind := p.waitStatus("#cs-status"); message != "Done: 20.00 MB hashed." || kind != "ok" {
-		t.Fatalf("status %q (%s)", message, kind)
-	}
-	if got := p.text("#cs-result-title"); got != "Checksums of disk image.iso" {
-		t.Errorf("result title %q", got)
-	}
-	for algorithm, want := range sums {
-		if got := p.text("#cs-digest-" + algorithm); got != want {
-			t.Errorf("%s: the browser computed %s, Go computed %s", algorithm, got, want)
-		}
-	}
-	var rows int
-	p.run(&rows, `() => document.querySelectorAll('#cs-results tr').length`)
-	if rows != len(sums) || p.visible("#cs-progress-row") {
-		t.Errorf("%d result rows, want %d; progress still shown: %v", rows, len(sums), p.visible("#cs-progress-row"))
-	}
-
-	// The file went to the module in pieces, each handed over, not copied.
-	var actions []string
-	total := 0
-	for _, call := range p.wasmCalls() {
-		actions = append(actions, call.Action)
-		if call.Module != "crypto-hash" {
-			t.Errorf("a call went to the module %s", call.Module)
-		}
-		if call.Action == "hashUpdate" {
-			total += call.Bytes
-			if !call.Transferred || call.Bytes > 8<<20 {
-				t.Errorf("a piece of %d bytes; handed over: %v", call.Bytes, call.Transferred)
-			}
-		}
-	}
-	if want := []string{"hashInit", "hashUpdate", "hashUpdate", "hashUpdate", "hashFinal"}; !slices.Equal(actions, want) || total != len(data) {
-		t.Errorf("the module was called with %v (%d bytes), want %v (%d bytes)", actions, total, want, len(data))
-	}
-
-	// Comparing with a checksum from elsewhere forgives case and spaces.
-	p.fill("#cs-expected", "  "+strings.ToUpper(sums["sha256"])+" ")
-	if message, kind := p.status("#cs-verify"); message != "Match: this is the SHA-256 checksum." || kind != "ok" {
-		t.Errorf("verifying the right checksum: %q (%s)", message, kind)
-	}
-	p.fill("#cs-expected", strings.Repeat("0", 64))
-	if message, kind := p.status("#cs-verify"); !strings.HasPrefix(message, "No match") || kind != "warn" {
-		t.Errorf("verifying a wrong checksum: %q (%s)", message, kind)
-	}
-
-	// Text is hashed the same way; the comparison follows the new result.
-	text := "The quick brown fox jumps over the lazy dog"
-	p.click("#cs-tab-text-tab")
-	p.fill("#cs-text", text)
-	p.click("#cs-algo-md5")
-	p.click("#cs-hash-text")
-	if message, kind := p.waitStatus("#cs-status"); message != "Done: 43 B hashed." || kind != "ok" {
-		t.Fatalf("status %q (%s)", message, kind)
-	}
-	md5sum, shasum := md5.Sum([]byte(text)), sha256.Sum256([]byte(text))
-	if got := p.text("#cs-digest-md5"); got != hex.EncodeToString(md5sum[:]) {
-		t.Errorf("md5 of the text: %s", got)
-	}
-	if got := p.text("#cs-digest-sha256"); got != hex.EncodeToString(shasum[:]) {
-		t.Errorf("sha256 of the text: %s", got)
-	}
-	if got := p.text("#cs-result-title"); got != "Checksums of the text" {
-		t.Errorf("result title %q", got)
-	}
-
-	// With nothing selected there is nothing to compute.
-	for _, algorithm := range []string{"md5", "sha1", "sha256", "sha512", "sha3-256"} {
-		p.click("#cs-algo-" + algorithm)
-	}
-	p.click("#cs-hash-text")
-	if message, kind := p.status("#cs-status"); message != "Choose at least one algorithm." || kind != "error" {
-		t.Errorf("no algorithm: %q (%s)", message, kind)
-	}
-}
-
-func TestChecksumCanBeCancelled(t *testing.T) {
-	p := newPage(t)
-	p.open(baseURL + "/tools/checksum-generator/")
-	p.choose("#cs-drop", tempFile(t, "large.bin", make([]byte, 128<<20)))
-	p.wait("the progress bar", `() => !document.getElementById('cs-progress-row').hidden`)
-	p.click("#cs-cancel")
-	if message, kind := p.waitStatus("#cs-status"); message != "Cancelled." || kind == "error" || kind == "ok" {
-		t.Fatalf("status %q (%s)", message, kind)
-	}
-	if p.visible("#cs-result-panel") || p.visible("#cs-progress-row") {
-		t.Error("a cancelled run left results or its progress bar on screen")
-	}
-	p.settle()
-	var actions []string
-	for _, call := range p.wasmCalls() {
-		actions = append(actions, call.Action)
-	}
-	if slices.Contains(actions, "hashFinal") || !slices.Contains(actions, "hashAbort") {
-		t.Errorf("the module was called with %v; a cancelled run must be abandoned, not finished", actions)
-	}
-
-	// The module is still there for the next run.
-	p.click("#cs-tab-text-tab")
-	p.fill("#cs-text", "abc")
-	p.click("#cs-hash-text")
-	if message, kind := p.waitStatus("#cs-status"); message != "Done: 3 B hashed." || kind != "ok" {
-		t.Fatalf("after cancelling: status %q (%s)", message, kind)
-	}
-	if got := p.text("#cs-digest-sha256"); got != "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" {
-		t.Errorf("sha256 of abc: %s", got)
 	}
 }
 

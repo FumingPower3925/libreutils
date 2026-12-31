@@ -229,6 +229,10 @@ func TestPagesAreCompleteAndSafe(t *testing.T) {
 		"https://github.com/spf13/afero",
 		"https://go4.org/",
 		"https://pkg.go.dev/golang.org/x/text",
+		"https://pkg.go.dev/golang.org/x/crypto",
+		"https://github.com/lukechampine/blake3",
+		"https://github.com/cespare/xxhash",
+		"https://github.com/klauspost/cpuid",
 	}
 
 	for address, html := range all {

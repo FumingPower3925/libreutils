@@ -741,6 +741,11 @@ func TestModulesLeaveOutLargePackages(t *testing.T) {
 		if len(packages) < 20 {
 			t.Fatalf("go list for %s named only %d packages:\n%s", module, len(packages), out)
 		}
+		for name := range packages {
+			if isHashPackage(name) && module != "crypto-hash" {
+				t.Errorf("the module %s includes %s, which only crypto-hash may carry", module, name)
+			}
+		}
 		for _, name := range large {
 			if !packages[name] {
 				continue
@@ -778,6 +783,7 @@ func TestModulesLeaveOutLargePackages(t *testing.T) {
 		modulePath + "/internal/site",
 		modulePath + "/internal/ui",
 		modulePath + "/internal/registry",
+		modulePath + "/pkg/tools/checksum/algorithms",
 	}
 	for _, tool := range tools.All {
 		isolated = append(isolated, modulePath+"/internal/tools/"+tool.Slug)
@@ -796,6 +802,133 @@ func TestModulesLeaveOutLargePackages(t *testing.T) {
 					t.Errorf("%s must not depend on archive codec %s", target, pkg)
 				}
 			}
+			if isHashPackage(pkg) {
+				t.Errorf("%s must not depend on hash package %s", target, pkg)
+			}
+		}
+	}
+}
+
+// hashPackagePrefixes are the third-party packages behind the checksum
+// algorithms that the standard library does not have. They add tens of
+// kibibytes to a module, so only the checksum engine may import them, and
+// only crypto-hash may carry it.
+var hashPackagePrefixes = []string{
+	"lukechampine.com/blake3",
+	"golang.org/x/crypto/blake2b",
+	"golang.org/x/crypto/blake2s",
+	"golang.org/x/crypto/ripemd160",
+	"github.com/cespare/xxhash",
+}
+
+func isHashPackage(importPath string) bool {
+	return slices.ContainsFunc(hashPackagePrefixes, func(prefix string) bool {
+		return importPath == prefix || strings.HasPrefix(importPath, prefix+"/")
+	})
+}
+
+// Everything that imports a hash package directly, in any build and in any
+// test, is the checksum engine; the site generator and the other tools stay
+// clear of them.
+func TestHashPackagesStayInTheChecksumEngine(t *testing.T) {
+	tc, err := findGoToolchain(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const engine = modulePath + "/pkg/tools/checksum"
+	for _, env := range [][]string{nil, {"GOOS=js", "GOARCH=wasm"}} {
+		cmd := exec.CommandContext(t.Context(), tc.goCommand, "list", "-test", "-e", "-f",
+			`{{.ImportPath}} {{join .Imports " "}} {{join .TestImports " "}} {{join .XTestImports " "}}`, "./...")
+		cmd.Dir = tc.source
+		cmd.Env = append(os.Environ(), env...)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("go list %v: %v", env, err)
+		}
+		found := 0
+		for line := range strings.Lines(string(out)) {
+			fields := strings.Fields(line)
+			if len(fields) == 0 {
+				continue
+			}
+			// "pkg [pkg.test]" is the package as the tests see it.
+			importer, _, _ := strings.Cut(fields[0], " [")
+			for _, imported := range fields[1:] {
+				if !isHashPackage(imported) {
+					continue
+				}
+				found++
+				if importer != engine && importer != modulePath+"/cmd/wasm/crypto-hash" {
+					t.Errorf("%s imports %s; only pkg/tools/checksum and cmd/wasm/crypto-hash may", importer, imported)
+				}
+			}
+		}
+		if found == 0 {
+			t.Errorf("no package imports a hash package (%v): the check looks at nothing", env)
+		}
+	}
+
+	// The site generator and its shared pieces must not carry them at all.
+	for _, pkg := range []string{"internal/site", "internal/registry", "internal/ui", "internal/wasmrt"} {
+		cmd := exec.CommandContext(t.Context(), tc.goCommand, "list", "-e", "-deps", "./"+pkg)
+		cmd.Dir = tc.source
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("go list %s: %v", pkg, err)
+		}
+		for line := range strings.Lines(string(out)) {
+			if isHashPackage(strings.TrimSpace(line)) {
+				t.Errorf("%s depends on %s", pkg, strings.TrimSpace(line))
+			}
+		}
+	}
+}
+
+// The checksum engine, natively and as the crypto-hash module, depends on
+// exactly the audited modules and nothing else outside this repository and the
+// standard library.
+func TestCryptoHashModulesAreAudited(t *testing.T) {
+	allowed := map[string]bool{
+		"golang.org/x/crypto":           true,
+		"golang.org/x/sys":              true,
+		"lukechampine.com/blake3":       true,
+		"github.com/klauspost/cpuid/v2": true,
+		"github.com/cespare/xxhash/v2":  true,
+	}
+	tc, err := findGoToolchain(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The module only builds for WebAssembly; the engine builds anywhere.
+	for _, build := range []struct {
+		env     []string
+		targets []string
+	}{
+		{nil, []string{"./pkg/tools/checksum"}},
+		{[]string{"GOOS=js", "GOARCH=wasm"}, []string{"./cmd/wasm/crypto-hash", "./pkg/tools/checksum"}},
+	} {
+		env := build.env
+		args := append([]string{"list", "-deps", "-f", "{{if .Module}}{{.Module.Path}}{{end}}"}, build.targets...)
+		cmd := exec.CommandContext(t.Context(), tc.goCommand, args...)
+		cmd.Dir = tc.source
+		cmd.Env = append(os.Environ(), env...)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("go list %v: %v", env, err)
+		}
+		seen := map[string]bool{}
+		for line := range strings.Lines(string(out)) {
+			if module := strings.TrimSpace(line); module != "" && module != modulePath {
+				seen[module] = true
+			}
+		}
+		for module := range seen {
+			if !allowed[module] {
+				t.Errorf("the checksum engine depends on %s (%v), which is not an audited hash module", module, env)
+			}
+		}
+		if !seen["lukechampine.com/blake3"] || !seen["golang.org/x/crypto"] || !seen["github.com/cespare/xxhash/v2"] {
+			t.Errorf("the checksum engine lost a hash module (%v): the check looks at nothing; saw %v", env, seen)
 		}
 	}
 }

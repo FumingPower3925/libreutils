@@ -872,6 +872,10 @@ func TestLicenseTextsAreCurrent(t *testing.T) {
 	for file, source := range map[string]string{
 		"licenses/go.txt":         filepath.Join(output("env", "GOROOT"), "LICENSE"),
 		"licenses/gomponents.txt": filepath.Join(output("list", "-m", "-f", "{{.Dir}}", "maragu.dev/gomponents"), "LICENSE"),
+		"licenses/golang-x.txt":   filepath.Join(output("list", "-m", "-f", "{{.Dir}}", "golang.org/x/crypto"), "LICENSE"),
+		"licenses/blake3.txt":     filepath.Join(output("list", "-m", "-f", "{{.Dir}}", "lukechampine.com/blake3"), "LICENSE"),
+		"licenses/xxhash.txt":     filepath.Join(output("list", "-m", "-f", "{{.Dir}}", "github.com/cespare/xxhash/v2"), "LICENSE.txt"),
+		"licenses/cpuid.txt":      filepath.Join(output("list", "-m", "-f", "{{.Dir}}", "github.com/klauspost/cpuid/v2"), "LICENSE"),
 	} {
 		want, err := os.ReadFile(source)
 		if err != nil {
@@ -882,12 +886,116 @@ func TestLicenseTextsAreCurrent(t *testing.T) {
 		}
 	}
 
+	// golang.org/x/sys has the same text as golang.org/x/crypto, and one file serves both.
+	if want, err := os.ReadFile(filepath.Join(output("list", "-m", "-f", "{{.Dir}}", "golang.org/x/sys"), "LICENSE")); err == nil {
+		if !bytes.Equal(mustRead("licenses/golang-x.txt"), want) {
+			t.Error("licenses/golang-x.txt differs from the license of golang.org/x/sys")
+		}
+	}
+
 	// If TinyGo 0.45.0 is cached locally, check LLVM compiler-rt license matches.
 	if cacheDir, err := os.UserCacheDir(); err == nil {
 		rtLicense := filepath.Join(cacheDir, "libreutils", "tinygo-0.45.0", "lib", "compiler-rt-builtins", "LICENSE.TXT")
 		if want, err := os.ReadFile(rtLicense); err == nil {
 			if !bytes.Equal(mustRead("licenses/llvm-compiler-rt.txt"), want) {
 				t.Errorf("licenses/llvm-compiler-rt.txt differs from %s", rtLicense)
+			}
+		}
+	}
+}
+
+// A File handed to the worker is read there, piece by piece, and fed to the
+// module in order; whatever goes wrong, the module is left holding nothing.
+func TestWorkerStreamsAFileInPieces(t *testing.T) {
+	type scenario struct {
+		Size         int  `json:"size"`
+		PieceSize    int  `json:"pieceSize"`
+		FailAtUpdate int  `json:"failAtUpdate,omitempty"`
+		TrapAtUpdate int  `json:"trapAtUpdate,omitempty"`
+		Unreadable   bool `json:"unreadable,omitempty"`
+	}
+	scenarios := []scenario{
+		{Size: 0, PieceSize: 1000},
+		{Size: 999, PieceSize: 1000},
+		{Size: 1000, PieceSize: 1000},
+		{Size: 1001, PieceSize: 1000},
+		{Size: 10_500, PieceSize: 1000},
+		{Size: 5000, PieceSize: 1000, FailAtUpdate: 3},
+		{Size: 5000, PieceSize: 1000, TrapAtUpdate: 2},
+		{Size: 5000, PieceSize: 1000, Unreadable: true},
+	}
+	var results []struct {
+		Posted []struct {
+			ID       int    `json:"id"`
+			OK       bool   `json:"ok"`
+			Error    string `json:"error"`
+			Fatal    bool   `json:"fatal"`
+			Progress []int  `json:"progress"`
+			Result   *struct {
+				Size int `json:"size"`
+			} `json:"result"`
+		} `json:"posted"`
+		Calls []struct {
+			Action string `json:"action"`
+			Bytes  int    `json:"bytes"`
+			Wrong  bool   `json:"wrong"`
+		} `json:"calls"`
+		Reads  [][2]int `json:"reads"`
+		Closed bool     `json:"closed"`
+	}
+	jstest.Run(t, "testdata/wasm-stream.mjs", scenarios, &results)
+	if len(results) != len(scenarios) {
+		t.Fatalf("%d results for %d scenarios", len(results), len(scenarios))
+	}
+	for i, sc := range scenarios {
+		got := results[i]
+		var actions []string
+		for _, call := range got.Calls {
+			actions = append(actions, call.Action)
+			if call.Wrong {
+				t.Errorf("scenario %d: a piece is not the file's bytes", i)
+			}
+		}
+		pieces := (sc.Size + sc.PieceSize - 1) / sc.PieceSize
+		last := got.Posted[len(got.Posted)-1]
+		switch {
+		case sc.FailAtUpdate > 0, sc.Unreadable:
+			updates := sc.FailAtUpdate
+			if sc.Unreadable {
+				updates = 0
+			}
+			want := "hashInit" + strings.Repeat(" hashUpdate", updates) + " hashAbort"
+			if strings.Join(actions, " ") != want || last.OK || last.Error == "" || got.Closed {
+				t.Errorf("scenario %d: calls %q, last message %+v, closed %v; want %q and an error", i, strings.Join(actions, " "), last, got.Closed, want)
+			}
+			if sc.Unreadable && !strings.Contains(last.Error, "could not be read") {
+				t.Errorf("scenario %d: unreadable file reported as %q", i, last.Error)
+			}
+		case sc.TrapAtUpdate > 0:
+			if !got.Closed || !last.Fatal || slices.Contains(actions, "hashAbort") {
+				t.Errorf("scenario %d: a trap must close the worker without calling the dead module: calls %q, closed %v", i, strings.Join(actions, " "), got.Closed)
+			}
+		default:
+			want := "hashInit" + strings.Repeat(" hashUpdate", pieces) + " hashFinal"
+			if strings.Join(actions, " ") != want {
+				t.Errorf("scenario %d: calls %q, want %q", i, strings.Join(actions, " "), want)
+			}
+			if !last.OK || last.Result == nil || last.Result.Size != sc.Size || last.ID != 3 {
+				t.Errorf("scenario %d: last message %+v", i, last)
+			}
+			// One progress message per piece, then the result.
+			if len(got.Posted) != pieces+1 {
+				t.Errorf("scenario %d: %d messages, want %d", i, len(got.Posted), pieces+1)
+			}
+			for n, msg := range got.Posted[:len(got.Posted)-1] {
+				if want := []int{min((n+1)*sc.PieceSize, sc.Size), sc.Size}; !slices.Equal(msg.Progress, want) {
+					t.Errorf("scenario %d: progress %v, want %v", i, msg.Progress, want)
+				}
+			}
+			for n, read := range got.Reads {
+				if want := [2]int{n * sc.PieceSize, min((n+1)*sc.PieceSize, sc.Size)}; read != want {
+					t.Errorf("scenario %d: read %v, want %v", i, read, want)
+				}
 			}
 		}
 	}

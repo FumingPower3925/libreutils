@@ -12,7 +12,8 @@ import (
 )
 
 const (
-	// maxChunk bounds one hashUpdate call. The page sends 8 MiB at a time.
+	// maxChunk bounds one hashUpdate or hashText call. The worker reads files
+	// in pieces of 1 MiB.
 	maxChunk = 16 << 20
 	// maxHashes bounds the checksums in progress at once, so that a page
 	// that never finishes them cannot grow the module without end.
@@ -75,6 +76,33 @@ func hashUpdate(a wasmrt.Args) (any, error) {
 	return wasmrt.Object{"size": hasher.Size()}, nil
 }
 
+// hashText(data, algorithm...) hashes a short input in one call and returns
+// { digests, size }.
+func hashText(a wasmrt.Args) (any, error) {
+	data, err := a.Bytes(0, maxChunk)
+	if err != nil {
+		return nil, err
+	}
+	algorithms, err := a.Strings(1)
+	if err != nil {
+		return nil, err
+	}
+	hasher, err := checksum.NewMulti(algorithms...)
+	if err != nil {
+		return nil, err
+	}
+	_, _ = hasher.Write(data)
+	return digestsOf(hasher), nil
+}
+
+func digestsOf(hasher *checksum.MultiHasher) wasmrt.Object {
+	digests := wasmrt.Object{}
+	for algorithm, digest := range hasher.Sums() {
+		digests[algorithm] = digest
+	}
+	return wasmrt.Object{"digests": digests, "size": hasher.Size()}
+}
+
 // hashFinal(handle) returns the digests and forgets the checksum.
 func hashFinal(a wasmrt.Args) (any, error) {
 	handle, hasher, err := hasherFor(a)
@@ -82,11 +110,7 @@ func hashFinal(a wasmrt.Args) (any, error) {
 		return nil, err
 	}
 	delete(hashes, handle)
-	digests := wasmrt.Object{}
-	for algorithm, digest := range hasher.Sums() {
-		digests[algorithm] = digest
-	}
-	return wasmrt.Object{"digests": digests, "size": hasher.Size()}, nil
+	return digestsOf(hasher), nil
 }
 
 // hashAbort(handle) forgets a checksum that will not be finished. Aborting
