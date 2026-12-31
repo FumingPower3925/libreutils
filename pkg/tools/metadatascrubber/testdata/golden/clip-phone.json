@@ -12,7 +12,85 @@
     "uuid (XMP)",
     "free (leftover data in padding)"
   ],
+  "entries": [
+    {
+      "category": "Dates",
+      "tag": "mvhd Creation Time",
+      "value": "2026-12-31 02:39:52 UTC"
+    },
+    {
+      "category": "Dates",
+      "tag": "mvhd Modification Time",
+      "value": "2026-12-31 02:39:52 UTC"
+    },
+    {
+      "category": "Dates",
+      "tag": "tkhd Creation Time",
+      "value": "2026-12-31 02:39:52 UTC"
+    },
+    {
+      "category": "Dates",
+      "tag": "tkhd Modification Time",
+      "value": "2026-12-31 02:39:52 UTC"
+    },
+    {
+      "category": "Dates",
+      "tag": "mdhd Creation Time",
+      "value": "2026-12-31 02:39:52 UTC"
+    },
+    {
+      "category": "Dates",
+      "tag": "mdhd Modification Time",
+      "value": "2026-12-31 02:39:52 UTC"
+    },
+    {
+      "category": "GPS",
+      "tag": "GPS Location (©xyz)",
+      "value": "51.500700° N, 0.124600° W"
+    },
+    {
+      "category": "Document",
+      "tag": "Title (©nam)",
+      "value": "Confidential interview"
+    },
+    {
+      "category": "Author",
+      "tag": "Artist (©ART)",
+      "value": "Jane Example"
+    },
+    {
+      "category": "Software",
+      "tag": "Encoder (©too)",
+      "value": "ExampleCam X100 Mark II"
+    },
+    {
+      "category": "Dates",
+      "tag": "Date (©day)",
+      "value": "2024-06-01T12:34:56Z"
+    },
+    {
+      "category": "Software",
+      "tag": "xmp:CreatorTool",
+      "value": "ExamplePhoto 3.1"
+    },
+    {
+      "category": "Dates",
+      "tag": "xmp:CreateDate",
+      "value": "2024-06-01T12:34:56+01:00"
+    },
+    {
+      "category": "Author",
+      "tag": "dc:creator",
+      "value": "Jane Example"
+    },
+    {
+      "category": "Container",
+      "tag": "free padding",
+      "value": "Non-zero padding cleared (42 B)"
+    }
+  ],
   "kept": [],
+  "keptEntries": [],
   "warnings": [],
   "complete": true
 }

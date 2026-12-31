@@ -10,7 +10,65 @@
     "Lyrics3v2 tag",
     "ID3v1 tag"
   ],
+  "entries": [
+    {
+      "category": "Audio",
+      "tag": "Title (TIT2)",
+      "value": "Confidential interview"
+    },
+    {
+      "category": "Author",
+      "tag": "Artist (TPE1)",
+      "value": "Jane Example"
+    },
+    {
+      "category": "Software",
+      "tag": "Encoder Settings (TSSE)",
+      "value": "ExampleEncoder 4.2"
+    },
+    {
+      "category": "Comment",
+      "tag": "Comment (COMM)",
+      "value": "Recorded at 51.5007 N, 0.1246 W"
+    },
+    {
+      "category": "Audio",
+      "tag": "APE tag",
+      "value": "Removed tag (91 B)"
+    },
+    {
+      "category": "Audio",
+      "tag": "Lyrics3v2 tag",
+      "value": "Removed tag (71 B)"
+    },
+    {
+      "category": "Audio",
+      "tag": "ID3v1 Title",
+      "value": "Confidential interview"
+    },
+    {
+      "category": "Author",
+      "tag": "ID3v1 Artist",
+      "value": "Jane Example"
+    },
+    {
+      "category": "Audio",
+      "tag": "ID3v1 Album",
+      "value": "Field recordings"
+    },
+    {
+      "category": "Dates",
+      "tag": "ID3v1 Year",
+      "value": "2024"
+    },
+    {
+      "category": "Comment",
+      "tag": "ID3v1 Comment",
+      "value": "Recorded in Westminster"
+    }
+  ],
   "kept": [],
+  "keptEntries": [],
   "warnings": [],
   "complete": true
 }

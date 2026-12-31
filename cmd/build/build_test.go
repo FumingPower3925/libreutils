@@ -748,6 +748,12 @@ func TestModulesLeaveOutLargePackages(t *testing.T) {
 			if module == "archive-manager" && archiveAllowed[name] {
 				continue
 			}
+			// metadata-scrubber uses encoding/xml's non-reflecting RawToken
+			// decoder for XMP, SVG, OOXML and OpenDocument metadata while
+			// remaining within the TinyGo size budget.
+			if module == "metadata-scrubber" && name == "encoding/xml" {
+				continue
+			}
 			by := "the standard library"
 			if len(importers[name]) > 0 {
 				by = strings.Join(importers[name], ", ")

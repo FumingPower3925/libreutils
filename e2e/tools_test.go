@@ -38,6 +38,7 @@ import (
 	"github.com/FumingPower3925/libreutils/pkg/tools/archive"
 	"github.com/FumingPower3925/libreutils/pkg/tools/envelope"
 	"github.com/FumingPower3925/libreutils/pkg/tools/imagecompress"
+	"github.com/FumingPower3925/libreutils/pkg/tools/metadatascrubber"
 	"github.com/FumingPower3925/libreutils/pkg/tools/password"
 	"github.com/FumingPower3925/libreutils/pkg/tools/textencode"
 )
@@ -665,111 +666,344 @@ func TestEncryption(t *testing.T) {
 	}
 }
 
-// card is one result of the metadata scrubber as the page shows it.
-type card struct {
-	Name     string   `json:"name"`
-	State    string   `json:"state"`
-	Class    string   `json:"class"`
-	Headline string   `json:"headline"`
-	Items    []string `json:"items"`
-	Button   string   `json:"button"`
+// queueRow is one row of the compact metadata scrubber summary table.
+type queueRow struct {
+	Name        string `json:"name"`
+	Format      string `json:"format"`
+	State       string `json:"state"`
+	Stripped    string `json:"stripped"`
+	HasDownload bool   `json:"hasDownload"`
+}
+
+// inspectorView is the focused metadata inspector state as shown on screen.
+type inspectorView struct {
+	Name        string      `json:"name"`
+	StatusClass string      `json:"statusClass"`
+	Headline    string      `json:"headline"`
+	Button      string      `json:"button"`
+	Entries     [][3]string `json:"entries"`
+	Warnings    []string    `json:"warnings"`
+	Kept        []string    `json:"kept"`
+}
+
+func makeE2EDOCX(t *testing.T) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, body := range map[string]string{
+		"[Content_Types].xml": `<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>`,
+		"_rels/.rels":         `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>`,
+		"docProps/core.xml":   `<?xml version="1.0"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Board Briefing</dc:title><dc:creator>Alice Executive</dc:creator></cp:coreProperties>`,
+		"docProps/app.xml":    `<?xml version="1.0"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Company>Acme Secret Corp</Company></Properties>`,
+		"word/document.xml":   `<w:document>Clean body text</w:document>`,
+	} {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
 }
 
 func TestMetadataScrubber(t *testing.T) {
 	p := newPage(t)
 	p.open(baseURL + "/tools/metadata-scrubber/")
 	golden := repoFile("pkg", "tools", "metadatascrubber", "testdata", "golden")
-	cards := func() map[string]card {
-		var list []card
-		p.run(&list, `() => Array.from(document.querySelectorAll('#ms-results .result-card'), (card) => ({
-			name: card.querySelector('.result-name').textContent,
-			state: card.dataset.state,
-			class: card.querySelector('.status').className,
-			headline: card.querySelector('.status').textContent,
-			items: Array.from(card.querySelectorAll('li'), (item) => item.textContent),
-			button: card.querySelector('button')?.textContent ?? '',
+	docxBytes := makeE2EDOCX(t)
+	docxPath := tempFile(t, "briefing.docx", docxBytes)
+
+	rows := func() map[string]queueRow {
+		var list []queueRow
+		p.run(&list, `() => Array.from(document.querySelectorAll('#ms-results tr.ms-row'), (tr) => ({
+			name: tr.querySelector('.ms-file-name').textContent,
+			format: tr.querySelector('.ms-format').textContent,
+			state: tr.dataset.state,
+			stripped: tr.children[3].textContent,
+			hasDownload: Array.from(tr.querySelectorAll('button')).some((b) => b.textContent === 'Download'),
 		}))`)
-		byName := map[string]card{}
-		for _, c := range list {
-			byName[c.Name] = c
+		byName := map[string]queueRow{}
+		for _, r := range list {
+			byName[r.Name] = r
 		}
 		return byName
 	}
 
-	// Three files at once, one for each thing the tool can say.
-	p.choose("#ms-drop",
-		filepath.Join(golden, "photo-camera.jpg"), filepath.Join(golden, "photo-clean.jpg"), filepath.Join(golden, "scan-edited-twice.pdf"))
+	inspect := func(name string) inspectorView {
+		btn := p.find(`(name) => Array.from(document.querySelectorAll('#ms-results tr.ms-row'))
+			.find((tr) => tr.querySelector('.ms-file-name').textContent === name)?.querySelector('.ms-file-btn')`, name)
+		p.click(btn)
+		var v inspectorView
+		p.run(&v, `() => ({
+			name: document.getElementById('ms-inspector-name').textContent,
+			statusClass: document.getElementById('ms-inspector-status').className,
+			headline: document.getElementById('ms-inspector-status').textContent,
+			button: document.getElementById('ms-inspector-download').hidden ? '' : document.getElementById('ms-inspector-download').textContent,
+			entries: Array.from(document.querySelectorAll('#ms-inspector-tbody tr'), (tr) => [
+				tr.children[0].textContent, tr.children[1].textContent, tr.children[2].textContent,
+			]),
+			warnings: Array.from(document.querySelectorAll('#ms-inspector-warnings li'), (li) => li.textContent),
+			kept: Array.from(document.querySelectorAll('#ms-inspector-kept li'), (li) => li.textContent),
+		})`)
+		return v
+	}
+
+	// Eight files at once across images, video, audio, PDF and DOCX.
+	batch := []string{
+		filepath.Join(golden, "photo-camera.jpg"),
+		filepath.Join(golden, "photo-clean.jpg"),
+		filepath.Join(golden, "screenshot-text.png"),
+		filepath.Join(golden, "photo-phone.webp"),
+		filepath.Join(golden, "clip-phone.mp4"),
+		filepath.Join(golden, "interview-tagged.mp3"),
+		filepath.Join(golden, "scan-edited-twice.pdf"),
+		docxPath,
+	}
+	p.choose("#ms-drop", batch...)
 	message, kind := p.waitStatus("#ms-status")
-	if message != "Done: 1 file cleaned, 1 file had nothing to remove, 1 file only partly cleaned." {
+	if message != "Done: 6 files cleaned, 1 file had nothing to remove, 1 file only partly cleaned." {
 		t.Errorf("summary %q", message)
 	}
 	// Trouble with any file is never reported in green.
 	if kind != "warn" {
 		t.Errorf("the summary is shown as %q, want a warning", kind)
 	}
-	shown := cards()
-	if len(shown) != 3 {
-		t.Fatalf("%d result cards, want 3: %v", len(shown), slices.Collect(maps.Keys(shown)))
+
+	shown := rows()
+	if len(shown) != 8 {
+		t.Fatalf("%d queue rows, want 8: %v", len(shown), slices.Collect(maps.Keys(shown)))
+	}
+	if agg := p.text("#ms-aggregate"); !strings.Contains(agg, "8 files") || !strings.Contains(agg, "6 cleaned") || !strings.Contains(agg, "1 partial") {
+		t.Errorf("aggregate bar = %q", agg)
+	}
+	// Compact queue stays bounded in height (no infinite vertical wall).
+	var wrapHeight float64
+	p.run(&wrapHeight, `() => document.querySelector('.ms-table-wrap').getBoundingClientRect().height`)
+	if wrapHeight > 420 {
+		t.Errorf("queue table height = %.0f px, want compact <= 420 px", wrapHeight)
 	}
 
-	cleaned := shown["photo-camera.jpg"]
-	if cleaned.State != "cleaned" || cleaned.Class != "status status-ok" || cleaned.Headline != "Cleaned: 4 items removed." {
-		t.Errorf("a photo with metadata: %+v", cleaned)
+	// Inspect photo-camera.jpg: exact decoded GPS, camera model, author, and kept Orientation/ICC.
+	cam := inspect("photo-camera.jpg")
+	if cam.StatusClass != "status status-ok" || !strings.HasPrefix(cam.Headline, "Cleaned:") {
+		t.Errorf("photo-camera.jpg inspector: %+v", cam)
 	}
-	for _, item := range []string{"APP1 (EXIF)", "COM (Comment)", "EXIF Orientation", "ICC colour profile"} {
-		if !slices.Contains(cleaned.Items, item) {
-			t.Errorf("the card of the photo does not list %q: %v", item, cleaned.Items)
+	hasEntry := func(entries [][3]string, substr string) bool {
+		return slices.ContainsFunc(entries, func(e [3]string) bool {
+			return strings.Contains(e[0]+" "+e[1]+" "+e[2], substr)
+		})
+	}
+	for _, want := range []string{"51.500700° N, 0.124600° W", "X100 Mark II", "Jane Example"} {
+		if !hasEntry(cam.Entries, want) {
+			t.Errorf("photo-camera.jpg inspector lacks %q in %v", want, cam.Entries)
 		}
 	}
-	clean := shown["photo-clean.jpg"]
-	if clean.State != "clean" || clean.Class != "status status-ok" || !strings.HasPrefix(clean.Headline, "Nothing to remove") || clean.Button != "Download a copy" {
-		t.Errorf("a photo without metadata: %+v", clean)
-	}
-	// A file that could not be fully cleaned says so, lists what is left,
-	// and is not shown in green anywhere.
-	partial := shown["scan-edited-twice.pdf"]
-	if partial.State != "partial" || partial.Class != "status status-warn" || !strings.HasPrefix(partial.Headline, "Partially cleaned: 11 items removed, but") {
-		t.Errorf("a PDF with earlier versions inside: %+v", partial)
-	}
-	if !slices.ContainsFunc(partial.Items, func(item string) bool { return strings.Contains(item, "saved 2 times incrementally") }) {
-		t.Errorf("the card of the PDF does not say what is left: %v", partial.Items)
-	}
-	var green int
-	p.run(&green, `() => Array.from(document.querySelectorAll('.result-card[data-state="partial"] .status-ok')).length`)
-	if green != 0 {
-		t.Error("a partly cleaned file is shown in green")
+	if !slices.ContainsFunc(cam.Kept, func(s string) bool { return strings.Contains(s, "Rotate 90° CW") }) {
+		t.Errorf("photo-camera.jpg kept list lacks Orientation detail: %v", cam.Kept)
 	}
 
-	// What is saved is byte for byte what the Go engine produces natively.
-	for name, scrubbed := range map[string]string{
-		"photo-camera.jpg": "photo-camera.scrubbed.jpg", "photo-clean.jpg": "photo-clean.scrubbed.jpg", "scan-edited-twice.pdf": "scan-edited-twice.scrubbed.pdf",
-	} {
-		button := p.find(`(name) => Array.from(document.querySelectorAll('.result-card'))
-			.find((card) => card.querySelector('.result-name').textContent === name)?.querySelector('button')`, name)
-		saved, data := p.download(func() { p.click(button) })
-		if want := readFile(t, filepath.Join(golden, scrubbed)); saved != "scrubbed-"+name || !bytes.Equal(data, want) {
-			t.Errorf("%s: saved %d bytes as %q, want the %d bytes of %s", name, len(data), saved, len(want), scrubbed)
+	// Filter inside inspector narrows to GPS entry cleanly.
+	p.fill("#ms-inspector-filter", "GPS")
+	var filteredCount int
+	p.run(&filteredCount, `() => document.querySelectorAll('#ms-inspector-tbody tr').length`)
+	if filteredCount != 1 {
+		t.Errorf("filtering for GPS left %d rows, want 1", filteredCount)
+	}
+
+	// Inspect photo-clean.jpg.
+	clean := inspect("photo-clean.jpg")
+	if clean.StatusClass != "status status-ok" || !strings.HasPrefix(clean.Headline, "Nothing to remove") || clean.Button != "Download a copy" {
+		t.Errorf("photo-clean.jpg inspector: %+v", clean)
+	}
+
+	// Inspect briefing.docx: exact Office metadata values.
+	docxView := inspect("briefing.docx")
+	if shown["briefing.docx"].Format != "DOCX" || !hasEntry(docxView.Entries, "Alice Executive") || !hasEntry(docxView.Entries, "Acme Secret Corp") {
+		t.Errorf("briefing.docx: row=%+v view=%+v", shown["briefing.docx"], docxView)
+	}
+
+	// Inspect scan-edited-twice.pdf: warning shown, never green.
+	partial := inspect("scan-edited-twice.pdf")
+	if partial.StatusClass != "status status-warn" || !strings.HasPrefix(partial.Headline, "Partially cleaned:") {
+		t.Errorf("scan-edited-twice.pdf inspector: %+v", partial)
+	}
+	if !slices.ContainsFunc(partial.Warnings, func(s string) bool { return strings.Contains(s, "saved 2 times incrementally") }) {
+		t.Errorf("scan-edited-twice.pdf warnings: %v", partial.Warnings)
+	}
+
+	// Individual download matches native Go output byte-for-byte.
+	photoBtn := p.find(`() => Array.from(document.querySelectorAll('#ms-results tr.ms-row'))
+		.find((tr) => tr.querySelector('.ms-file-name').textContent === 'photo-camera.jpg')
+		?.querySelectorAll('button')[2]`)
+	savedName, savedBytes := p.download(func() { p.click(photoBtn) })
+	if want := readFile(t, filepath.Join(golden, "photo-camera.scrubbed.jpg")); savedName != "scrubbed-photo-camera.jpg" || !bytes.Equal(savedBytes, want) {
+		t.Errorf("individual download %q (%d B) != golden (%d B)", savedName, len(savedBytes), len(want))
+	}
+
+	// Batch "Download all cleaned (.zip)" packs all 8 cleaned files cleanly.
+	zipName, zipBytes := p.download(func() { p.click("#ms-download-all") })
+	if zipName != "scrubbed-files.zip" {
+		t.Errorf("batch download name = %q, want scrubbed-files.zip", zipName)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
+	if err != nil {
+		t.Fatalf("batch ZIP is invalid: %v", err)
+	}
+	if len(zr.File) != 8 {
+		t.Fatalf("batch ZIP has %d entries, want 8", len(zr.File))
+	}
+	wantDocx, _, err := metadatascrubber.Scrub(docxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantInZip := map[string][]byte{
+		"scrubbed-photo-camera.jpg":      readFile(t, filepath.Join(golden, "photo-camera.scrubbed.jpg")),
+		"scrubbed-photo-clean.jpg":       readFile(t, filepath.Join(golden, "photo-clean.scrubbed.jpg")),
+		"scrubbed-scan-edited-twice.pdf": readFile(t, filepath.Join(golden, "scan-edited-twice.scrubbed.pdf")),
+		"scrubbed-briefing.docx":         wantDocx,
+	}
+	for _, f := range zr.File {
+		want, ok := wantInZip[f.Name]
+		if !ok {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := io.ReadAll(rc)
+		_ = rc.Close()
+		if err != nil || !bytes.Equal(got, want) {
+			t.Errorf("ZIP entry %s differs (%d vs %d B)", f.Name, len(got), len(want))
 		}
 	}
+
+	// File handles went directly to the worker with zero main-thread ArrayBuffer copy.
 	calls := p.wasmCalls()
-	if len(calls) != 3 || slices.ContainsFunc(calls, func(call wasmCall) bool {
-		return call.Module != "metadata-scrubber" || call.Action != "scrub" || !call.Transferred
+	if len(calls) != 8 || slices.ContainsFunc(calls, func(call wasmCall) bool {
+		return call.Module != "metadata-scrubber" || call.Action != "scrub" || call.Bytes != 0
 	}) {
-		t.Errorf("the module was called with %+v, want three scrubs with their buffers handed over", calls)
+		t.Errorf("worker calls = %+v, want 8 zero-copy File handle scrubs", calls)
 	}
 
-	// A file the tool cannot read is an error, in red, and not a crash.
+	// An unsupported file is an error row, in red, with no download button and no crash.
 	p.choose("#ms-drop", tempFile(t, "notes.txt", []byte("plain text has no metadata to speak of")))
 	if message, kind := p.waitStatus("#ms-status"); message != "Done: 1 file could not be processed." || kind != "error" {
-		t.Errorf("an unsupported file: %q (%s)", message, kind)
+		t.Errorf("unsupported file: %q (%s)", message, kind)
 	}
-	if failed := cards()["notes.txt"]; failed.State != "error" || failed.Class != "status status-error" || !strings.Contains(failed.Headline, "Not cleaned.") || failed.Button != "" {
-		t.Errorf("an unsupported file: %+v", failed)
+	if failed := rows()["notes.txt"]; failed.State != "error" || failed.HasDownload {
+		t.Errorf("unsupported file row: %+v", failed)
 	}
 
 	p.click("#ms-clear")
-	if left := cards(); len(left) != 0 || p.visible("#ms-clear") {
-		t.Errorf("after clearing, %d cards are left", len(left))
+	if left := rows(); len(left) != 0 || p.visible("#ms-clear") || p.visible("#ms-summary-panel") || p.visible("#ms-inspector") {
+		t.Errorf("after clearing, %d rows remain or panels still visible", len(left))
+	}
+}
+
+func TestMetadataScrubberStreaming(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/metadata-scrubber/")
+	golden := repoFile("pkg", "tools", "metadatascrubber", "testdata", "golden")
+
+	// Build minimal valid FLAC and MKV inputs with real metadata so all 4
+	// streaming containers (MP4, WAV, FLAC, MKV) are verified byte-for-byte.
+	var flacBuf bytes.Buffer
+	flacBuf.WriteString("fLaC")
+	flacBuf.Write([]byte{0x00, 0x00, 0x00, 34})
+	flacBuf.Write(bytes.Repeat([]byte{0x42}, 34))
+	vc := []byte{
+		6, 0, 0, 0, 'l', 'i', 'b', 'F', 'L', 'C',
+		1, 0, 0, 0, 12, 0, 0, 0, 'A', 'R', 'T', 'I', 'S', 'T', '=', 'A', 'l', 'i', 'c', 'e',
+	}
+	flacBuf.Write([]byte{0x84, 0x00, 0x00, byte(len(vc))})
+	flacBuf.Write(vc)
+	flacBuf.Write([]byte{0xFF, 0xF8, 0x69, 0x18, 0xDE, 0xAD, 0xBE, 0xEF})
+	flacIn := flacBuf.Bytes()
+	flacWant, _, err := metadatascrubber.Scrub(flacIn)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ebmlEl := func(id uint32, body []byte) []byte {
+		var b bytes.Buffer
+		switch {
+		case id <= 0xFF:
+			b.WriteByte(byte(id))
+		case id <= 0xFFFF:
+			b.Write([]byte{byte(id >> 8), byte(id)})
+		case id <= 0xFFFFFF:
+			b.Write([]byte{byte(id >> 16), byte(id >> 8), byte(id)})
+		default:
+			b.Write([]byte{byte(id >> 24), byte(id >> 16), byte(id >> 8), byte(id)})
+		}
+		b.WriteByte(byte(0x80 | len(body)))
+		b.Write(body)
+		return b.Bytes()
+	}
+	mkvIn := bytes.Join([][]byte{
+		ebmlEl(0x1A45DFA3, ebmlEl(0x4282, []byte("matroska"))),
+		ebmlEl(0x18538067, bytes.Join([][]byte{
+			ebmlEl(0x1549A966, bytes.Join([][]byte{
+				ebmlEl(0x7BA9, []byte("Secret Video")),
+				ebmlEl(0x5741, []byte("OBS Studio")),
+			}, nil)),
+			ebmlEl(0x1F43B675, []byte("CLUSTER-BYTES-INTACT")),
+		}, nil)),
+	}, nil)
+	mkvWant, _, err := metadatascrubber.Scrub(mkvIn)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name      string
+		filename  string
+		inBytes   []byte
+		wantBytes []byte
+	}{
+		{"mp4", "clip-phone.mp4", readFile(t, filepath.Join(golden, "clip-phone.mp4")), readFile(t, filepath.Join(golden, "clip-phone.scrubbed.mp4"))},
+		{"wav", "interview-broadcast.wav", readFile(t, filepath.Join(golden, "interview-broadcast.wav")), readFile(t, filepath.Join(golden, "interview-broadcast.scrubbed.wav"))},
+		{"flac", "tape.flac", flacIn, flacWant},
+		{"mkv", "meeting.mkv", mkvIn, mkvWant},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out struct {
+				Streamed bool   `json:"streamed"`
+				Format   string `json:"format"`
+				Entries  int    `json:"entries"`
+				DataB64  string `json:"dataB64"`
+			}
+			p.run(&out, `async (b64, name) => {
+				const raw = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+				const file = new File([raw], name);
+				const res = await window.libreutils.lu.callWasm('metadata-scrubber', 'scrub', [file, { streamThreshold: 1 }]);
+				const buf = new Uint8Array(await res.blob.arrayBuffer());
+				let bin = '';
+				for (let i = 0; i < buf.length; i++) bin += String.fromCharCode(buf[i]);
+				return {
+					streamed: Boolean(res.report.streamed),
+					format: res.report.format,
+					entries: (res.report.entries || []).length,
+					dataB64: btoa(bin),
+				};
+			}`, base64.StdEncoding.EncodeToString(tc.inBytes), tc.filename)
+			if !out.Streamed || out.Format != tc.name || out.Entries == 0 {
+				t.Errorf("streaming %s: streamed=%v format=%q entries=%d", tc.name, out.Streamed, out.Format, out.Entries)
+			}
+			gotBytes, err := base64.StdEncoding.DecodeString(out.DataB64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(gotBytes, tc.wantBytes) {
+				t.Errorf("streamed %s output (%d B) differs from native Go output (%d B)", tc.name, len(gotBytes), len(tc.wantBytes))
+			}
+		})
 	}
 }
 
@@ -839,7 +1073,7 @@ func TestDropzone(t *testing.T) {
 		}
 	}
 	var results int
-	p.run(&results, `() => document.querySelectorAll('.result-card[data-state="cleaned"]').length`)
+	p.run(&results, `() => document.querySelectorAll('#ms-results tr.ms-row[data-state="cleaned"]').length`)
 	if results != 3 {
 		t.Errorf("%d files were cleaned, want 3: one dropped, two chosen from the keyboard", results)
 	}
@@ -849,7 +1083,7 @@ func TestDropzone(t *testing.T) {
 	p.waitStatus("#ms-status")
 	p.choose("#ms-drop", photo)
 	p.waitStatus("#ms-status")
-	p.run(&results, `() => document.querySelectorAll('.result-card[data-state="cleaned"]').length`)
+	p.run(&results, `() => document.querySelectorAll('#ms-results tr.ms-row[data-state="cleaned"]').length`)
 	if results != 5 {
 		t.Errorf("%d files were cleaned, want 5", results)
 	}

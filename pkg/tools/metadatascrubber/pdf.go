@@ -399,12 +399,20 @@ func scrubPDF(data []byte, rep *Report) ([]byte, error) {
 			return
 		}
 		cleaned[idx] = true
+		raw := data[obj.stream.start:obj.stream.end]
 		n := edit.fill(obj.stream.start, obj.stream.end, ' ')
 		for _, entry := range obj.filterEntries {
 			n += edit.fill(entry.start, entry.end, ' ')
 		}
 		if n > 0 {
 			rep.removed("XMP metadata stream")
+			if obj.filter == pdfFilterNone {
+				extractXMP(raw, rep)
+			} else if dec, ok := safeZlibDecompress(raw, maxDecompressedMetaBytes); ok {
+				extractXMP(dec, rep)
+			} else {
+				rep.addEntry("XMP", "XMP metadata stream", formatByteSummary("Compressed XMP stream", len(raw)))
+			}
 		}
 	}
 	for idx := range doc.objects {
@@ -493,6 +501,7 @@ func scrubPDF(data []byte, rep *Report) ([]byte, error) {
 // followed, and those strings are emptied too.
 func (d *pdfDoc) blankInfo(edit *inPlaceEdit, rep *Report, dict span) {
 	var keys []string
+	var entries []MetadataEntry
 	changed := 0
 	parser := pdfParser{lx: pdfLexer{data: d.data[:dict.end], pos: dict.start}}
 	parser.visit = func(e pdfEntry) {
@@ -500,16 +509,32 @@ func (d *pdfDoc) blankInfo(edit *inPlaceEdit, rep *Report, dict span) {
 			return
 		}
 		keys = append(keys, "/"+e.key)
-		if e.value.kind != pdfValRef {
-			return
-		}
-		for _, idx := range d.byRef[pdfObjRef{e.value.num, e.value.gen}] {
-			if obj := d.objects[idx]; obj.kind == pdfObjString && obj.value.len() >= 2 {
-				// "(secret)" becomes "()" followed by spaces.
-				closing := d.data[obj.value.end-1]
-				changed += edit.write(obj.value.start+1, []byte{closing})
-				changed += edit.fill(obj.value.start+2, obj.value.end, ' ')
+		var decoded string
+		switch e.value.kind {
+		case pdfValString:
+			decoded = decodePDFStringToken(d.data[e.value.start:e.value.end])
+		case pdfValRef:
+			for _, idx := range d.byRef[pdfObjRef{e.value.num, e.value.gen}] {
+				if obj := d.objects[idx]; obj.kind == pdfObjString && obj.value.len() >= 2 {
+					if decoded == "" {
+						decoded = decodePDFStringToken(d.data[obj.value.start:obj.value.end])
+					}
+					// "(secret)" becomes "()" followed by spaces.
+					closing := d.data[obj.value.end-1]
+					changed += edit.write(obj.value.start+1, []byte{closing})
+					changed += edit.fill(obj.value.start+2, obj.value.end, ' ')
+				}
 			}
+		}
+		if decoded != "" {
+			if e.key == "CreationDate" || e.key == "ModDate" {
+				decoded = formatPDFDate(decoded)
+			}
+			entries = append(entries, MetadataEntry{
+				Category: pdfInfoCategory(e.key),
+				Tag:      "/" + e.key,
+				Value:    decoded,
+			})
 		}
 	}
 	if v, ok := parser.value(0); !ok || v.kind != pdfValDict || v.end != dict.end {
@@ -521,6 +546,9 @@ func (d *pdfDoc) blankInfo(edit *inPlaceEdit, rep *Report, dict span) {
 	}
 	for _, key := range keys {
 		rep.removed("%s", key)
+	}
+	for _, entry := range entries {
+		rep.addEntry(entry.Category, entry.Tag, entry.Value)
 	}
 }
 
@@ -543,6 +571,7 @@ func blankXPackets(edit *inPlaceEdit, rep *Report, stream span) bool {
 			break
 		}
 		end := start + j + k + 2
+		extractXMP(data[start:end], rep)
 		edit.fill(start, end, ' ')
 		rep.removed("XMP packet")
 		touched = true
@@ -561,7 +590,7 @@ func blankXPackets(edit *inPlaceEdit, rep *Report, stream span) bool {
 // walk; such a stream is left alone, with a warning if it visibly holds EXIF
 // data.
 func blankEmbeddedJPEG(edit *inPlaceEdit, rep *Report, stream span) (touched, parsed bool) {
-	jpeg := edit.out[stream.start:stream.end]
+	jpeg := bytes.Clone(edit.out[stream.start:stream.end])
 	segs, _, err := parseJPEG(jpeg)
 	if err != nil {
 		if bytes.Contains(jpeg[:min(len(jpeg), 1<<16)], []byte(exifHeader)) {
@@ -577,6 +606,11 @@ func blankEmbeddedJPEG(edit *inPlaceEdit, rep *Report, stream span) (touched, pa
 		label := describeJPEGSegment(seg.marker, payload)
 		if edit.fill(stream.start+seg.payload.start, stream.start+seg.payload.end, 0) > 0 {
 			rep.removed("Embedded image %s", label)
+			if seg.marker == jpegAPP1 && bytes.HasPrefix(payload, []byte(exifHeader)) {
+				extractEXIF(payload[len(exifHeader):], rep, false)
+			} else {
+				extractJPEGSegmentMeta(seg.marker, payload, rep)
+			}
 		}
 		// The range counts as cleaned even when it already held zeros, so
 		// that the stream is checked segment by segment and not as a whole.

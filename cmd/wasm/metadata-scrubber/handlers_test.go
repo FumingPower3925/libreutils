@@ -72,6 +72,14 @@ func TestScrub(t *testing.T) {
 		if (report.Get("warnings").Length() == 0) != tc.complete {
 			t.Errorf("%s: warnings and complete disagree", tc.file)
 		}
+		entries := report.Get("entries")
+		if entries.Length() != len(wantReport.Entries) {
+			t.Errorf("%s: entries has %d items, want %d", tc.file, entries.Length(), len(wantReport.Entries))
+		}
+		keptEntries := report.Get("keptEntries")
+		if keptEntries.Length() != len(wantReport.KeptEntries) {
+			t.Errorf("%s: keptEntries has %d items, want %d", tc.file, keptEntries.Length(), len(wantReport.KeptEntries))
+		}
 	}
 }
 

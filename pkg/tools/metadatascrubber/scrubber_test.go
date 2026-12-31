@@ -36,8 +36,8 @@ func mustScrub(t testing.TB, data []byte) ([]byte, Report) {
 	if !bytes.Equal(again, out) {
 		t.Fatalf("Scrub is not idempotent: second pass changed %d -> %d bytes", len(out), len(again))
 	}
-	if len(rep2.FieldsRemoved) != 0 || rep2.MetadataBytesCleared != 0 {
-		t.Fatalf("second pass still removed %v (%d bytes)", rep2.FieldsRemoved, rep2.MetadataBytesCleared)
+	if len(rep2.FieldsRemoved) != 0 || len(rep2.Entries) != 0 || rep2.MetadataBytesCleared != 0 {
+		t.Fatalf("second pass still removed %v / %+v (%d bytes)", rep2.FieldsRemoved, rep2.Entries, rep2.MetadataBytesCleared)
 	}
 	// What was kept is still there, and nothing new can go wrong. A warning
 	// about something the first pass did, such as cutting a link to an object
@@ -62,7 +62,7 @@ func checkReport(t testing.TB, in, out []byte, rep Report) {
 	if rep.BytesRemoved < 0 || rep.MetadataBytesCleared < 0 || rep.MetadataBytesCleared > len(in) {
 		t.Fatalf("implausible report: %+v", rep)
 	}
-	if rep.FieldsRemoved == nil || rep.Kept == nil || rep.Warnings == nil {
+	if rep.FieldsRemoved == nil || rep.Entries == nil || rep.Kept == nil || rep.KeptEntries == nil || rep.Warnings == nil {
 		t.Fatalf("report lists must never be nil: %+v", rep)
 	}
 	if rep.Complete != (len(rep.Warnings) == 0) || rep.Incomplete() == rep.Complete {
@@ -72,7 +72,7 @@ func checkReport(t testing.TB, in, out []byte, rep Report) {
 		t.Fatalf("output is detected as %q, but the report says %q", got, rep.Format)
 	}
 	switch rep.Format {
-	case FormatMP4, FormatPDF:
+	case FormatMP4, FormatPDF, FormatTIFF, FormatHEIC, FormatAVIF, FormatMKV, FormatWebM:
 		if len(out) != len(in) {
 			t.Fatalf("%s must be cleaned in place, but the size changed from %d to %d", rep.Format, len(in), len(out))
 		}
@@ -207,12 +207,12 @@ func TestReportJSON(t *testing.T) {
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"format", "originalSize", "scrubbedSize", "bytesRemoved", "metadataBytesCleared", "fieldsRemoved", "kept", "warnings", "complete"} {
+	for _, key := range []string{"format", "originalSize", "scrubbedSize", "bytesRemoved", "metadataBytesCleared", "fieldsRemoved", "entries", "kept", "keptEntries", "warnings", "complete"} {
 		if _, ok := decoded[key]; !ok {
 			t.Errorf("report JSON lacks %q: %s", key, raw)
 		}
 	}
-	for _, key := range []string{"fieldsRemoved", "kept", "warnings"} {
+	for _, key := range []string{"fieldsRemoved", "entries", "kept", "keptEntries", "warnings"} {
 		if _, ok := decoded[key].([]any); !ok {
 			t.Errorf("%q is %T, want an array: %s", key, decoded[key], raw)
 		}
@@ -417,6 +417,18 @@ func FuzzScrub(f *testing.F) {
 	f.Add([]byte("ID3\x04\x00\x00\x00\x00\x00\x00\xFF\xFB\x90\x00"))
 	f.Add([]byte("\x00\x00\x00\x10ftypisom\x00\x00\x00\x00\x00\x00\x00\x08moov"))
 	f.Add([]byte("%PDF-1.4\n1 0 obj\n<< /Title (x) >>\nendobj\ntrailer\n<< /Info 1 0 R >>\n%%EOF\n"))
+	f.Add(buildSampleGIF(true))
+	f.Add([]byte(`<svg xmlns="http://www.w3.org/2000/svg"><!-- hi --><title>t</title><rect width="1" height="1"/></svg>`))
+	f.Add(buildSampleTIFF(littleEndian))
+	f.Add(buildSampleTIFF(bigEndian))
+	f.Add(buildSampleHEIF("heic", false))
+	f.Add(buildSampleHEIF("avif", true))
+	flacSample, _ := buildSampleFLAC()
+	f.Add(flacSample)
+	mkvSample, _, _ := buildSampleMKV("matroska")
+	f.Add(mkvSample)
+	webmSample, _, _ := buildSampleMKV("webm")
+	f.Add(webmSample)
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		in := bytes.Clone(data)

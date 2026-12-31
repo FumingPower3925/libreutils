@@ -85,15 +85,18 @@ func scrubPNG(data []byte, rep *Report) ([]byte, error) {
 			out.Write(data[c.start:c.end])
 			if c.kind == "iCCP" {
 				rep.kept(keptICCLabel)
+				rep.addKeptEntry("Color", "ICC Profile", formatByteSummary("Embedded colour profile", len(payload)))
 			}
 		case c.kind == "eXIf" && minimalEXIF != nil:
 			// The first eXIf chunk is replaced where it stands by one that
 			// holds nothing but the orientation.
 			if exifChunks != 1 || !bytes.Equal(payload, minimalEXIF) {
 				rep.removed("eXIf (EXIF)")
+				extractEXIF(payload, rep, true)
 			}
 			writePNGChunk(&out, "eXIf", minimalEXIF)
 			rep.kept(keptOrientationLabel)
+			rep.addKeptEntry("Camera", "Orientation", orientationDesc(orientation))
 			minimalEXIF = nil
 		case c.kind[0]&0x20 == 0:
 			// A capital first letter marks a chunk that decoders must
@@ -102,11 +105,17 @@ func scrubPNG(data []byte, rep *Report) ([]byte, error) {
 			return nil, fmt.Errorf("%w: PNG uses critical chunk %q, which is not understood", ErrUnsupportedFormat, c.kind)
 		default:
 			rep.removed("%s", describePNGChunk(c.kind, payload))
+			before := len(rep.Entries)
+			extractPNGChunkMeta(c.kind, payload, rep)
+			if len(rep.Entries) == before {
+				rep.addEntry("Container", describePNGChunk(c.kind, payload), formatByteSummary("Removed chunk", len(payload)))
+			}
 		}
 	}
 
 	if tail < len(data) {
 		rep.removed("Trailing data after end of image (%d bytes)", len(data)-tail)
+		rep.addEntry("Container", "Trailing Data", formatByteSummary("Data after IEND", len(data)-tail))
 	}
 
 	res := out.Bytes()

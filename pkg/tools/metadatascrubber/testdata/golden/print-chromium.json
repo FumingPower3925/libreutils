@@ -11,7 +11,35 @@
     "/CreationDate",
     "/ModDate"
   ],
+  "entries": [
+    {
+      "category": "Document",
+      "tag": "/Title",
+      "value": "Quarterly report (confidential draft)"
+    },
+    {
+      "category": "Software",
+      "tag": "/Creator",
+      "value": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/161.0.0.0 Safari/537.36"
+    },
+    {
+      "category": "Software",
+      "tag": "/Producer",
+      "value": "Skia/PDF m161"
+    },
+    {
+      "category": "Dates",
+      "tag": "/CreationDate",
+      "value": "2026-12-31 02:39:53 UTC"
+    },
+    {
+      "category": "Dates",
+      "tag": "/ModDate",
+      "value": "2026-12-31 02:39:53 UTC"
+    }
+  ],
   "kept": [],
+  "keptEntries": [],
   "warnings": [],
   "complete": true
 }

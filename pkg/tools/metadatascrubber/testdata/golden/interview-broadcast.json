@@ -9,7 +9,55 @@
     "LIST/INFO",
     "ID3 tag"
   ],
+  "entries": [
+    {
+      "category": "Comment",
+      "tag": "bext Description",
+      "value": "Interview with a confidential source"
+    },
+    {
+      "category": "Author",
+      "tag": "bext Originator",
+      "value": "Jane Example"
+    },
+    {
+      "category": "Container",
+      "tag": "bext OriginatorReference",
+      "value": "EXAMPLE-REF-0001"
+    },
+    {
+      "category": "Dates",
+      "tag": "bext OriginationDate",
+      "value": "2024-06-01 12:34:56"
+    },
+    {
+      "category": "Author",
+      "tag": "Artist (IART)",
+      "value": "Jane Example"
+    },
+    {
+      "category": "Audio",
+      "tag": "Title (INAM)",
+      "value": "Confidential interview"
+    },
+    {
+      "category": "Software",
+      "tag": "Software (ISFT)",
+      "value": "ExampleRecorder 1.2"
+    },
+    {
+      "category": "Dates",
+      "tag": "Creation Date (ICRD)",
+      "value": "2024-06-01"
+    },
+    {
+      "category": "Author",
+      "tag": "Artist (TPE1)",
+      "value": "Jane Example"
+    }
+  ],
   "kept": [],
+  "keptEntries": [],
   "warnings": [],
   "complete": true
 }
