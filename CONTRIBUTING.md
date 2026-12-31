@@ -43,7 +43,7 @@ The individual targets:
 
 - **Engines are plain Go.** What a tool does belongs in `pkg/tools/<name>/`, on the standard library only, with no `syscall/js`. That keeps it testable, fuzzable and usable outside a browser.
 - **One dependency.** `go.mod` requires `maragu.dev/gomponents` and nothing else. No npm packages and no files from other origins, at build time or at run time.
-- **The engine badge is a promise.** A tool's `Engine` says what does the work. A tool that says JavaScript, Web Crypto or Browser Canvas loads no WebAssembly; the registry tests enforce it.
+- **The engine declaration is a promise.** A tool's `Engine` says what does the work. A tool that says JavaScript, Web Crypto or Browser Canvas loads no WebAssembly; the registry tests enforce it.
 - **WebAssembly only where it earns its size.** Each module is a few megabytes. Use one for work the browser cannot do itself, call it through `lu.callWasm` so that it runs in a worker, and keep packages such as `encoding/json`, `regexp` and `net/http` out of it: `cmd/build` has a test that names the import that brought one in, and the build fails if a module exceeds 5 MiB, or 1.5 MiB compressed.
 - **Nothing inline.** The content security policy allows no inline script, no inline style and no `eval`. Styles go in `internal/site/assets/styles.css`, behaviour in a script.
 - **Never trust a file.** Every parser checks sizes before it allocates and has limits for what it will unpack. New parsers come with a fuzz target.

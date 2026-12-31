@@ -148,7 +148,7 @@ func TestCategoriesAndEngines(t *testing.T) {
 		if !e.Valid() || e.Label() != label || label == "" {
 			t.Errorf("engine %q", e)
 		}
-		// The badge may only mention WebAssembly when a module is loaded.
+		// The engine label may only mention WebAssembly when a module is loaded.
 		if strings.Contains(label, "WebAssembly") != e.UsesWASM() {
 			t.Errorf("engine %q is labelled %q but UsesWASM() = %v", e, label, e.UsesWASM())
 		}

@@ -12,7 +12,7 @@ import (
 var script []byte
 
 // Tool is the catalog entry. Images are decoded and encoded by the browser's
-// own codecs through a canvas, which is what the engine badge says.
+// own codecs through a canvas, which is what its engine declaration says.
 var Tool = registry.Tool{
 	Slug:        "image-compressor",
 	Name:        "Image Compressor",

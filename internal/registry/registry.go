@@ -52,7 +52,7 @@ func (c Category) Label() string {
 	return categoryLabels[c]
 }
 
-// Engine says what does the work of a tool, in the words shown on its badge.
+// Engine says what does the work of a tool, as shown on the About page.
 // It is a claim made to the user, so Validate ties it to what the tool
 // actually loads.
 type Engine string
@@ -193,7 +193,7 @@ func (t Tool) Validate() error {
 		}
 	}
 
-	// The engine badge is a promise about what gets loaded.
+	// The engine declaration is a promise about what gets loaded.
 	if t.Engine.Valid() && t.Engine.UsesWASM() != (len(t.Modules) > 0) {
 		fail("engine %q does not match its %d WebAssembly modules", t.Engine, len(t.Modules))
 	}
