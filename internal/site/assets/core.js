@@ -223,6 +223,12 @@ function startWorker(module) {
     }
     const call = entry.calls.get(data.id);
     if (!call) return;
+    if (data.progress) {
+      // The worker is alive and working on a long call: give it more time.
+      call.rearm();
+      call.onProgress?.(...data.progress);
+      return;
+    }
     entry.calls.delete(data.id);
     if (data.ok) call.resolve(data.result);
     else call.reject(new Error(data.error || 'The operation failed.'));
@@ -241,7 +247,13 @@ function startWorker(module) {
 // timeout in milliseconds, signal (an AbortSignal; aborting stops the
 // worker, since a running call cannot be interrupted any other way), and
 // onChunk (called with each streamed Uint8Array output chunk).
-export function callWasm(module, action, args = [], { transfer = [], timeout = DEFAULT_TIMEOUT, signal, onChunk } = {}) {
+//
+// With stream, { blob, update, final, abort, pieceSize }, the call starts a
+// run on the module and the worker reads the blob itself, piece by piece, so
+// a file of any size is handed over without being read here or copied. See
+// stream in wasm-worker.js. Then onProgress(done, total) reports each piece,
+// and timeout is the longest the worker may go without finishing one.
+export function callWasm(module, action, args = [], { transfer = [], timeout = DEFAULT_TIMEOUT, signal, onChunk, stream, onProgress } = {}) {
   return new Promise((resolve, reject) => {
     const asset = assets.wasm?.[module];
     if (!asset?.url || !asset?.exec) throw new Error(`This page does not load the module "${module}".`);
@@ -259,14 +271,19 @@ export function callWasm(module, action, args = [], { transfer = [], timeout = D
       discardWorker(module, entry, 'Stopped because another operation was cancelled.');
       settle(reject)(new DOMException('Cancelled.', 'AbortError'));
     };
-    const watchdog = setTimeout(() => {
+    const arm = () => setTimeout(() => {
       discardWorker(module, entry, `The operation did not finish within ${Math.round(timeout / 1000)} seconds and was stopped.`);
     }, timeout);
+    let watchdog = arm();
+    const rearm = () => {
+      clearTimeout(watchdog);
+      watchdog = arm();
+    };
     signal?.addEventListener('abort', onAbort, { once: true });
 
-    entry.calls.set(id, { resolve: settle(resolve), reject: settle(reject), onChunk });
+    entry.calls.set(id, { resolve: settle(resolve), reject: settle(reject), rearm, onProgress, onChunk });
     try {
-      entry.worker.postMessage({ id, module, action, args, wasm: asset.url, exec: asset.exec }, transfer);
+      entry.worker.postMessage({ id, module, action, args, stream, wasm: asset.url, exec: asset.exec }, transfer);
     } catch (err) {
       entry.calls.delete(id);
       settle(reject)(err);

@@ -176,19 +176,36 @@ func TestModulesAndActionsAgree(t *testing.T) {
 	}
 }
 
-// The engines must stay free of the browser (no syscall/js) and, outside the
-// audited pure-Go archive codecs scoped exclusively to pkg/tools/archive, free
-// of third-party code so they can be tested natively and reused cleanly.
+// thirdParty names the engines allowed to import code that is not in the
+// standard library, and which packages each may import: the archive codecs for
+// pkg/tools/archive, and the hash algorithms the standard library lacks for
+// pkg/tools/checksum. cmd/build has tests that check the same from the other
+// side: nothing else may import them either, and no other WebAssembly module
+// may carry them.
+var thirdParty = map[string][]string{
+	"pkg/tools/archive": {
+		"github.com/andybalholm/brotli",
+		"github.com/bodgit/sevenzip",
+		"github.com/dsnet/compress/bzip2",
+		"github.com/klauspost/compress/zstd",
+		"github.com/nwaples/rardecode/v2",
+		"github.com/pierrec/lz4/v4",
+		"github.com/ulikunitz/xz",
+	},
+	"pkg/tools/checksum": {
+		"github.com/cespare/xxhash/v2",
+		"golang.org/x/crypto/blake2b",
+		"golang.org/x/crypto/blake2s",
+		"golang.org/x/crypto/ripemd160",
+		"lukechampine.com/blake3",
+	},
+}
+
+// The engines must stay free of the browser (no syscall/js) and of third-party
+// code, so that they can be tested natively and reused outside the site; the
+// audited pure-Go codecs and hash modules above are the only exceptions, each
+// scoped to its own engine.
 func TestEnginesImportOnlyTheStandardLibrary(t *testing.T) {
-	allowedArchiveImports := map[string]bool{
-		"github.com/andybalholm/brotli":      true,
-		"github.com/bodgit/sevenzip":         true,
-		"github.com/dsnet/compress/bzip2":    true,
-		"github.com/klauspost/compress/zstd": true,
-		"github.com/nwaples/rardecode/v2":    true,
-		"github.com/pierrec/lz4/v4":          true,
-		"github.com/ulikunitz/xz":            true,
-	}
 	checked := 0
 	err := filepath.WalkDir(filepath.Join(root, "pkg"), func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".go") {
@@ -199,7 +216,7 @@ func TestEnginesImportOnlyTheStandardLibrary(t *testing.T) {
 			return err
 		}
 		checked++
-		inArchive := filepath.ToSlash(filepath.Dir(path)) == filepath.ToSlash(filepath.Join(root, "pkg", "tools", "archive"))
+		engine := filepath.ToSlash(filepath.Dir(strings.TrimPrefix(path, root+string(filepath.Separator))))
 		for _, spec := range file.Imports {
 			imported, _ := strconv.Unquote(spec.Path.Value)
 			first, _, _ := strings.Cut(imported, "/")
@@ -208,10 +225,10 @@ func TestEnginesImportOnlyTheStandardLibrary(t *testing.T) {
 				t.Errorf("%s imports syscall/js", path)
 			case strings.HasPrefix(imported, modulePath+"/pkg/"):
 				// One engine may build on another.
-			case inArchive && allowedArchiveImports[imported]:
-				// Audited pure-Go archive codecs scoped exclusively to pkg/tools/archive.
+			case slices.Contains(thirdParty[engine], imported):
+				// An audited module scoped to this engine.
 			case strings.Contains(first, "."):
-				t.Errorf("%s imports %s, which is not allowed outside pkg/tools/archive", path, imported)
+				t.Errorf("%s imports %s, which this engine may not import", path, imported)
 			}
 		}
 		return nil
@@ -280,6 +297,8 @@ func TestPagesAndScriptsAreSafe(t *testing.T) {
 // nothing. Tabs, dropzones and buttons only work once a script has wired
 // them up, so each must be: the tab group and every dropzone through the
 // helper made for it, every button by being selected at all.
+var dataAttributePattern = regexp.MustCompile(` data-([a-z-]+)(?:=|\s|>)`)
+
 func TestScriptsWireUpEveryControl(t *testing.T) {
 	buttonPattern := regexp.MustCompile(`<button[^>]*>`)
 	for _, tool := range All {
@@ -302,6 +321,11 @@ func TestScriptsWireUpEveryControl(t *testing.T) {
 			// Tabs are wired up as a group, and copy buttons by the core
 			// script, which finds them by this attribute.
 			if strings.Contains(button, `role="tab"`) || strings.Contains(button, "data-copy-target=") {
+				continue
+			}
+			// Buttons that come in numbers are wired up together, by the
+			// attribute they share: [data-group-toggle].
+			if attribute := dataAttributePattern.FindStringSubmatch(button); len(attribute) == 2 && strings.Contains(script, "[data-"+attribute[1]+"]") {
 				continue
 			}
 			id := idPattern.FindStringSubmatch(button)

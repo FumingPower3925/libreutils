@@ -65,11 +65,12 @@ jobs:
           go -C magefiles mod verify
           go -C magefiles mod tidy -diff
 
-          # Host site/build packages and all non-archive engines may only compile
-          # maragu.dev/gomponents (strictly isolated from archive codec modules).
+          # Host site/build packages and all other engines may only compile
+          # maragu.dev/gomponents (strictly isolated from the archive codec and
+          # hash modules).
           host_mods="$(go list -deps -f '{{if and .Module (not .Module.Main)}}{{.Module.Path}}{{end}}' \
             ./cmd/build ./internal/site ./internal/ui ./internal/registry ./internal/tools/... \
-            ./pkg/tools/checksum ./pkg/tools/envelope ./pkg/tools/imagecompress \
+            ./pkg/tools/checksum/algorithms ./pkg/tools/envelope ./pkg/tools/imagecompress \
             ./pkg/tools/metadatascrubber ./pkg/tools/password ./pkg/tools/textencode | sort -u)"
           if [ "$host_mods" != "maragu.dev/gomponents" ]; then
             echo "Host and non-archive packages may only depend on maragu.dev/gomponents. Found:"
@@ -77,12 +78,34 @@ jobs:
             exit 1
           fi
 
-          # TinyGo WebAssembly modules must remain 100% standard-library only.
-          tinygo_mods="$(GOOS=js GOARCH=wasm go list -deps -f '{{if and .Module (not .Module.Main)}}{{.Module.Path}}{{end}}' \
-            ./cmd/wasm/crypto-hash ./cmd/wasm/metadata-scrubber | sort -u)"
-          if [ -n "$tinygo_mods" ]; then
-            echo "TinyGo modules must not depend on third-party modules. Found:"
-            echo "$tinygo_mods"
+          # metadata-scrubber.wasm must remain 100% standard-library only.
+          scrubber_mods="$(GOOS=js GOARCH=wasm go list -deps -f '{{if and .Module (not .Module.Main)}}{{.Module.Path}}{{end}}' \
+            ./cmd/wasm/metadata-scrubber | sort -u)"
+          if [ -n "$scrubber_mods" ]; then
+            echo "metadata-scrubber must not depend on third-party modules. Found:"
+            echo "$scrubber_mods"
+            exit 1
+          fi
+
+          # crypto-hash.wasm and the checksum engine may only compile stdlib +
+          # the audited hash and crypto modules.
+          allowed_hash_mods="$(printf '%s\n' \
+            github.com/cespare/xxhash/v2 \
+            github.com/klauspost/cpuid/v2 \
+            golang.org/x/crypto \
+            golang.org/x/sys \
+            lukechampine.com/blake3)"
+          hash_mods="$( { GOOS=js GOARCH=wasm go list -deps -f '{{if and .Module (not .Module.Main)}}{{.Module.Path}}{{end}}' \
+              ./cmd/wasm/crypto-hash ./pkg/tools/checksum;
+            go list -deps -f '{{if and .Module (not .Module.Main)}}{{.Module.Path}}{{end}}' ./pkg/tools/checksum; } | sort -u)"
+          unexpected_hash_mods="$(printf '%s\n' "$hash_mods" | grep -vxF "$allowed_hash_mods" || true)"
+          if [ -n "$unexpected_hash_mods" ]; then
+            echo "crypto-hash and the checksum engine compiled unexpected modules:"
+            echo "$unexpected_hash_mods"
+            exit 1
+          fi
+          if [ -z "$hash_mods" ]; then
+            echo "The hash module check looked at nothing."
             exit 1
           fi
 

@@ -153,7 +153,7 @@ func TestWorksOffline(t *testing.T) {
 	p.open(s.URL + "/tools/checksum-generator/")
 	p.click("#cs-tab-text-tab")
 	p.fill("#cs-text", "abc")
-	p.click("#cs-hash-text")
+	p.waitDigests("sha256")
 	if message, kind := p.waitStatus("#cs-status"); kind != "ok" {
 		t.Fatalf("offline checksum: %q (%s)", message, kind)
 	}

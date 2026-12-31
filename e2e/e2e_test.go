@@ -607,8 +607,7 @@ func TestSmallScreens(t *testing.T) {
 	p.open(baseURL + "/tools/checksum-generator/")
 	p.click("#cs-tab-text-tab")
 	p.fill("#cs-text", "abc")
-	p.click("#cs-hash-text")
-	p.waitStatus("#cs-status")
+	p.waitDigests("sha512")
 	if !p.visible("#cs-digest-sha512") {
 		t.Error("the SHA-512 digest is not shown")
 	}

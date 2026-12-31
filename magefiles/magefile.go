@@ -56,15 +56,17 @@ func TestWasm() error {
 	return runRootEnv(wasmEnv, "go", args...)
 }
 
-// TestTinyGo runs the internal/wasmrt tests compiled with TinyGo 0.45.0.
-// When TINYGO is unset, cmd/build -ensure-tinygo locates or downloads and
-// verifies TinyGo 0.45.0 as the single source of truth.
+// TestTinyGo runs the internal/wasmrt, pkg/tools/checksum and
+// pkg/tools/checksum/algorithms tests compiled with TinyGo 0.45.0, so that
+// every checksum algorithm is proven against its known answers by the compiler
+// that ships it. When TINYGO is unset, cmd/build -ensure-tinygo locates or
+// downloads and verifies TinyGo 0.45.0 as the single source of truth.
 func TestTinyGo() error {
 	bin, err := ensureTinyGo()
 	if err != nil {
 		return err
 	}
-	return runRoot(bin, "test", "-target=wasm", "./internal/wasmrt/")
+	return runRoot(bin, "test", "-target=wasm", "./internal/wasmrt/", "./pkg/tools/checksum/", "./pkg/tools/checksum/algorithms/")
 }
 
 func ensureTinyGo() (string, error) {

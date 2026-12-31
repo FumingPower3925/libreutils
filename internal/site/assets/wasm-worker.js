@@ -716,6 +716,62 @@ function scrubFileInWorker(file, opts, state) {
   return { blob, report: { ...res.report, streamed: false } };
 }
 
+// Crash is thrown when the module can no longer be used: the worker then
+// reports it once and closes itself.
+class Crash extends Error {}
+
+// invoke runs one action and returns its outcome, { ok, result } or
+// { ok: false, error }. A trap, or an exit in the middle of a call, leaves the
+// module unusable and throws a Crash.
+function invoke(state, action, args) {
+  let outcome;
+  try {
+    outcome = state.api.call(action, args || []);
+  } catch (err) {
+    throw new Crash(describeCrash(err instanceof Error ? err.message : String(err)));
+  }
+  if (state.go.exited || !outcome) {
+    throw new Crash(describeCrash(state.go.exitCode != null ? `exit code ${state.go.exitCode}` : ''));
+  }
+  return outcome;
+}
+
+const DEFAULT_PIECE = 1024 * 1024;
+
+// stream feeds a Blob to the module in pieces. The call named by data.action
+// starts it and returns { handle }; every piece of the blob goes to
+// stream.update as (handle, bytes); stream.final(handle) ends it and gives the
+// result. The page hands over the File itself, which costs no copy; the
+// pieces are read here, one at a time, with FileReaderSync, so that the file
+// never has to fit in memory. After a failure stream.abort(handle) forgets
+// the state the module holds.
+function stream(state, data) {
+  const { blob, update, final, abort, pieceSize = DEFAULT_PIECE } = data.stream;
+  const started = invoke(state, data.action, data.args);
+  if (!started.ok) return started;
+  const { handle } = started.result;
+  try {
+    const reader = new FileReaderSync();
+    const total = blob.size;
+    for (let offset = 0; offset < total; offset += pieceSize) {
+      const end = Math.min(offset + pieceSize, total);
+      let piece;
+      try {
+        piece = new Uint8Array(reader.readAsArrayBuffer(blob.slice(offset, end)));
+      } catch (err) {
+        throw new Error(`The file could not be read (${err?.message || err}). It may have been moved or changed.`);
+      }
+      const fed = invoke(state, update, [handle, piece]);
+      if (!fed.ok) throw new Error(fed.error);
+      self.postMessage({ id: data.id, progress: [end, total] });
+    }
+    return invoke(state, final, [handle]);
+  } catch (err) {
+    if (!(err instanceof Crash)) invoke(state, abort, [handle]);
+    throw err;
+  }
+}
+
 self.onmessage = async ({ data }) => {
   const { id, module, action, args, wasm, exec } = data;
   let state;
@@ -747,20 +803,20 @@ self.onmessage = async ({ data }) => {
   activeCallId = id;
   let outcome;
   try {
-    outcome = state.api.call(action, prepared);
+    outcome = data.stream ? stream(state, data) : invoke(state, action, prepared);
   } catch (err) {
-    // A trap, or an exit in the middle of a call, leaves the module unusable.
-    fatal(describeCrash(err instanceof Error ? err.message : String(err)));
+    if (err instanceof Crash) {
+      fatal(err.message);
+      return;
+    }
+    // Reading the file failed, or the module refused a piece.
+    self.postMessage({ id, ok: false, error: err instanceof Error ? err.message : String(err) });
     return;
   } finally {
     activeCallId = null;
     for (const fileId of callFileIds) {
       if (!pinnedFiles.has(fileId)) openFiles.delete(fileId);
     }
-  }
-  if (state.go.exited || !outcome) {
-    fatal(describeCrash(state.go.exitCode != null ? `exit code ${state.go.exitCode}` : ''));
-    return;
   }
   if (!outcome.ok) {
     self.postMessage({ id, ok: false, error: outcome.error });

@@ -2,6 +2,8 @@ package checksum
 
 import (
 	"bytes"
+	_ "embed"
+	"encoding/json"
 	"errors"
 	"io"
 	"maps"
@@ -10,64 +12,189 @@ import (
 	"testing/iotest"
 )
 
-// Standard RFC / NIST test vectors for "abc".
-var abcVectors = map[string]string{
-	AlgoMD5:     "900150983cd24fb0d6963f7d28e17f72",
-	AlgoSHA1:    "a9993e364706816aba3e25717850c26c9cd0d89d",
-	AlgoSHA256:  "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
-	AlgoSHA384:  "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7",
-	AlgoSHA512:  "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f",
-	AlgoSHA3256: "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532",
-	AlgoSHA3512: "b751850b1a57168a5693cd924b6b096e08f621827444f70d884f5d0240d2712e10e116e9192af3c91a7ec57647e3934057340b4cf408d5a56592f8274eec53f0",
+//go:embed testdata/vectors.json
+var vectorsJSON []byte
+
+// vectors holds the known answers of testdata/vectors.json.
+type vectors struct {
+	Inputs map[string]map[string]string `json:"inputs"`
+	BLAKE3 []struct {
+		Len  int    `json:"len"`
+		Hash string `json:"hash"`
+	} `json:"blake3"`
+	BLAKE3Abc string `json:"blake3_abc"`
 }
 
-// Digests of the empty input.
-var emptyVectors = map[string]string{
-	AlgoMD5:     "d41d8cd98f00b204e9800998ecf8427e",
-	AlgoSHA1:    "da39a3ee5e6b4b0d3255bfef95601890afd80709",
-	AlgoSHA256:  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-	AlgoSHA384:  "38b060a751ac96384cd9327eb1b1e36a21fdb71114be07434c0cc7bf63f6e1da274edebfe76f65fbd51ad2f14898b95b",
-	AlgoSHA512:  "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e",
-	AlgoSHA3256: "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a",
-	AlgoSHA3512: "a69f73cca23a9ac5c8b567dc185a756e97c982164fe25859e0d1dcc1475c80a615b2123af1f5f94c11e3e9402c3ac558f500199d95b6d3e301758586281dcd26",
+func loadVectors(t *testing.T) vectors {
+	t.Helper()
+	var v vectors
+	if err := json.Unmarshal(vectorsJSON, &v); err != nil {
+		t.Fatal(err)
+	}
+	// BLAKE3 has official vectors of its own; add the plain ones next to the rest.
+	v.Inputs["empty"][AlgoBLAKE3] = v.BLAKE3[0].Hash
+	v.Inputs["abc"][AlgoBLAKE3] = v.BLAKE3Abc
+	return v
 }
 
-func TestHashVectors(t *testing.T) {
-	all := HashAll([]byte("abc"))
-	if len(all) != len(abcVectors) {
-		t.Fatalf("HashAll returned %d digests, want %d", len(all), len(abcVectors))
-	}
-	if len(Algorithms()) != len(abcVectors) {
-		t.Fatalf("Algorithms lists %d names, want %d", len(Algorithms()), len(abcVectors))
-	}
+var inputs = map[string][]byte{
+	"empty":   {},
+	"abc":     []byte("abc"),
+	"check":   []byte("123456789"),
+	"million": bytes.Repeat([]byte("a"), 1_000_000),
+}
 
-	for algo, want := range abcVectors {
-		got, err := Hash(algo, []byte("abc"))
+// Every algorithm must reproduce the published digests of the empty input,
+// "abc", "123456789" and one million "a", whether the input arrives at once,
+// byte by byte or in odd-sized pieces.
+func TestKnownAnswers(t *testing.T) {
+	v := loadVectors(t)
+	for name, input := range inputs {
+		want := v.Inputs[name]
+		for _, algo := range Algorithms() {
+			expected, ok := want[algo]
+			if !ok {
+				if algo == AlgoBLAKE3 && (name == "check" || name == "million") {
+					continue // covered by the official BLAKE3 vectors below
+				}
+				t.Fatalf("no vector for %s of %s", algo, name)
+			}
+			got, err := Hash(algo, input)
+			if err != nil {
+				t.Fatalf("Hash(%s): %v", algo, err)
+			}
+			if got != expected {
+				t.Errorf("%s of %s = %s, want %s", algo, name, got, expected)
+			}
+		}
+	}
+}
+
+func TestBLAKE3OfficialVectors(t *testing.T) {
+	for _, c := range loadVectors(t).BLAKE3 {
+		input := make([]byte, c.Len)
+		for i := range input {
+			input[i] = byte(i % 251)
+		}
+		got, err := Hash(AlgoBLAKE3, input)
+		if err != nil || got != c.Hash {
+			t.Errorf("BLAKE3 of %d bytes = %s (%v), want %s", c.Len, got, err, c.Hash)
+		}
+		// Streamed in pieces that straddle the 1024-byte chunks.
+		m, _ := NewMulti(AlgoBLAKE3)
+		for rest := input; len(rest) > 0; {
+			n := min(len(rest), 777)
+			m.Write(rest[:n])
+			rest = rest[n:]
+		}
+		if got := m.Sums()[AlgoBLAKE3]; got != c.Hash {
+			t.Errorf("BLAKE3 of %d bytes in pieces = %s, want %s", c.Len, got, c.Hash)
+		}
+	}
+}
+
+// Streaming in fixed-size pieces, as the worker does, gives the same digests
+// as hashing in one go, for every algorithm at once.
+func TestStreamingMatchesSingleShot(t *testing.T) {
+	data := make([]byte, 5<<20+12345)
+	for i := range data {
+		data[i] = byte(i*31 + 7)
+	}
+	single := HashAll(data)
+	if len(single) != len(Algorithms()) {
+		t.Fatalf("HashAll returned %d digests for %d algorithms", len(single), len(Algorithms()))
+	}
+	for _, piece := range []int{1 << 20, 4096, 1000, 1} {
+		if piece == 1 {
+			data = data[:100_000]
+			single = HashAll(data)
+		}
+		m, err := NewMulti(Algorithms()...)
 		if err != nil {
-			t.Fatalf("Hash(%s): %v", algo, err)
+			t.Fatal(err)
 		}
-		if got != want {
-			t.Errorf("Hash(%s) = %s, want %s", algo, got, want)
+		for rest := data; len(rest) > 0; {
+			n := min(len(rest), piece)
+			if _, err := m.Write(rest[:n]); err != nil {
+				t.Fatal(err)
+			}
+			rest = rest[n:]
 		}
-		if all[algo] != want {
-			t.Errorf("HashAll[%s] = %s, want %s", algo, all[algo], want)
+		if m.Size() != int64(len(data)) {
+			t.Errorf("piece %d: Size = %d, want %d", piece, m.Size(), len(data))
 		}
+		if got := m.Sums(); !maps.Equal(got, single) {
+			for algo, want := range single {
+				if got[algo] != want {
+					t.Errorf("piece %d: %s = %s, want %s", piece, algo, got[algo], want)
+				}
+			}
+		}
+	}
+	viaReader, err := HashAllReader(iotest.HalfReader(bytes.NewReader(data)))
+	if err != nil || !maps.Equal(viaReader, single) {
+		t.Errorf("HashAllReader differs from single-shot hashing (%v)", err)
+	}
+}
 
+func TestCatalog(t *testing.T) {
+	catalog := Catalog()
+	if len(catalog) != 25 {
+		t.Fatalf("%d algorithms, want 25", len(catalog))
+	}
+	known := map[string]bool{}
+	for _, g := range Groups() {
+		known[g.ID] = true
+	}
+	seen := map[string]bool{}
+	for _, info := range catalog {
+		if seen[info.ID] || !known[info.Group] || info.Label == "" {
+			t.Errorf("bad catalog entry %+v", info)
+		}
+		seen[info.ID] = true
+		got, err := Hash(info.ID, []byte("abc"))
+		if err != nil || len(got) != info.HexLen {
+			t.Errorf("%s: digest %q has %d characters, catalog says %d (%v)", info.ID, got, len(got), info.HexLen, err)
+		}
+		if id, err := Canonical(info.Label); err != nil || id != info.ID {
+			t.Errorf("Canonical(%q) = %q (%v), want %q", info.Label, id, err, info.ID)
+		}
+	}
+	for _, id := range Defaults() {
+		if !seen[id] {
+			t.Errorf("default %q is not in the catalog", id)
+		}
+	}
+	// A broken or non-cryptographic algorithm must never sit in a group that
+	// suggests it protects against tampering.
+	for _, id := range []string{AlgoMD5, AlgoSHA1, AlgoRIPEMD160} {
+		for _, info := range catalog {
+			if info.ID == id && info.Group != GroupLegacy {
+				t.Errorf("%s is in the group %s, not legacy", id, info.Group)
+			}
+		}
+	}
+	for _, id := range []string{AlgoCRC32, AlgoCRC64ISO, AlgoCRC64ECMA, AlgoAdler32, AlgoFNV1a32, AlgoFNV1a64, AlgoFNV1a128, AlgoXXHash64} {
+		for _, info := range catalog {
+			if info.ID == id && info.Group != GroupFast {
+				t.Errorf("%s is in the group %s, not fast", id, info.Group)
+			}
+		}
+	}
+}
+
+func TestHashErrorsAndVerify(t *testing.T) {
+	abc := loadVectors(t).Inputs["abc"]
+	for algo, want := range abc {
 		ok, actual, err := Verify(algo, []byte("abc"), "  "+strings.ToUpper(want)+"  ")
 		if err != nil || !ok || actual != want {
 			t.Errorf("Verify(%s) = (%v, %s, %v), want match", algo, ok, actual, err)
 		}
-
 		bad, _, err := Verify(algo, []byte("abd"), want)
 		if err != nil || bad {
 			t.Errorf("Verify(%s) should fail on mismatched data", algo)
 		}
 	}
-
-	if got := HashAll(nil); !maps.Equal(got, emptyVectors) {
-		t.Errorf("HashAll(empty) = %v, want %v", got, emptyVectors)
-	}
-
 	if _, err := Hash("unknown-hash", []byte("abc")); !errors.Is(err, ErrUnsupportedAlgorithm) {
 		t.Fatalf("Hash(unknown) err = %v, want ErrUnsupportedAlgorithm", err)
 	}
@@ -75,14 +202,28 @@ func TestHashVectors(t *testing.T) {
 
 func TestCanonicalAliases(t *testing.T) {
 	cases := map[string]string{
-		"MD5":        AlgoMD5,
-		" sha-1 ":    AlgoSHA1,
-		"SHA-256":    AlgoSHA256,
-		"sha-384":    AlgoSHA384,
-		"Sha-512":    AlgoSHA512,
-		"SHA3_256":   AlgoSHA3256,
-		"sha3-512":   AlgoSHA3512,
-		"sha3_512\n": AlgoSHA3512,
+		"MD5":         AlgoMD5,
+		" sha-1 ":     AlgoSHA1,
+		"SHA-256":     AlgoSHA256,
+		"sha-384":     AlgoSHA384,
+		"Sha-512":     AlgoSHA512,
+		"SHA3_256":    AlgoSHA3256,
+		"sha3-512":    AlgoSHA3512,
+		"sha3_512\n":  AlgoSHA3512,
+		"SHA-512/256": AlgoSHA512256,
+		"sha512_224":  AlgoSHA512224,
+		"SHA-224":     AlgoSHA224,
+		"BLAKE3":      AlgoBLAKE3,
+		"BLAKE2b-512": AlgoBLAKE2b512,
+		"blake2s":     AlgoBLAKE2s256,
+		"RIPEMD-160":  AlgoRIPEMD160,
+		"crc-32":      AlgoCRC32,
+		"CRC64-ECMA":  AlgoCRC64ECMA,
+		"Adler-32":    AlgoAdler32,
+		"FNV-1a 128":  AlgoFNV1a128,
+		"fnv1a_32":    AlgoFNV1a32,
+		"xxHash64":    AlgoXXHash64,
+		"XXH64":       AlgoXXHash64,
 	}
 	for in, want := range cases {
 		got, err := Canonical(in)
@@ -90,7 +231,7 @@ func TestCanonicalAliases(t *testing.T) {
 			t.Errorf("Canonical(%q) = (%q, %v), want %q", in, got, err, want)
 		}
 	}
-	for _, bad := range []string{"", "sha", "sha-2", "blake3", "sha256 extra"} {
+	for _, bad := range []string{"", "sha", "sha-2", "blake4", "sha256 extra", "fnv", "crc16"} {
 		if _, err := Canonical(bad); !errors.Is(err, ErrUnsupportedAlgorithm) {
 			t.Errorf("Canonical(%q) err = %v, want ErrUnsupportedAlgorithm", bad, err)
 		}
@@ -98,6 +239,7 @@ func TestCanonicalAliases(t *testing.T) {
 }
 
 func TestMultiHasherSinglePass(t *testing.T) {
+	abcVectors := loadVectors(t).Inputs["abc"]
 	m, err := NewMulti(Algorithms()...)
 	if err != nil {
 		t.Fatalf("NewMulti: %v", err)
@@ -128,6 +270,7 @@ func TestMultiHasherSinglePass(t *testing.T) {
 }
 
 func TestNewMultiSelectionAndErrors(t *testing.T) {
+	abcVectors := loadVectors(t).Inputs["abc"]
 	m, err := NewMulti("SHA-256", "sha256", "md5")
 	if err != nil {
 		t.Fatalf("NewMulti: %v", err)
@@ -182,6 +325,7 @@ func TestHashReaders(t *testing.T) {
 }
 
 func TestEqual(t *testing.T) {
+	abcVectors := loadVectors(t).Inputs["abc"]
 	d := abcVectors[AlgoSHA256]
 	if !Equal(d, strings.ToUpper(d)) || !Equal(" "+d+"\n", d) {
 		t.Error("Equal should ignore case and surrounding whitespace")
@@ -191,5 +335,23 @@ func TestEqual(t *testing.T) {
 	}
 	if Equal("", "") || Equal("  ", "") {
 		t.Error("Equal must not match empty digests")
+	}
+}
+
+// Every algorithm the catalog describes has an implementation, and every
+// implementation is described.
+func TestEveryCatalogEntryHasAnImplementation(t *testing.T) {
+	if len(builders) != len(Catalog()) {
+		t.Errorf("%d implementations for %d catalog entries", len(builders), len(Catalog()))
+	}
+	for _, info := range Catalog() {
+		h := newHasher(info.ID)
+		if h == nil {
+			t.Errorf("%s has no implementation", info.ID)
+			continue
+		}
+		if got := h.Size() * 2; got != info.HexLen {
+			t.Errorf("%s: the catalog says %d hexadecimal characters, the hash makes %d", info.ID, info.HexLen, got)
+		}
 	}
 }

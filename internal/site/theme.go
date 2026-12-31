@@ -59,7 +59,7 @@ var textPairs = [][2]string{
 	{"text-muted", "bg"}, {"text-muted", "canvas"}, {"text-muted", "bg-subtle"}, {"text-muted", "bg-card"}, {"text-muted", "bg-hover"},
 	{"link", "bg"}, {"link", "canvas"}, {"link", "bg-subtle"}, {"link", "bg-card"}, {"link", "bg-hover"}, {"link", "accent-bg"},
 	{"on-primary", "primary"}, {"on-primary", "primary-hover"},
-	{"ok-text", "ok-bg"}, {"warn-text", "warn-bg"}, {"error-text", "error-bg"},
+	{"text", "ok-bg"}, {"text-muted", "ok-bg"}, {"warn-text", "ok-bg"}, {"ok-text", "ok-bg"}, {"warn-text", "warn-bg"}, {"error-text", "error-bg"},
 	{"ok-text", "bg-card"}, {"warn-text", "bg-card"}, {"error-text", "bg-card"},
 }
 

@@ -17,7 +17,7 @@ Every tool does its work on your device. The **Engine** column says what does th
 | Text Encoder / Decoder | `/tools/text-encoder/` | JavaScript | Base64, Base64URL, URL percent-encoding, HTML entities, Unicode escapes, hexadecimal and binary text |
 | Password Generator | `/tools/password-generator/` | Web Crypto | Random passwords, and passphrases drawn from the 7,776-word EFF Large Wordlist, with the exact entropy of what was generated |
 | Encryption / Decryption | `/tools/encryption-decryption/` | Web Crypto + Go WebAssembly | AES-256-GCM with a key derived by PBKDF2-SHA256 (600,000 iterations), for text and files, in the versioned `LUE1` format |
-| Checksum Generator | `/tools/checksum-generator/` | Go WebAssembly | MD5, SHA-1, SHA-256, SHA-384, SHA-512, SHA3-256 and SHA3-512 of text and of files of any size, and verification against a known checksum |
+| Checksum Generator | `/tools/checksum-generator/` | Go WebAssembly | 25 checksums in one pass, of text and of files of any size (read in 1 MiB pieces inside the worker): BLAKE3, BLAKE2b/2s, SHA-2 (SHA-224 to SHA-512/256), SHA-3, MD5, SHA-1, RIPEMD-160, CRC32, CRC64, Adler-32, FNV-1a and xxHash64. Ticking more algorithms computes only the missing ones, and a pasted checksum (bare, or a `sha256sum` / BSD line) is verified, finding its algorithm by length |
 | Metadata Scrubber | `/tools/metadata-scrubber/` | Go WebAssembly | Inspects and removes location, camera, author and dates from JPEG, PNG, WebP, GIF, SVG, TIFF, HEIC, AVIF, MP4/MOV/M4A, MKV/WebM, MP3, WAV, FLAC, OGG/Opus, PDF, Office (DOCX/XLSX/PPTX) and OpenDocument (ODT/ODS/ODP) without re-encoding, streaming large media containers in chunks |
 | Image Compressor | `/tools/image-compressor/` | Browser Canvas | Re-encodes and resizes images as JPEG, PNG or WebP with the codecs built into the browser |
 | Archive Manager | `/tools/archive-manager/` | Go WebAssembly | Streams, searches, previews and extracts ZIP, 7z, RAR, TAR, TAR.GZ, TAR.ZST, TAR.XZ, TAR.BZ2, TAR.LZ4, GZ, ZST, XZ, BZ2, LZ4 and BR without fixed size or file-count caps, and packs ZIP, TAR, TAR.GZ, TAR.ZST, TAR.XZ, TAR.BZ2, GZ, ZST, XZ and BZ2 |
@@ -32,7 +32,7 @@ Some Go packages are reference implementations rather than what the browser runs
 
 ## How it is built
 
-- **Minimal, isolated Go dependencies.** [`maragu.dev/gomponents`](https://www.gomponents.com/) renders the HTML at build time, and audited pure-Go archive codec modules (`ulikunitz/xz`, `klauspost/compress`, `bodgit/sevenzip`, `nwaples/rardecode/v2`, `dsnet/compress`, `pierrec/lz4/v4`, `andybalholm/brotli`) are scoped strictly to `pkg/tools/archive` and `archive-manager.wasm`. All other tools and both TinyGo modules remain 100% stdlib-only. There is no npm package anywhere, at build time or at run time.
+- **Minimal, isolated Go dependencies.** [`maragu.dev/gomponents`](https://www.gomponents.com/) renders the HTML at build time. Audited pure-Go archive codec modules (`ulikunitz/xz`, `klauspost/compress`, `bodgit/sevenzip`, `nwaples/rardecode/v2`, `dsnet/compress`, `pierrec/lz4/v4`, `andybalholm/brotli`) are scoped strictly to `pkg/tools/archive` and `archive-manager.wasm`. Audited hash modules ([`golang.org/x/crypto`](https://pkg.go.dev/golang.org/x/crypto) for BLAKE2 and RIPEMD-160, [`lukechampine.com/blake3`](https://github.com/lukechampine/blake3) and [`github.com/cespare/xxhash`](https://github.com/cespare/xxhash)) are scoped strictly to `pkg/tools/checksum` and `crypto-hash.wasm`. Tests and the CI check `go list -deps` per target keep every other tool and module, including `metadata-scrubber`, stdlib-only. There is no npm package anywhere, at build time or at run time.
 - **Mixed TinyGo + Go WebAssembly.** `crypto-hash` and `metadata-scrubber` are compiled with TinyGo v0.45.0 (`-target=wasm -no-debug -stack-size=256KB`) for small downloads (< 200 KiB gzipped), while `archive-manager` is compiled with standard Go 1.27.5. Each module is paired with its matching content-hashed `wasm_exec.js` runtime script. Note that `runtime/debug.SetMemoryLimit` in `internal/wasmrt` enforces the 1 GiB soft GC limit under standard Go (`archive-manager`), whereas in TinyGo v0.45.0 it is a no-op stub (TinyGo modules rely on explicit per-action input size limits and the 256 KiB stack cap instead).
 - **Static pages.** `go run ./cmd/build` writes the whole site to `dist/`: one HTML page per tool, scripts as ES modules, three WebAssembly modules, icons, the service worker and the hosting files.
 - **One list of tools.** Each tool lives in `internal/tools/<slug>/` and describes itself with one `registry.Tool` value. The pages, the catalog, the sitemap, the service worker and the tests all read that list.
@@ -113,7 +113,7 @@ libreutils/
 │   └── jstest/              # Runs browser scripts under Node.js for Go tests
 ├── pkg/tools/               # The engines: plain Go, no syscall/js
 │   ├── archive/             # Streaming ZIP, 7z, RAR, TAR, gzip, bzip2, xz, zstd, lz4 and brotli, with safety checks
-│   ├── checksum/            # MD5, SHA-1, SHA-2 and SHA-3, streaming
+│   ├── checksum/            # 25 checksum algorithms, streaming; the only package that imports the hash modules
 │   ├── envelope/            # The LUE1 encryption format, and reading the earlier one
 │   ├── imagecompress/       # JPEG and PNG re-encoding and resizing
 │   ├── metadatascrubber/    # Metadata removal for images, video, audio and PDF
@@ -122,7 +122,7 @@ libreutils/
 ├── e2e/                     # End-to-end tests in a headless browser, standard library only
 ├── magefiles/               # Build, test, lint and check targets (isolated go.mod)
 ├── .golangci.yml            # Linter configuration
-├── go.mod                   # gomponents + pure-Go archive codecs isolated to pkg/tools/archive
+├── go.mod                   # gomponents, the archive codecs (pkg/tools/archive only) and the hash modules (pkg/tools/checksum only)
 └── LICENSE                  # AGPL-3.0
 ```
 

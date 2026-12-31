@@ -16,13 +16,14 @@ import (
 
 func TestStreamingChecksum(t *testing.T) {
 	data := bytes.Repeat([]byte("libreutils "), 5000)
-	started, err := wasmrt.Invoke(handlers, "hashInit", "sha256", "MD5", "sha3-512")
+	algorithmNames := []string{"sha256", "MD5", "sha3-512", "blake3", "BLAKE2b-256", "xxhash64", "crc64-ecma", "ripemd160", "fnv1a-128"}
+	started, err := wasmrt.Invoke(handlers, "hashInit", algorithmNames[0], algorithmNames[1], algorithmNames[2], algorithmNames[3], algorithmNames[4], algorithmNames[5], algorithmNames[6], algorithmNames[7], algorithmNames[8])
 	if err != nil {
 		t.Fatal(err)
 	}
 	handle := started.Get("handle").Int()
-	if got := started.Get("algorithms").Length(); got != 3 {
-		t.Fatalf("hashInit reported %d algorithms, want 3", got)
+	if got := started.Get("algorithms").Length(); got != len(algorithmNames) {
+		t.Fatalf("hashInit reported %d algorithms, want %d", got, len(algorithmNames))
 	}
 	for start := 0; start < len(data); start += 7001 {
 		progress, err := wasmrt.Invoke(handlers, "hashUpdate", handle, data[start:min(start+7001, len(data))])
@@ -40,7 +41,8 @@ func TestStreamingChecksum(t *testing.T) {
 	if final.Get("size").Int() != len(data) {
 		t.Errorf("final size = %d, want %d", final.Get("size").Int(), len(data))
 	}
-	for _, algorithm := range []string{"sha256", "md5", "sha3-512"} {
+	for _, name := range algorithmNames {
+		algorithm, _ := checksum.Canonical(name)
 		want, _ := checksum.Hash(algorithm, data)
 		if got := final.Get("digests").Get(algorithm).String(); got != want {
 			t.Errorf("%s = %s, want %s", algorithm, got, want)
@@ -58,10 +60,44 @@ func TestStreamingChecksum(t *testing.T) {
 	}
 }
 
+func TestHashText(t *testing.T) {
+	text := []byte("The quick brown fox jumps over the lazy dog")
+	got, err := wasmrt.Invoke(handlers, "hashText", text, "sha256", "xxhash64", "blake3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Get("size").Int() != len(text) {
+		t.Errorf("size = %d, want %d", got.Get("size").Int(), len(text))
+	}
+	for _, algorithm := range []string{"sha256", "xxhash64", "blake3"} {
+		want, _ := checksum.Hash(algorithm, text)
+		if digest := got.Get("digests").Get(algorithm).String(); digest != want {
+			t.Errorf("%s = %s, want %s", algorithm, digest, want)
+		}
+	}
+	// The empty text is a valid input; unknown algorithms and wrong types are not.
+	if _, err := wasmrt.Invoke(handlers, "hashText", []byte{}, "md5"); err != nil {
+		t.Errorf("hashText of nothing: %v", err)
+	}
+	for name, args := range map[string][]any{
+		"no algorithm":      {text},
+		"unknown algorithm": {text, "nope"},
+		"text, not bytes":   {"text", "md5"},
+		"too large":         {make([]byte, maxChunk+1), "md5"},
+	} {
+		if _, err := wasmrt.Invoke(handlers, "hashText", args...); err == nil {
+			t.Errorf("hashText accepted %s", name)
+		}
+	}
+	if len(hashes) != 0 {
+		t.Errorf("hashText left %d checksums in progress", len(hashes))
+	}
+}
+
 func TestChecksumErrors(t *testing.T) {
 	for name, args := range map[string][]any{
 		"no algorithm":      {},
-		"unknown algorithm": {"sha256", "crc32"},
+		"unknown algorithm": {"sha256", "crc16"},
 		"not a string":      {7},
 	} {
 		if _, err := wasmrt.Invoke(handlers, "hashInit", args...); err == nil {
