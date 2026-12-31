@@ -1,0 +1,1732 @@
+{
+ "process": [
+  {
+   "name": "two spaces",
+   "input": "{\"a\":1,\"b\":[true,null,\"x\"],\"c\":{}}",
+   "indent": "  ",
+   "sort": false,
+   "output": "{\n  \"a\": 1,\n  \"b\": [\n    true,\n    null,\n    \"x\"\n  ],\n  \"c\": {}\n}",
+   "keys": 3,
+   "depth": 2,
+   "root": "Object"
+  },
+  {
+   "name": "four spaces",
+   "input": "{\"a\":[1]}",
+   "indent": "    ",
+   "sort": false,
+   "output": "{\n    \"a\": [\n        1\n    ]\n}",
+   "keys": 1,
+   "depth": 2,
+   "root": "Object"
+  },
+  {
+   "name": "tab",
+   "input": "{\"a\":[1]}",
+   "indent": "\t",
+   "sort": false,
+   "output": "{\n\t\"a\": [\n\t\t1\n\t]\n}",
+   "keys": 1,
+   "depth": 2,
+   "root": "Object"
+  },
+  {
+   "name": "minify",
+   "input": " { \"a\" : [ 1 , 2 ] ,\n \"b\" : { } } ",
+   "indent": "",
+   "sort": false,
+   "output": "{\"a\":[1,2],\"b\":{}}",
+   "keys": 2,
+   "depth": 2,
+   "root": "Object"
+  },
+  {
+   "name": "sorted by code point",
+   "input": "{\"b\":1,\"a\":{\"d\":1,\"c\":2},\"B\":3}",
+   "indent": "",
+   "sort": true,
+   "output": "{\"B\":3,\"a\":{\"c\":2,\"d\":1},\"b\":1}",
+   "keys": 5,
+   "depth": 2,
+   "root": "Object"
+  },
+  {
+   "name": "sorting keeps repeated keys in order",
+   "input": "{\"b\":1,\"a\":2,\"a\":1}",
+   "indent": "",
+   "sort": true,
+   "output": "{\"a\":2,\"a\":1,\"b\":1}",
+   "keys": 3,
+   "depth": 1,
+   "root": "Object"
+  },
+  {
+   "name": "repeated keys are kept",
+   "input": "{\"a\":1,\"a\":2}",
+   "indent": "",
+   "sort": false,
+   "output": "{\"a\":1,\"a\":2}",
+   "keys": 2,
+   "depth": 1,
+   "root": "Object"
+  },
+  {
+   "name": "sorting beyond the basic plane",
+   "input": "{\"😀\":1,\"￿\":2,\"z\":3}",
+   "indent": "",
+   "sort": true,
+   "output": "{\"z\":3,\"￿\":2,\"😀\":1}",
+   "keys": 3,
+   "depth": 1,
+   "root": "Object"
+  },
+  {
+   "name": "sorting by decoded key",
+   "input": "{\"\\u0062\":1,\"a\":2}",
+   "indent": "",
+   "sort": true,
+   "output": "{\"a\":2,\"\\u0062\":1}",
+   "keys": 2,
+   "depth": 1,
+   "root": "Object"
+  },
+  {
+   "name": "numbers are copied",
+   "input": "[1.0,-0,1E+2,12345678901234567890,0.10,1e-7]",
+   "indent": "",
+   "sort": false,
+   "output": "[1.0,-0,1E+2,12345678901234567890,0.10,1e-7]",
+   "keys": 0,
+   "depth": 1,
+   "root": "Array"
+  },
+  {
+   "name": "strings are copied",
+   "input": "[\"\\u00e9\",\"\\n\",\"é\",\"\\ud83d\\ude00\",\"\\/\"]",
+   "indent": "",
+   "sort": false,
+   "output": "[\"\\u00e9\",\"\\n\",\"é\",\"\\ud83d\\ude00\",\"\\/\"]",
+   "keys": 0,
+   "depth": 1,
+   "root": "Array"
+  },
+  {
+   "name": "empty containers stay compact",
+   "input": "[[],{}]",
+   "indent": "  ",
+   "sort": false,
+   "output": "[\n  [],\n  {}\n]",
+   "keys": 0,
+   "depth": 2,
+   "root": "Array"
+  },
+  {
+   "name": "deeper nesting",
+   "input": "[[[]]]",
+   "indent": "",
+   "sort": false,
+   "output": "[[[]]]",
+   "keys": 0,
+   "depth": 3,
+   "root": "Array"
+  },
+  {
+   "name": "a string on its own",
+   "input": "  \"hi\"  ",
+   "indent": "  ",
+   "sort": false,
+   "output": "\"hi\"",
+   "keys": 0,
+   "depth": 0,
+   "root": "String"
+  },
+  {
+   "name": "a number on its own",
+   "input": "\n42\n",
+   "indent": "  ",
+   "sort": false,
+   "output": "42",
+   "keys": 0,
+   "depth": 0,
+   "root": "Number"
+  },
+  {
+   "name": "null on its own",
+   "input": "null",
+   "indent": "  ",
+   "sort": false,
+   "output": "null",
+   "keys": 0,
+   "depth": 0,
+   "root": "Null"
+  },
+  {
+   "name": "a boolean on its own",
+   "input": "true",
+   "indent": "  ",
+   "sort": false,
+   "output": "true",
+   "keys": 0,
+   "depth": 0,
+   "root": "Boolean"
+  },
+  {
+   "name": "white space between tokens",
+   "input": "\t[\r\n1 ,\n 2\r\n]\t",
+   "indent": "  ",
+   "sort": false,
+   "output": "[\n  1,\n  2\n]",
+   "keys": 0,
+   "depth": 1,
+   "root": "Array"
+  },
+  {
+   "name": "unsorted objects keep their order",
+   "input": "{\"z\":1,\"a\":2}",
+   "indent": "  ",
+   "sort": false,
+   "output": "{\n  \"z\": 1,\n  \"a\": 2\n}",
+   "keys": 2,
+   "depth": 1,
+   "root": "Object"
+  },
+  {
+   "name": "empty input",
+   "input": "",
+   "indent": "  ",
+   "sort": false,
+   "error": {
+    "message": "Unexpected end of input, expected a value",
+    "line": 1,
+    "column": 1,
+    "offset": 0
+   }
+  },
+  {
+   "name": "only white space",
+   "input": " \n ",
+   "indent": "  ",
+   "sort": false,
+   "error": {
+    "message": "Unexpected end of input, expected a value",
+    "line": 2,
+    "column": 2,
+    "offset": 3
+   }
+  },
+  {
+   "name": "trailing comma in an object",
+   "input": "{\"a\":1,}",
+   "indent": "  ",
+   "sort": false,
+   "error": {
+    "message": "Trailing comma is not allowed",
+    "line": 1,
+    "column": 7,
+    "offset": 6
+   }
+  },
+  {
+   "name": "trailing comma in an array",
+   "input": "[1,2,]",
+   "indent": "  ",
+   "sort": false,
+   "error": {
+    "message": "Trailing comma is not allowed",
+    "line": 1,
+    "column": 5,
+    "offset": 4
+   }
+  },
+  {
+   "name": "single quotes",
+   "input": "{'a':1}",
+   "indent": "  ",
+   "sort": false,
+   "error": {
+    "message": "Unexpected \"'\", expected a string key or \"}\" (use double quotes for strings and keys)",
+    "line": 1,
+    "column": 2,
+    "offset": 1
+   }
+  },
+  {
+   "name": "unquoted key",
+   "input": "{a:1}",
+   "indent": "  ",
+   "sort": false,
+   "error": {
+    "message": "Unexpected \"a\", expected a string key or \"}\" (keys must be in double quotes)",
+    "line": 1,
+    "column": 2,
+    "offset": 1
+   }
+  },
+  {
+   "name": "missing comma",
+   "input": "[1 2]",
+   "indent": "  ",
+   "sort": false,
+   "error": {
+    "message": "Unexpected \"2\", expected \",\" or \"]\"",
+    "line": 1,
+    "column": 4,
+    "offset": 3
+   }
+  },
+  {
+   "name": "missing colon",
+   "input": "{\"a\" 1}",
+   "indent": "  ",
+   "sort": false,
+   "error": {
+    "message": "Unexpected \"1\", expected \":\"",
+    "line": 1,
+    "column": 6,
+    "offset": 5
+   }
+  },
+  {
+   "name": "missing value",
+   "input": "{\"a\":}",
+   "indent": "  ",
+   "sort": false,
+   "error": {
+    "message": "Unexpected \"}\", expected a value",
+    "line": 1,
+    "column": 6,
+    "offset": 5
+   }
+  },
+  {
+   "name": "unclosed array",
+   "input": "[",
+   "indent": "  ",
+   "sort": false,
+   "error": {
+    "message": "Unexpected end of input, expected a value or \"]\"",
+    "line": 1,
+    "column": 2,
+    "offset": 1
+   }
+  },
+  {
+   "name": "unclosed object",
+   "input": "{\"a\":1",
+   "indent": "  ",
+   "sort": false,
+   "error": {
+    "message": "Unexpected end of input, expected \",\" or \"}\"",
+    "line": 1,
+    "column": 7,
+    "offset": 6
+   }
+  },
+  {
+   "name": "key after a comma",
+   "input": "{\"a\":1,2}",
+   "indent": "  ",
+   "sort": false,
+   "error": {
+    "message": "Unexpected \"2\", expected a string key (keys must be in double quotes)",
+    "line": 1,
+    "column": 8,
+    "offset": 7
+   }
+  },
+  {
+   "name": "unterminated string",
+   "input": "\"abc",
+   "indent": "  ",
+   "sort": false,
+   "error": {
+    "message": "Unterminated string",
+    "line": 1,
+    "column": 1,
+    "offset": 0
+   }
+  },
+  {
+   "name": "invalid escape",
+   "input": "\"a\\qb\"",
+   "indent": "  ",
+   "sort": false,
+   "error": {
+    "message": "Invalid escape: a backslash followed by \"q\"",
+    "line": 1,
+    "column": 3,
+    "offset": 2
+   }
+  },
+  {
+   "name": "short unicode escape",
+   "input": "\"\\u12G4\"",
+   "indent": "  ",
+   "sort": false,
+   "error": {
+    "message": "Invalid \\u escape, expected 4 hexadecimal digits",
+    "line": 1,
+    "column": 6,
+    "offset": 5
+   }
+  },
+  {
+   "name": "raw line feed in a string",
+   "input": "\"a\nb\"",
+   "indent": "  ",
+   "sort": false,
+   "error": {
+    "message": "Unescaped control character U+000A in a string",
+    "line": 1,
+    "column": 3,
+    "offset": 2
+   }
+  },
+  {
+   "name": "raw tab in a string",
+   "input": "[\"a\tb\"]",
+   "indent": "  ",
+   "sort": false,
+   "error": {
+    "message": "Unescaped control character U+0009 in a string",
+    "line": 1,
+    "column": 4,
+    "offset": 3
+   }
+  },
+  {
+   "name": "leading zero",
+   "input": "01",
+   "indent": "  ",
+   "sort": false,
+   "error": {
+    "message": "Leading zeros are not allowed in numbers",
+    "line": 1,
+    "column": 2,
+    "offset": 1
+   }
+  },
+  {
+   "name": "dot without digits",
+   "input": "1.",
+   "indent": "  ",
+   "sort": false,
+   "error": {
+    "message": "Unexpected end of input, expected a digit after \".\"",
+    "line": 1,
+    "column": 3,
+    "offset": 2
+   }
+  },
+  {
+   "name": "minus alone",
+   "input": "-",
+   "indent": "  ",
+   "sort": false,
+   "error": {
+    "message": "Unexpected end of input, expected a digit after \"-\"",
+    "line": 1,
+    "column": 2,
+    "offset": 1
+   }
+  },
+  {
+   "name": "plus sign",
+   "input": "+1",
+   "indent": "  ",
+   "sort": false,
+   "error": {
+    "message": "Unexpected \"+\", expected a value",
+    "line": 1,
+    "column": 1,
+    "offset": 0
+   }
+  },
+  {
+   "name": "exponent without digits",
+   "input": "1e",
+   "indent": "  ",
+   "sort": false,
+   "error": {
+    "message": "Unexpected end of input, expected a digit in the exponent",
+    "line": 1,
+    "column": 3,
+    "offset": 2
+   }
+  },
+  {
+   "name": "unfinished literal",
+   "input": "tru",
+   "indent": "  ",
+   "sort": false,
+   "error": {
+    "message": "Unexpected end of input, expected \"true\"",
+    "line": 1,
+    "column": 4,
+    "offset": 3
+   }
+  },
+  {
+   "name": "misspelled literal",
+   "input": "nul1",
+   "indent": "  ",
+   "sort": false,
+   "error": {
+    "message": "Unexpected \"1\", expected \"null\"",
+    "line": 1,
+    "column": 4,
+    "offset": 3
+   }
+  },
+  {
+   "name": "NaN",
+   "input": "NaN",
+   "indent": "  ",
+   "sort": false,
+   "error": {
+    "message": "Unexpected \"N\", expected a value",
+    "line": 1,
+    "column": 1,
+    "offset": 0
+   }
+  },
+  {
+   "name": "text after the value",
+   "input": "{\"a\":1} x",
+   "indent": "  ",
+   "sort": false,
+   "error": {
+    "message": "Unexpected \"x\" after the end of the value",
+    "line": 1,
+    "column": 9,
+    "offset": 8
+   }
+  },
+  {
+   "name": "two values",
+   "input": "1 2",
+   "indent": "  ",
+   "sort": false,
+   "error": {
+    "message": "Unexpected \"2\" after the end of the value",
+    "line": 1,
+    "column": 3,
+    "offset": 2
+   }
+  },
+  {
+   "name": "comment",
+   "input": "// c\n{}",
+   "indent": "  ",
+   "sort": false,
+   "error": {
+    "message": "Unexpected \"/\", expected a value (comments are not allowed in JSON)",
+    "line": 1,
+    "column": 1,
+    "offset": 0
+   }
+  },
+  {
+   "name": "error on a later line",
+   "input": "{\n  \"a\": 1,\n  \"b\": [1, 2,]\n}",
+   "indent": "  ",
+   "sort": false,
+   "error": {
+    "message": "Trailing comma is not allowed",
+    "line": 3,
+    "column": 13,
+    "offset": 24,
+    "context": "  \"b\": [1, 2,]",
+    "caret": 12
+   }
+  },
+  {
+   "name": "carriage returns",
+   "input": "{\r\n  \"a\": 1,\r\n  \"b\": x\r\n}",
+   "indent": "  ",
+   "sort": false,
+   "error": {
+    "message": "Unexpected \"x\", expected a value",
+    "line": 3,
+    "column": 8,
+    "offset": 21,
+    "context": "  \"b\": x",
+    "caret": 7
+   }
+  },
+  {
+   "name": "a no-break space",
+   "input": " {}",
+   "indent": "  ",
+   "sort": false,
+   "error": {
+    "message": "Unexpected character U+00A0, expected a value",
+    "line": 1,
+    "column": 1,
+    "offset": 0
+   }
+  },
+  {
+   "name": "a byte order mark",
+   "input": "﻿{}",
+   "indent": "  ",
+   "sort": false,
+   "error": {
+    "message": "Unexpected character U+FEFF, expected a value",
+    "line": 1,
+    "column": 1,
+    "offset": 0
+   }
+  },
+  {
+   "name": "columns count characters",
+   "input": "[\"😀\" x]",
+   "indent": "  ",
+   "sort": false,
+   "error": {
+    "message": "Unexpected \"x\", expected \",\" or \"]\"",
+    "line": 1,
+    "column": 6,
+    "offset": 5,
+    "context": "[\"😀\" x]",
+    "caret": 5
+   }
+  },
+  {
+   "name": "a tab in the offending line",
+   "input": "[\n\t1 x]",
+   "indent": "  ",
+   "sort": false,
+   "error": {
+    "message": "Unexpected \"x\", expected \",\" or \"]\"",
+    "line": 2,
+    "column": 4,
+    "offset": 5,
+    "context": " 1 x]",
+    "caret": 3
+   }
+  },
+  {
+   "name": "a double quote",
+   "input": "[\"a\" \"b\"]",
+   "indent": "  ",
+   "sort": false,
+   "error": {
+    "message": "Unexpected '\"', expected \",\" or \"]\"",
+    "line": 1,
+    "column": 6,
+    "offset": 5
+   }
+  }
+ ],
+ "query": [
+  {
+   "name": "a member",
+   "input": "{\"store\":{\"book\":[{\"title\":\"A\",\"price\":8.95,\"isbn\":\"1\"},{\"title\":\"B\",\"price\":12.99},{\"title\":\"C\",\"price\":5},{\"title\":\"D\",\"price\":22.99}],\"bicycle\":{\"color\":\"red\",\"price\":19.95}},\"expensive\":10}",
+   "path": "$.store.bicycle.color",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$.store.bicycle.color",
+     "value": "\"red\""
+    }
+   ],
+   "output": "[\"red\"]"
+  },
+  {
+   "name": "brackets and quotes",
+   "input": "{\"store\":{\"book\":[{\"title\":\"A\",\"price\":8.95,\"isbn\":\"1\"},{\"title\":\"B\",\"price\":12.99},{\"title\":\"C\",\"price\":5},{\"title\":\"D\",\"price\":22.99}],\"bicycle\":{\"color\":\"red\",\"price\":19.95}},\"expensive\":10}",
+   "path": "$['store']['bicycle'][\"color\"]",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$.store.bicycle.color",
+     "value": "\"red\""
+    }
+   ]
+  },
+  {
+   "name": "an array item",
+   "input": "{\"store\":{\"book\":[{\"title\":\"A\",\"price\":8.95,\"isbn\":\"1\"},{\"title\":\"B\",\"price\":12.99},{\"title\":\"C\",\"price\":5},{\"title\":\"D\",\"price\":22.99}],\"bicycle\":{\"color\":\"red\",\"price\":19.95}},\"expensive\":10}",
+   "path": "$.store.book[0].title",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$.store.book[0].title",
+     "value": "\"A\""
+    }
+   ]
+  },
+  {
+   "name": "a negative index",
+   "input": "{\"store\":{\"book\":[{\"title\":\"A\",\"price\":8.95,\"isbn\":\"1\"},{\"title\":\"B\",\"price\":12.99},{\"title\":\"C\",\"price\":5},{\"title\":\"D\",\"price\":22.99}],\"bicycle\":{\"color\":\"red\",\"price\":19.95}},\"expensive\":10}",
+   "path": "$.store.book[-1].title",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$.store.book[3].title",
+     "value": "\"D\""
+    }
+   ]
+  },
+  {
+   "name": "a slice",
+   "input": "{\"store\":{\"book\":[{\"title\":\"A\",\"price\":8.95,\"isbn\":\"1\"},{\"title\":\"B\",\"price\":12.99},{\"title\":\"C\",\"price\":5},{\"title\":\"D\",\"price\":22.99}],\"bicycle\":{\"color\":\"red\",\"price\":19.95}},\"expensive\":10}",
+   "path": "$.store.book[1:3].title",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$.store.book[1].title",
+     "value": "\"B\""
+    },
+    {
+     "path": "$.store.book[2].title",
+     "value": "\"C\""
+    }
+   ]
+  },
+  {
+   "name": "a slice with a step",
+   "input": "{\"store\":{\"book\":[{\"title\":\"A\",\"price\":8.95,\"isbn\":\"1\"},{\"title\":\"B\",\"price\":12.99},{\"title\":\"C\",\"price\":5},{\"title\":\"D\",\"price\":22.99}],\"bicycle\":{\"color\":\"red\",\"price\":19.95}},\"expensive\":10}",
+   "path": "$.store.book[::2].title",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$.store.book[0].title",
+     "value": "\"A\""
+    },
+    {
+     "path": "$.store.book[2].title",
+     "value": "\"C\""
+    }
+   ]
+  },
+  {
+   "name": "a backwards slice",
+   "input": "{\"store\":{\"book\":[{\"title\":\"A\",\"price\":8.95,\"isbn\":\"1\"},{\"title\":\"B\",\"price\":12.99},{\"title\":\"C\",\"price\":5},{\"title\":\"D\",\"price\":22.99}],\"bicycle\":{\"color\":\"red\",\"price\":19.95}},\"expensive\":10}",
+   "path": "$.store.book[::-1].title",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$.store.book[3].title",
+     "value": "\"D\""
+    },
+    {
+     "path": "$.store.book[2].title",
+     "value": "\"C\""
+    },
+    {
+     "path": "$.store.book[1].title",
+     "value": "\"B\""
+    },
+    {
+     "path": "$.store.book[0].title",
+     "value": "\"A\""
+    }
+   ]
+  },
+  {
+   "name": "a wildcard",
+   "input": "{\"store\":{\"book\":[{\"title\":\"A\",\"price\":8.95,\"isbn\":\"1\"},{\"title\":\"B\",\"price\":12.99},{\"title\":\"C\",\"price\":5},{\"title\":\"D\",\"price\":22.99}],\"bicycle\":{\"color\":\"red\",\"price\":19.95}},\"expensive\":10}",
+   "path": "$.store.book[*].price",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$.store.book[0].price",
+     "value": "8.95"
+    },
+    {
+     "path": "$.store.book[1].price",
+     "value": "12.99"
+    },
+    {
+     "path": "$.store.book[2].price",
+     "value": "5"
+    },
+    {
+     "path": "$.store.book[3].price",
+     "value": "22.99"
+    }
+   ],
+   "output": "[8.95,12.99,5,22.99]"
+  },
+  {
+   "name": "recursive descent",
+   "input": "{\"store\":{\"book\":[{\"title\":\"A\",\"price\":8.95,\"isbn\":\"1\"},{\"title\":\"B\",\"price\":12.99},{\"title\":\"C\",\"price\":5},{\"title\":\"D\",\"price\":22.99}],\"bicycle\":{\"color\":\"red\",\"price\":19.95}},\"expensive\":10}",
+   "path": "$..price",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$.store.book[0].price",
+     "value": "8.95"
+    },
+    {
+     "path": "$.store.book[1].price",
+     "value": "12.99"
+    },
+    {
+     "path": "$.store.book[2].price",
+     "value": "5"
+    },
+    {
+     "path": "$.store.book[3].price",
+     "value": "22.99"
+    },
+    {
+     "path": "$.store.bicycle.price",
+     "value": "19.95"
+    }
+   ]
+  },
+  {
+   "name": "recursive descent then an index",
+   "input": "{\"store\":{\"book\":[{\"title\":\"A\",\"price\":8.95,\"isbn\":\"1\"},{\"title\":\"B\",\"price\":12.99},{\"title\":\"C\",\"price\":5},{\"title\":\"D\",\"price\":22.99}],\"bicycle\":{\"color\":\"red\",\"price\":19.95}},\"expensive\":10}",
+   "path": "$..book[2]",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$.store.book[2]",
+     "value": "{\"title\":\"C\",\"price\":5}"
+    }
+   ]
+  },
+  {
+   "name": "a filter with less than",
+   "input": "{\"store\":{\"book\":[{\"title\":\"A\",\"price\":8.95,\"isbn\":\"1\"},{\"title\":\"B\",\"price\":12.99},{\"title\":\"C\",\"price\":5},{\"title\":\"D\",\"price\":22.99}],\"bicycle\":{\"color\":\"red\",\"price\":19.95}},\"expensive\":10}",
+   "path": "$.store.book[?(@.price < 10)].title",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$.store.book[0].title",
+     "value": "\"A\""
+    },
+    {
+     "path": "$.store.book[2].title",
+     "value": "\"C\""
+    }
+   ]
+  },
+  {
+   "name": "a filter on existence",
+   "input": "{\"store\":{\"book\":[{\"title\":\"A\",\"price\":8.95,\"isbn\":\"1\"},{\"title\":\"B\",\"price\":12.99},{\"title\":\"C\",\"price\":5},{\"title\":\"D\",\"price\":22.99}],\"bicycle\":{\"color\":\"red\",\"price\":19.95}},\"expensive\":10}",
+   "path": "$.store.book[?(@.isbn)].title",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$.store.book[0].title",
+     "value": "\"A\""
+    }
+   ]
+  },
+  {
+   "name": "a filter with and",
+   "input": "{\"store\":{\"book\":[{\"title\":\"A\",\"price\":8.95,\"isbn\":\"1\"},{\"title\":\"B\",\"price\":12.99},{\"title\":\"C\",\"price\":5},{\"title\":\"D\",\"price\":22.99}],\"bicycle\":{\"color\":\"red\",\"price\":19.95}},\"expensive\":10}",
+   "path": "$.store.book[?(@.price >= 12.99 && @.price <= 22.99)].price",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$.store.book[1].price",
+     "value": "12.99"
+    },
+    {
+     "path": "$.store.book[3].price",
+     "value": "22.99"
+    }
+   ]
+  },
+  {
+   "name": "a filter with or",
+   "input": "{\"store\":{\"book\":[{\"title\":\"A\",\"price\":8.95,\"isbn\":\"1\"},{\"title\":\"B\",\"price\":12.99},{\"title\":\"C\",\"price\":5},{\"title\":\"D\",\"price\":22.99}],\"bicycle\":{\"color\":\"red\",\"price\":19.95}},\"expensive\":10}",
+   "path": "$.store.book[?(@.title == 'B' || @.title == \"C\")].price",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$.store.book[1].price",
+     "value": "12.99"
+    },
+    {
+     "path": "$.store.book[2].price",
+     "value": "5"
+    }
+   ]
+  },
+  {
+   "name": "a filter with not",
+   "input": "{\"store\":{\"book\":[{\"title\":\"A\",\"price\":8.95,\"isbn\":\"1\"},{\"title\":\"B\",\"price\":12.99},{\"title\":\"C\",\"price\":5},{\"title\":\"D\",\"price\":22.99}],\"bicycle\":{\"color\":\"red\",\"price\":19.95}},\"expensive\":10}",
+   "path": "$.store.book[?(!@.isbn)].title",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$.store.book[1].title",
+     "value": "\"B\""
+    },
+    {
+     "path": "$.store.book[2].title",
+     "value": "\"C\""
+    },
+    {
+     "path": "$.store.book[3].title",
+     "value": "\"D\""
+    }
+   ]
+  },
+  {
+   "name": "a filter without parentheses",
+   "input": "{\"store\":{\"book\":[{\"title\":\"A\",\"price\":8.95,\"isbn\":\"1\"},{\"title\":\"B\",\"price\":12.99},{\"title\":\"C\",\"price\":5},{\"title\":\"D\",\"price\":22.99}],\"bicycle\":{\"color\":\"red\",\"price\":19.95}},\"expensive\":10}",
+   "path": "$.store.book[?@.price>20].title",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$.store.book[3].title",
+     "value": "\"D\""
+    }
+   ]
+  },
+  {
+   "name": "a filter with grouping",
+   "input": "{\"store\":{\"book\":[{\"title\":\"A\",\"price\":8.95,\"isbn\":\"1\"},{\"title\":\"B\",\"price\":12.99},{\"title\":\"C\",\"price\":5},{\"title\":\"D\",\"price\":22.99}],\"bicycle\":{\"color\":\"red\",\"price\":19.95}},\"expensive\":10}",
+   "path": "$.store.book[?((@.price < 6 || @.price > 20) && @.title != 'D')].title",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$.store.book[2].title",
+     "value": "\"C\""
+    }
+   ]
+  },
+  {
+   "name": "every member",
+   "input": "{\"store\":{\"book\":[{\"title\":\"A\",\"price\":8.95,\"isbn\":\"1\"},{\"title\":\"B\",\"price\":12.99},{\"title\":\"C\",\"price\":5},{\"title\":\"D\",\"price\":22.99}],\"bicycle\":{\"color\":\"red\",\"price\":19.95}},\"expensive\":10}",
+   "path": "$.store.*",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$.store.book",
+     "value": "[{\"title\":\"A\",\"price\":8.95,\"isbn\":\"1\"},{\"title\":\"B\",\"price\":12.99},{\"title\":\"C\",\"price\":5},{\"title\":\"D\",\"price\":22.99}]"
+    },
+    {
+     "path": "$.store.bicycle",
+     "value": "{\"color\":\"red\",\"price\":19.95}"
+    }
+   ]
+  },
+  {
+   "name": "several names",
+   "input": "{\"store\":{\"book\":[{\"title\":\"A\",\"price\":8.95,\"isbn\":\"1\"},{\"title\":\"B\",\"price\":12.99},{\"title\":\"C\",\"price\":5},{\"title\":\"D\",\"price\":22.99}],\"bicycle\":{\"color\":\"red\",\"price\":19.95}},\"expensive\":10}",
+   "path": "$.store['bicycle','book'][0]",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$.store.book[0]",
+     "value": "{\"title\":\"A\",\"price\":8.95,\"isbn\":\"1\"}"
+    }
+   ]
+  },
+  {
+   "name": "several names, listed",
+   "input": "{\"store\":{\"book\":[{\"title\":\"A\",\"price\":8.95,\"isbn\":\"1\"},{\"title\":\"B\",\"price\":12.99},{\"title\":\"C\",\"price\":5},{\"title\":\"D\",\"price\":22.99}],\"bicycle\":{\"color\":\"red\",\"price\":19.95}},\"expensive\":10}",
+   "path": "$.store['bicycle','expensive']",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$.store.bicycle",
+     "value": "{\"color\":\"red\",\"price\":19.95}"
+    }
+   ]
+  },
+  {
+   "name": "several indexes",
+   "input": "{\"store\":{\"book\":[{\"title\":\"A\",\"price\":8.95,\"isbn\":\"1\"},{\"title\":\"B\",\"price\":12.99},{\"title\":\"C\",\"price\":5},{\"title\":\"D\",\"price\":22.99}],\"bicycle\":{\"color\":\"red\",\"price\":19.95}},\"expensive\":10}",
+   "path": "$.store.book[0,2].title",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$.store.book[0].title",
+     "value": "\"A\""
+    },
+    {
+     "path": "$.store.book[2].title",
+     "value": "\"C\""
+    }
+   ]
+  },
+  {
+   "name": "nothing found",
+   "input": "{\"store\":{\"book\":[{\"title\":\"A\",\"price\":8.95,\"isbn\":\"1\"},{\"title\":\"B\",\"price\":12.99},{\"title\":\"C\",\"price\":5},{\"title\":\"D\",\"price\":22.99}],\"bicycle\":{\"color\":\"red\",\"price\":19.95}},\"expensive\":10}",
+   "path": "$.nope",
+   "indent": "",
+   "sort": false,
+   "matches": [],
+   "output": "[]"
+  },
+  {
+   "name": "an index out of range",
+   "input": "{\"store\":{\"book\":[{\"title\":\"A\",\"price\":8.95,\"isbn\":\"1\"},{\"title\":\"B\",\"price\":12.99},{\"title\":\"C\",\"price\":5},{\"title\":\"D\",\"price\":22.99}],\"bicycle\":{\"color\":\"red\",\"price\":19.95}},\"expensive\":10}",
+   "path": "$.store.book[10]",
+   "indent": "",
+   "sort": false,
+   "matches": []
+  },
+  {
+   "name": "a member of a number",
+   "input": "{\"store\":{\"book\":[{\"title\":\"A\",\"price\":8.95,\"isbn\":\"1\"},{\"title\":\"B\",\"price\":12.99},{\"title\":\"C\",\"price\":5},{\"title\":\"D\",\"price\":22.99}],\"bicycle\":{\"color\":\"red\",\"price\":19.95}},\"expensive\":10}",
+   "path": "$.expensive.x",
+   "indent": "",
+   "sort": false,
+   "matches": []
+  },
+  {
+   "name": "the whole document",
+   "input": "{\"a\":[1]}",
+   "path": "$",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$",
+     "value": "{\"a\":[1]}"
+    }
+   ]
+  },
+  {
+   "name": "white space inside brackets",
+   "input": "{\"store\":{\"book\":[{\"title\":\"A\",\"price\":8.95,\"isbn\":\"1\"},{\"title\":\"B\",\"price\":12.99},{\"title\":\"C\",\"price\":5},{\"title\":\"D\",\"price\":22.99}],\"bicycle\":{\"color\":\"red\",\"price\":19.95}},\"expensive\":10}",
+   "path": "$.store.book[ 0 ].title",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$.store.book[0].title",
+     "value": "\"A\""
+    }
+   ]
+  },
+  {
+   "name": "a key with a space",
+   "input": "{\"a b\":1,\"it's\":2,\"x\":{\"y-z\":3},\"\\u00e9\":4,\"1\":5}",
+   "path": "$['a b']",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$['a b']",
+     "value": "1"
+    }
+   ]
+  },
+  {
+   "name": "a key with a quote",
+   "input": "{\"a b\":1,\"it's\":2,\"x\":{\"y-z\":3},\"\\u00e9\":4,\"1\":5}",
+   "path": "$[\"it's\"]",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$['it\\'s']",
+     "value": "2"
+    }
+   ]
+  },
+  {
+   "name": "a key with a dash",
+   "input": "{\"a b\":1,\"it's\":2,\"x\":{\"y-z\":3},\"\\u00e9\":4,\"1\":5}",
+   "path": "$.x.y-z",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$.x['y-z']",
+     "value": "3"
+    }
+   ]
+  },
+  {
+   "name": "a key beyond ASCII",
+   "input": "{\"a b\":1,\"it's\":2,\"x\":{\"y-z\":3},\"\\u00e9\":4,\"1\":5}",
+   "path": "$.é",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$['é']",
+     "value": "4"
+    }
+   ]
+  },
+  {
+   "name": "a key that is a number",
+   "input": "{\"a b\":1,\"it's\":2,\"x\":{\"y-z\":3},\"\\u00e9\":4,\"1\":5}",
+   "path": "$.1",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$['1']",
+     "value": "5"
+    }
+   ]
+  },
+  {
+   "name": "an escape in a quoted name",
+   "input": "{\"a b\":1,\"it's\":2,\"x\":{\"y-z\":3},\"\\u00e9\":4,\"1\":5}",
+   "path": "$['\\u0061 b']",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$['a b']",
+     "value": "1"
+    }
+   ]
+  },
+  {
+   "name": "a filter on true",
+   "input": "[{\"ok\":true,\"n\":1},{\"ok\":false,\"n\":2},{\"ok\":true},{\"n\":null}]",
+   "path": "$[?(@.ok == true)]",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$[0]",
+     "value": "{\"ok\":true,\"n\":1}"
+    },
+    {
+     "path": "$[2]",
+     "value": "{\"ok\":true}"
+    }
+   ]
+  },
+  {
+   "name": "a filter on a number",
+   "input": "[{\"ok\":true,\"n\":1},{\"ok\":false,\"n\":2},{\"ok\":true},{\"n\":null}]",
+   "path": "$[?(@.n == 2)].ok",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$[1].ok",
+     "value": "false"
+    }
+   ]
+  },
+  {
+   "name": "a filter with not equal",
+   "input": "[{\"ok\":true,\"n\":1},{\"ok\":false,\"n\":2},{\"ok\":true},{\"n\":null}]",
+   "path": "$[?(@.n != 1)]",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$[1]",
+     "value": "{\"ok\":false,\"n\":2}"
+    },
+    {
+     "path": "$[2]",
+     "value": "{\"ok\":true}"
+    },
+    {
+     "path": "$[3]",
+     "value": "{\"n\":null}"
+    }
+   ]
+  },
+  {
+   "name": "a filter skips what is missing",
+   "input": "[{\"ok\":true,\"n\":1},{\"ok\":false,\"n\":2},{\"ok\":true},{\"n\":null}]",
+   "path": "$[?(@.n > 0)]",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$[0]",
+     "value": "{\"ok\":true,\"n\":1}"
+    },
+    {
+     "path": "$[1]",
+     "value": "{\"ok\":false,\"n\":2}"
+    }
+   ]
+  },
+  {
+   "name": "a filter on null",
+   "input": "[{\"ok\":true,\"n\":1},{\"ok\":false,\"n\":2},{\"ok\":true},{\"n\":null}]",
+   "path": "$[?(@.n == null)]",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$[3]",
+     "value": "{\"n\":null}"
+    }
+   ]
+  },
+  {
+   "name": "a filter on a literal on the left",
+   "input": "[{\"ok\":true,\"n\":1},{\"ok\":false,\"n\":2},{\"ok\":true},{\"n\":null}]",
+   "path": "$[?(2 == @.n)].ok",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$[1].ok",
+     "value": "false"
+    }
+   ]
+  },
+  {
+   "name": "a filter comparing two paths",
+   "input": "[{\"a\":1,\"b\":1},{\"a\":1,\"b\":2}]",
+   "path": "$[?(@.a == @.b)]",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$[0]",
+     "value": "{\"a\":1,\"b\":1}"
+    }
+   ]
+  },
+  {
+   "name": "numbers compare by value",
+   "input": "[{\"n\":1.0},{\"n\":1e0},{\"n\":2}]",
+   "path": "$[?(@.n == 1)]",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$[0]",
+     "value": "{\"n\":1.0}"
+    },
+    {
+     "path": "$[1]",
+     "value": "{\"n\":1e0}"
+    }
+   ]
+  },
+  {
+   "name": "strings compare by code point",
+   "input": "[{\"s\":\"B\"},{\"s\":\"a\"},{\"s\":\"é\"}]",
+   "path": "$[?(@.s < 'a')]",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$[0]",
+     "value": "{\"s\":\"B\"}"
+    }
+   ]
+  },
+  {
+   "name": "numbers and strings do not compare",
+   "input": "[{\"v\":\"1\"},{\"v\":1}]",
+   "path": "$[?(@.v < 2)]",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$[1]",
+     "value": "{\"v\":1}"
+    }
+   ]
+  },
+  {
+   "name": "a filter on a nested path",
+   "input": "[{\"a\":{\"b\":[5,6]}},{\"a\":{\"b\":[7]}}]",
+   "path": "$[?(@.a.b[1] == 6)]",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$[0]",
+     "value": "{\"a\":{\"b\":[5,6]}}"
+    }
+   ]
+  },
+  {
+   "name": "a filter on the members of an object",
+   "input": "{\"x\":{\"v\":1},\"y\":{\"v\":2}}",
+   "path": "$[?(@.v > 1)]",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$.y",
+     "value": "{\"v\":2}"
+    }
+   ]
+  },
+  {
+   "name": "a filter on @ itself",
+   "input": "[1,5,10]",
+   "path": "$[?(@ > 4)]",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$[1]",
+     "value": "5"
+    },
+    {
+     "path": "$[2]",
+     "value": "10"
+    }
+   ]
+  },
+  {
+   "name": "a slice with a start",
+   "input": "[0,1,2,3,4]",
+   "path": "$[1:3]",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$[1]",
+     "value": "1"
+    },
+    {
+     "path": "$[2]",
+     "value": "2"
+    }
+   ]
+  },
+  {
+   "name": "a slice up to an end",
+   "input": "[0,1,2,3,4]",
+   "path": "$[:2]",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$[0]",
+     "value": "0"
+    },
+    {
+     "path": "$[1]",
+     "value": "1"
+    }
+   ]
+  },
+  {
+   "name": "a slice from the end",
+   "input": "[0,1,2,3,4]",
+   "path": "$[-2:]",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$[3]",
+     "value": "3"
+    },
+    {
+     "path": "$[4]",
+     "value": "4"
+    }
+   ]
+  },
+  {
+   "name": "a backwards slice with a step",
+   "input": "[0,1,2,3,4]",
+   "path": "$[::-2]",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$[4]",
+     "value": "4"
+    },
+    {
+     "path": "$[2]",
+     "value": "2"
+    },
+    {
+     "path": "$[0]",
+     "value": "0"
+    }
+   ]
+  },
+  {
+   "name": "a backwards slice between bounds",
+   "input": "[0,1,2,3,4]",
+   "path": "$[3:0:-1]",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$[3]",
+     "value": "3"
+    },
+    {
+     "path": "$[2]",
+     "value": "2"
+    },
+    {
+     "path": "$[1]",
+     "value": "1"
+    }
+   ]
+  },
+  {
+   "name": "an empty slice",
+   "input": "[0,1,2,3,4]",
+   "path": "$[0:0]",
+   "indent": "",
+   "sort": false,
+   "matches": []
+  },
+  {
+   "name": "a slice with step zero",
+   "input": "[0,1,2,3,4]",
+   "path": "$[::0]",
+   "indent": "",
+   "sort": false,
+   "matches": []
+  },
+  {
+   "name": "a slice beyond the end",
+   "input": "[0,1,2,3,4]",
+   "path": "$[10:]",
+   "indent": "",
+   "sort": false,
+   "matches": []
+  },
+  {
+   "name": "a slice with wide bounds",
+   "input": "[0,1,2,3,4]",
+   "path": "$[-100:100]",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$[0]",
+     "value": "0"
+    },
+    {
+     "path": "$[1]",
+     "value": "1"
+    },
+    {
+     "path": "$[2]",
+     "value": "2"
+    },
+    {
+     "path": "$[3]",
+     "value": "3"
+    },
+    {
+     "path": "$[4]",
+     "value": "4"
+    }
+   ]
+  },
+  {
+   "name": "descent into nested arrays",
+   "input": "[[1,2],[3]]",
+   "path": "$..[0]",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$[0]",
+     "value": "[1,2]"
+    },
+    {
+     "path": "$[0][0]",
+     "value": "1"
+    },
+    {
+     "path": "$[1][0]",
+     "value": "3"
+    }
+   ]
+  },
+  {
+   "name": "descent with a wildcard",
+   "input": "{\"a\":[1],\"b\":2}",
+   "path": "$..*",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$.a",
+     "value": "[1]"
+    },
+    {
+     "path": "$.b",
+     "value": "2"
+    },
+    {
+     "path": "$.a[0]",
+     "value": "1"
+    }
+   ]
+  },
+  {
+   "name": "a document with repeated keys",
+   "input": "{\"a\":1,\"a\":2}",
+   "path": "$.a",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$.a",
+     "value": "1"
+    },
+    {
+     "path": "$.a",
+     "value": "2"
+    }
+   ]
+  },
+  {
+   "name": "the output is formatted",
+   "input": "{\"a\":{\"b\":1}}",
+   "path": "$.a",
+   "indent": "  ",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$.a",
+     "value": "{\n  \"b\": 1\n}"
+    }
+   ],
+   "output": "[\n  {\n    \"b\": 1\n  }\n]"
+  },
+  {
+   "name": "the output is sorted",
+   "input": "{\"a\":{\"d\":1,\"c\":2}}",
+   "path": "$.a",
+   "indent": "",
+   "sort": true,
+   "matches": [
+    {
+     "path": "$.a",
+     "value": "{\"c\":2,\"d\":1}"
+    }
+   ],
+   "output": "[{\"c\":2,\"d\":1}]"
+  },
+  {
+   "name": "the output keeps big numbers",
+   "input": "[12345678901234567890]",
+   "path": "$[0]",
+   "indent": "",
+   "sort": false,
+   "matches": [
+    {
+     "path": "$[0]",
+     "value": "12345678901234567890"
+    }
+   ]
+  },
+  {
+   "name": "a path without a dollar sign",
+   "input": "{\"a\":1}",
+   "path": "a.b",
+   "indent": "",
+   "sort": false,
+   "error": {
+    "message": "A path starts with \"$\"",
+    "offset": 0
+   }
+  },
+  {
+   "name": "an empty path",
+   "input": "{\"a\":1}",
+   "path": "",
+   "indent": "",
+   "sort": false,
+   "error": {
+    "message": "A path starts with \"$\"",
+    "offset": 0
+   }
+  },
+  {
+   "name": "a dot and nothing",
+   "input": "{\"a\":1}",
+   "path": "$.",
+   "indent": "",
+   "sort": false,
+   "error": {
+    "message": "Unexpected end of the path, expected a name",
+    "offset": 2
+   }
+  },
+  {
+   "name": "an unfinished bracket",
+   "input": "{\"a\":1}",
+   "path": "$[",
+   "indent": "",
+   "sort": false,
+   "error": {
+    "message": "Unexpected end of the path, expected a key in quotes, a number, a slice, \"*\" or \"?\"",
+    "offset": 2
+   }
+  },
+  {
+   "name": "an unclosed bracket",
+   "input": "{\"a\":1}",
+   "path": "$[1",
+   "indent": "",
+   "sort": false,
+   "error": {
+    "message": "Unexpected end of the path, expected \",\" or \"]\"",
+    "offset": 3
+   }
+  },
+  {
+   "name": "an unterminated name",
+   "input": "{\"a\":1}",
+   "path": "$['a",
+   "indent": "",
+   "sort": false,
+   "error": {
+    "message": "Unterminated string",
+    "offset": 2
+   }
+  },
+  {
+   "name": "text after a path",
+   "input": "{\"a\":1}",
+   "path": "$.a b",
+   "indent": "",
+   "sort": false,
+   "error": {
+    "message": "Unexpected \" \", expected \".\", \"[\" or the end of the path",
+    "offset": 3
+   }
+  },
+  {
+   "name": "an unknown operator",
+   "input": "{\"a\":1}",
+   "path": "$[?(@.a ~ 1)]",
+   "indent": "",
+   "sort": false,
+   "error": {
+    "message": "Unexpected \"~\", expected \")\"",
+    "offset": 8
+   }
+  },
+  {
+   "name": "a literal on its own in a test",
+   "input": "{\"a\":1}",
+   "path": "$[?(1)]",
+   "indent": "",
+   "sort": false,
+   "error": {
+    "message": "Unexpected \")\", expected a comparison such as ==, !=, <, <=, > or >=",
+    "offset": 5
+   }
+  },
+  {
+   "name": "a complex path in a test",
+   "input": "{\"a\":1}",
+   "path": "$[?(@..a)]",
+   "indent": "",
+   "sort": false,
+   "error": {
+    "message": "Only simple paths such as @.name or @['name'][0] work inside a test",
+    "offset": 5
+   }
+  },
+  {
+   "name": "too many colons",
+   "input": "{\"a\":1}",
+   "path": "$[1:2:3:4]",
+   "indent": "",
+   "sort": false,
+   "error": {
+    "message": "Unexpected \":\", expected \",\" or \"]\"",
+    "offset": 7
+   }
+  },
+  {
+   "name": "a huge number",
+   "input": "{\"a\":1}",
+   "path": "$[99999999999999999]",
+   "indent": "",
+   "sort": false,
+   "error": {
+    "message": "The number is too large",
+    "offset": 2
+   }
+  },
+  {
+   "name": "descent without a name",
+   "input": "{\"a\":1}",
+   "path": "$..",
+   "indent": "",
+   "sort": false,
+   "error": {
+    "message": "Unexpected end of the path, expected a name, \"*\" or \"[\"",
+    "offset": 3
+   }
+  },
+  {
+   "name": "a bad escape",
+   "input": "{\"a\":1}",
+   "path": "$['a\\q']",
+   "indent": "",
+   "sort": false,
+   "error": {
+    "message": "Invalid escape: a backslash followed by \"q\"",
+    "offset": 4
+   }
+  },
+  {
+   "name": "a bad unicode escape",
+   "input": "{\"a\":1}",
+   "path": "$['\\u12g4']",
+   "indent": "",
+   "sort": false,
+   "error": {
+    "message": "Invalid \\u escape, expected 4 hexadecimal digits",
+    "offset": 7
+   }
+  },
+  {
+   "name": "an unfinished test",
+   "input": "{\"a\":1}",
+   "path": "$[?(@.a ==",
+   "indent": "",
+   "sort": false,
+   "error": {
+    "message": "Unexpected end of the path, expected \"@\", a number, a string, true, false or null",
+    "offset": 10
+   }
+  },
+  {
+   "name": "a document that is not JSON",
+   "input": "{",
+   "path": "$",
+   "indent": "",
+   "sort": false,
+   "syntaxError": {
+    "message": "Unexpected end of input, expected a string key or \"}\"",
+    "line": 1,
+    "column": 2,
+    "offset": 1
+   }
+  }
+ ]
+}

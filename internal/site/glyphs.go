@@ -22,6 +22,8 @@ var toolGlyphs = map[string]glyphPath{
 	"encryption-decryption": {"M5 11h14v9.5H5zM8 11V7.5a4 4 0 0 1 8 0V11M12 14.5v2.5"},
 	// A picture frame with a horizon and a sun.
 	"image-compressor": {"M3.5 5h17v14h-17zM3.5 15.5l5-5 5 5 2.5-2.5 4.5 4.5M15.5 7.75a1.25 1.25 0 1 0 0 2.5 1.25 1.25 0 0 0 0-2.5z"},
+	// Curly braces, as around an object.
+	"json-formatter": {"M8.5 4.5C6 4.5 5.5 5.5 5.5 7.5v2.25c0 1.1-.7 2.25-2.25 2.25 1.55 0 2.25 1.15 2.25 2.25v2.25c0 2 .5 3 3 3M15.5 4.5c2.5 0 3 1 3 3v2.25c0 1.1.7 2.25 2.25 2.25-1.55 0-2.25 1.15-2.25 2.25v2.25c0 2-.5 3-3 3"},
 	// An eye, struck through.
 	"metadata-scrubber": {"M2.5 12S6 6.5 12 6.5s9.5 5.5 9.5 5.5-3.5 5.5-9.5 5.5S2.5 12 2.5 12zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM4.5 19.5l15-15"},
 	// A masked field: three asterisks on a line.
