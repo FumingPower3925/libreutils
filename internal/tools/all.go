@@ -10,6 +10,7 @@ import (
 	"github.com/FumingPower3925/libreutils/internal/registry"
 	archivemanager "github.com/FumingPower3925/libreutils/internal/tools/archive-manager"
 	checksumgenerator "github.com/FumingPower3925/libreutils/internal/tools/checksum-generator"
+	diffchecker "github.com/FumingPower3925/libreutils/internal/tools/diff-checker"
 	encryptiondecryption "github.com/FumingPower3925/libreutils/internal/tools/encryption-decryption"
 	imagecompressor "github.com/FumingPower3925/libreutils/internal/tools/image-compressor"
 	metadatascrubber "github.com/FumingPower3925/libreutils/internal/tools/metadata-scrubber"
@@ -21,6 +22,7 @@ import (
 var All = []registry.Tool{
 	archivemanager.Tool,
 	checksumgenerator.Tool,
+	diffchecker.Tool,
 	encryptiondecryption.Tool,
 	imagecompressor.Tool,
 	metadatascrubber.Tool,

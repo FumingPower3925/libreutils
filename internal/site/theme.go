@@ -44,6 +44,10 @@ var colorTokens = []colorToken{
 	{"warn-text", "#7d4207", "#efc066"},
 	{"error-bg", "#f8e4e0", "#2f1614"},
 	{"error-text", "#a0241b", "#ff9d90"},
+	// Intra-line diff highlight washes: distinct from line backgrounds while
+	// preserving full body-text contrast in both themes.
+	{"diff-add-mark", "#bce0c2", "#1e462d"},
+	{"diff-del-mark", "#f0bfb7", "#572320"},
 	// Transparent overlays: the update notice's shadow and modal dialog backdrop.
 	{"shadow", "#1415171a", "#00000080"},
 	{"backdrop", "#14151773", "#000000b8"},
@@ -61,6 +65,8 @@ var textPairs = [][2]string{
 	{"link", "bg"}, {"link", "canvas"}, {"link", "bg-subtle"}, {"link", "bg-card"}, {"link", "bg-hover"}, {"link", "accent-bg"},
 	{"on-primary", "primary"}, {"on-primary", "primary-hover"},
 	{"text", "ok-bg"}, {"text-muted", "ok-bg"}, {"warn-text", "ok-bg"}, {"ok-text", "ok-bg"}, {"warn-text", "warn-bg"}, {"error-text", "error-bg"},
+	{"text", "error-bg"}, {"text-muted", "error-bg"},
+	{"text", "diff-add-mark"}, {"text", "diff-del-mark"},
 	{"ok-text", "bg-card"}, {"warn-text", "bg-card"}, {"error-text", "bg-card"},
 }
 

@@ -34,6 +34,7 @@ import (
 	"golang.org/x/image/tiff"
 
 	"github.com/FumingPower3925/libreutils/pkg/tools/archive"
+	"github.com/FumingPower3925/libreutils/pkg/tools/diffcheck"
 	"github.com/FumingPower3925/libreutils/pkg/tools/envelope"
 	envelopev2 "github.com/FumingPower3925/libreutils/pkg/tools/envelope/v2"
 	"github.com/FumingPower3925/libreutils/pkg/tools/imagecompress"
@@ -2237,5 +2238,159 @@ func TestModulesRecover(t *testing.T) {
 	}
 	if got.Digest != "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" {
 		t.Errorf("the last module computes sha256(abc) = %s", got.Digest)
+	}
+}
+
+func TestDiffChecker(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/diff-checker/")
+
+	// Record clipboard writes in headless Chromium.
+	p.run(nil, `() => {
+		window.__copied = [];
+		Object.defineProperty(navigator, 'clipboard', {
+			value: { writeText: async (text) => { window.__copied.push(text); } },
+			configurable: true,
+		});
+	}`)
+
+	// Initial empty state.
+	if got := p.text("#dc-summary"); got != "Waiting for input" {
+		t.Errorf("initial summary = %q, want Waiting for input", got)
+	}
+	var exportDisabled bool
+	p.run(&exportDisabled, `() => document.getElementById('dc-copy-patch').disabled && document.getElementById('dc-download-patch').disabled`)
+	if !exportDisabled {
+		t.Error("export buttons should be disabled when empty")
+	}
+
+	// Load sample and verify side-by-side rendering, stats, and intra-line highlights.
+	p.click("#dc-sample")
+	origSample := p.value("#dc-original")
+	modSample := p.value("#dc-modified")
+	wantSample := diffcheck.Compare(origSample, modSample, diffcheck.Options{})
+
+	var splitState struct {
+		HasSplit bool   `json:"hasSplit"`
+		AddStat  string `json:"addStat"`
+		DelStat  string `json:"delStat"`
+		EqStat   string `json:"eqStat"`
+		DelMarks int    `json:"delMarks"`
+		AddMarks int    `json:"addMarks"`
+	}
+	p.run(&splitState, `() => ({
+		hasSplit: Boolean(document.querySelector('#dc-output table.diff-split')),
+		addStat: document.querySelector('#dc-summary .diff-stat-add')?.textContent ?? '',
+		delStat: document.querySelector('#dc-summary .diff-stat-del')?.textContent ?? '',
+		eqStat: document.querySelector('#dc-summary .diff-stat-eq')?.textContent ?? '',
+		delMarks: document.querySelectorAll('#dc-output mark.diff-mark-del').length,
+		addMarks: document.querySelectorAll('#dc-output mark.diff-mark-add').length,
+	})`)
+	if !splitState.HasSplit {
+		t.Fatal("expected side-by-side table after loading sample")
+	}
+	if splitState.AddStat != fmt.Sprintf("+%d added", wantSample.Stats.Added) ||
+		splitState.DelStat != fmt.Sprintf("-%d removed", wantSample.Stats.Removed) ||
+		splitState.EqStat != fmt.Sprintf("%d unchanged", wantSample.Stats.Unchanged) {
+		t.Errorf("summary mismatch: got %+v, want +%d/-%d/%d", splitState, wantSample.Stats.Added, wantSample.Stats.Removed, wantSample.Stats.Unchanged)
+	}
+	if splitState.DelMarks == 0 || splitState.AddMarks == 0 {
+		t.Errorf("expected intra-line highlight marks, got del=%d add=%d", splitState.DelMarks, splitState.AddMarks)
+	}
+
+	// Copy unified diff and verify exact match with Go engine.
+	wantSamplePatch := diffcheck.FormatUnifiedPatch(origSample, modSample, "config.old.yaml", "config.new.yaml", diffcheck.Options{})
+	p.click("#dc-copy-patch")
+	var copied []string
+	p.run(&copied, `() => window.__copied`)
+	if len(copied) != 1 || copied[0] != wantSamplePatch {
+		t.Errorf("copied patch mismatch:\n got: %q\nwant: %q", copied, wantSamplePatch)
+	}
+
+	// Download .patch and verify filename and exact content.
+	patchName, patchData := p.download(func() { p.click("#dc-download-patch") })
+	if patchName != "changes.patch" || string(patchData) != wantSamplePatch {
+		t.Errorf("downloaded patch = %q (%d bytes), want changes.patch (%d bytes)", patchName, len(patchData), len(wantSamplePatch))
+	}
+
+	// Switch to Unified view.
+	p.click("#dc-view-unified")
+	var unifiedState struct {
+		HasUnified bool `json:"hasUnified"`
+		Signs      int  `json:"signs"`
+		Marks      int  `json:"marks"`
+	}
+	p.run(&unifiedState, `() => ({
+		hasUnified: Boolean(document.querySelector('#dc-output table.diff-unified')),
+		signs: document.querySelectorAll('#dc-output td.diff-sign').length,
+		marks: document.querySelectorAll('#dc-output mark.diff-mark-add, #dc-output mark.diff-mark-del').length,
+	})`)
+	if !unifiedState.HasUnified || unifiedState.Signs == 0 || unifiedState.Marks == 0 {
+		t.Errorf("unified view incomplete: %+v", unifiedState)
+	}
+
+	// Collapse unchanged context (uncheck Show unchanged lines) and expand via button.
+	p.click("#dc-show-unchanged")
+	var hasExpandBtn bool
+	p.run(&hasExpandBtn, `() => Boolean(document.querySelector('#dc-output .diff-expand-btn'))`)
+	if !hasExpandBtn {
+		t.Fatal("expected collapsed unchanged hunk button when Show unchanged lines is unchecked")
+	}
+	p.click("#dc-output .diff-expand-btn")
+	p.run(&hasExpandBtn, `() => Boolean(document.querySelector('#dc-output .diff-expand-btn'))`)
+	if hasExpandBtn {
+		t.Error("expected collapsed hunk to expand after clicking expand button")
+	}
+	p.click("#dc-show-unchanged")
+
+	// Swap inputs and verify added/removed counts swap cleanly.
+	p.click("#dc-swap")
+	if p.value("#dc-original") != modSample || p.value("#dc-modified") != origSample {
+		t.Error("swap did not exchange original and modified textareas")
+	}
+	var swappedAdd, swappedDel string
+	p.run(&swappedAdd, `() => document.querySelector('#dc-summary .diff-stat-add')?.textContent ?? ''`)
+	p.run(&swappedDel, `() => document.querySelector('#dc-summary .diff-stat-del')?.textContent ?? ''`)
+	if swappedAdd != fmt.Sprintf("+%d added", wantSample.Stats.Removed) || swappedDel != fmt.Sprintf("-%d removed", wantSample.Stats.Added) {
+		t.Errorf("after swap, counts = (%q, %q), want (+%d, -%d)", swappedAdd, swappedDel, wantSample.Stats.Removed, wantSample.Stats.Added)
+	}
+
+	// Ignore whitespace & Ignore case toggles.
+	p.click("#dc-view-split")
+	p.fill("#dc-original", "  Hello   World  \nAlpha Beta\n")
+	p.fill("#dc-modified", "hello world\nalpha beta\n")
+	if got := p.text("#dc-summary"); strings.Contains(got, "Identical") {
+		t.Errorf("strict compare should not be identical: %q", got)
+	}
+	p.click("#dc-ignore-ws")
+	p.click("#dc-ignore-case")
+	if got := p.text("#dc-summary"); !strings.Contains(got, "Identical") {
+		t.Errorf("with ignore whitespace + case, expected Identical summary, got %q", got)
+	}
+	p.run(&exportDisabled, `() => document.getElementById('dc-copy-patch').disabled && document.getElementById('dc-download-patch').disabled`)
+	if !exportDisabled {
+		t.Error("export buttons should be disabled when inputs are identical")
+	}
+	p.click("#dc-ignore-ws")
+	p.click("#dc-ignore-case")
+
+	// File picker upload on both sides updates filenames in unified patch.
+	oldFile := tempFile(t, "before.txt", []byte("one\ntwo\nthree\n"))
+	newFile := tempFile(t, "after.txt", []byte("one\nTWO\nthree\nfour\n"))
+	p.choose("#dc-original-load", oldFile)
+	p.wait("original file loaded", `() => document.getElementById('dc-original-file-tag').textContent === 'before.txt'`)
+	p.choose("#dc-modified-load", newFile)
+	p.wait("modified file loaded", `() => document.getElementById('dc-modified-file-tag').textContent === 'after.txt'`)
+	p.click("#dc-copy-patch")
+	p.run(&copied, `() => window.__copied`)
+	wantFilePatch := diffcheck.FormatUnifiedPatch("one\ntwo\nthree\n", "one\nTWO\nthree\nfour\n", "before.txt", "after.txt", diffcheck.Options{})
+	if len(copied) != 2 || copied[1] != wantFilePatch {
+		t.Errorf("file-loaded patch mismatch:\n got: %q\nwant: %q", copied[len(copied)-1], wantFilePatch)
+	}
+
+	// Clear resets everything.
+	p.click("#dc-clear")
+	if p.value("#dc-original") != "" || p.value("#dc-modified") != "" || p.text("#dc-summary") != "Waiting for input" {
+		t.Errorf("clear did not reset tool: orig=%q mod=%q summary=%q", p.value("#dc-original"), p.value("#dc-modified"), p.text("#dc-summary"))
 	}
 }
