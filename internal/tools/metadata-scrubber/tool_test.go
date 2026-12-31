@@ -29,7 +29,7 @@ func TestPage(t *testing.T) {
 	html := buf.String()
 	for _, want := range []string{
 		`id="ms-drop"`, `multiple`, `id="ms-results"`, `id="ms-summary-panel"`,
-		`id="ms-inspector"`, `id="ms-download-all"`, "HEIC, AVIF", "DOCX, XLSX, PPTX", "MKV, WebM", "FLAC, OGG",
+		`id="ms-inspector"`, `id="ms-download-all"`, `id="ms-single"`, `<dialog`, `id="ms-dialog"`, `id="ms-inspector-close"`, "HEIC, AVIF", "DOCX, XLSX, PPTX", "MKV, WebM", "FLAC, OGG",
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("the page lacks %s", want)
