@@ -462,6 +462,14 @@ func TestTinyGoHelpers(t *testing.T) {
 			_, _ = w.Write(goodData)
 		case "/badpath.tar.gz":
 			_, _ = w.Write(badPathData)
+		case "/flaky.tar.gz":
+			http.Error(w, "bad gateway", http.StatusBadGateway)
+		case "/assets/12345":
+			if r.Header.Get("Accept") != "application/octet-stream" {
+				http.Error(w, "missing octet-stream accept header", http.StatusBadRequest)
+				return
+			}
+			_, _ = w.Write(goodData)
 		default:
 			http.NotFound(w, r)
 		}
@@ -470,16 +478,25 @@ func TestTinyGoHelpers(t *testing.T) {
 
 	// Valid download + SHA-256 verification + extraction.
 	installDir := filepath.Join(t.TempDir(), "tinygo-0.45.0")
-	if err := downloadTinyGo(t.Context(), srv.URL, tinyGoArchive{filename: "good.tar.gz", sha256: goodDigest}, installDir, io.Discard); err != nil {
+	if err := downloadTinyGo(t.Context(), srv.URL, "", tinyGoArchive{filename: "good.tar.gz", sha256: goodDigest}, installDir, io.Discard); err != nil {
 		t.Fatalf("downloadTinyGo valid: %v", err)
 	}
 	if data, err := os.ReadFile(filepath.Join(installDir, "targets", "wasm_exec.js")); err != nil || string(data) != "// tinygo\n" {
 		t.Errorf("extracted wasm_exec.js = %q, %v", data, err)
 	}
 
+	// Primary 502 falls back to the Releases API asset endpoint and still verifies SHA-256.
+	fallbackDir := filepath.Join(t.TempDir(), "tinygo-fallback")
+	if err := downloadTinyGo(t.Context(), srv.URL, srv.URL+"/assets", tinyGoArchive{filename: "flaky.tar.gz", assetID: "12345", sha256: goodDigest}, fallbackDir, io.Discard); err != nil {
+		t.Fatalf("downloadTinyGo fallback: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(fallbackDir, "targets", "wasm_exec.js")); err != nil || string(data) != "// tinygo\n" {
+		t.Errorf("fallback wasm_exec.js = %q, %v", data, err)
+	}
+
 	// Wrong SHA-256 must fail before extraction.
 	mismatchDir := filepath.Join(t.TempDir(), "mismatch")
-	if err := downloadTinyGo(t.Context(), srv.URL, tinyGoArchive{filename: "good.tar.gz", sha256: strings.Repeat("0", 64)}, mismatchDir, io.Discard); err == nil || !strings.Contains(err.Error(), "SHA-256 mismatch") {
+	if err := downloadTinyGo(t.Context(), srv.URL, "", tinyGoArchive{filename: "good.tar.gz", sha256: strings.Repeat("0", 64)}, mismatchDir, io.Discard); err == nil || !strings.Contains(err.Error(), "SHA-256 mismatch") {
 		t.Errorf("downloadTinyGo mismatch = %v, want SHA-256 mismatch", err)
 	}
 	if _, err := os.Stat(mismatchDir); err == nil {
@@ -488,7 +505,7 @@ func TestTinyGoHelpers(t *testing.T) {
 
 	// Path traversal in tar must fail.
 	traversalDir := filepath.Join(t.TempDir(), "traversal")
-	if err := downloadTinyGo(t.Context(), srv.URL, tinyGoArchive{filename: "badpath.tar.gz", sha256: badPathDigest}, traversalDir, io.Discard); err == nil || !strings.Contains(err.Error(), "unsafe archive path") {
+	if err := downloadTinyGo(t.Context(), srv.URL, "", tinyGoArchive{filename: "badpath.tar.gz", sha256: badPathDigest}, traversalDir, io.Discard); err == nil || !strings.Contains(err.Error(), "unsafe archive path") {
 		t.Errorf("downloadTinyGo traversal = %v, want unsafe archive path", err)
 	}
 }
@@ -539,6 +556,8 @@ func TestCommandLine(t *testing.T) {
 		{name: "stray argument", args: []string{"dist"}, wantStatus: 2, wantStderr: `unexpected argument "dist"`},
 		{name: "no output", args: []string{"-out", ""}, wantStatus: 2, wantStderr: "-out must name a directory"},
 		{name: "nothing to do", args: []string{"-no-build"}, wantStatus: 2, wantStderr: "-no-build leaves nothing to do"},
+		{name: "ensure-tinygo with serve", args: []string{"-ensure-tinygo", "-serve", "127.0.0.1:0"}, wantStatus: 2, wantStderr: "-ensure-tinygo cannot be combined"},
+		{name: "ensure-tinygo with no-build", args: []string{"-ensure-tinygo", "-no-build"}, wantStatus: 2, wantStderr: "-ensure-tinygo cannot be combined"},
 		{name: "serving a directory that is not there", args: []string{"-no-build", "-serve", "127.0.0.1:0", "-out", filepath.Join(t.TempDir(), "missing")}, wantStatus: 1, wantStderr: "build: "},
 		{name: "an output that must not be replaced", args: []string{"-out", "."}, wantStatus: 1, wantStderr: "cannot be the output directory"},
 		{name: "an output that must not be replaced, forced", args: []string{"-out", ".", "-force"}, wantStatus: 1, wantStderr: "cannot be the output directory"},
@@ -559,7 +578,7 @@ func TestCommandLine(t *testing.T) {
 	// The flags the documentation promises.
 	var stderr bytes.Buffer
 	run(t.Context(), []string{"-h"}, io.Discard, &stderr)
-	for _, flag := range []string{"-out", "-serve", "-no-build", "-site-url", "-force"} {
+	for _, flag := range []string{"-out", "-serve", "-no-build", "-site-url", "-force", "-ensure-tinygo"} {
 		if !strings.Contains(stderr.String(), "  "+flag+" ") && !strings.Contains(stderr.String(), "  "+flag+"\n") {
 			t.Errorf("the usage does not describe %s:\n%s", flag, stderr.String())
 		}

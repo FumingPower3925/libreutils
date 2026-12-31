@@ -158,7 +158,7 @@ func (gen *generator) aboutPage() page {
 			),
 			h.Section(h.Class("panel"),
 				h.H2(g.Text("How it works")),
-				h.P(g.Text("The site is a set of plain HTML pages, generated ahead of time by a Go program. Each tool loads only its own small script. Where the work is heavy, it is done by Go code compiled to WebAssembly, which runs in a background worker so the page stays responsive, and which is only downloaded when you first use that tool. Here is what each tool runs on:")),
+				h.P(g.Text("The site is a set of plain HTML pages, generated ahead of time by a Go program. Each tool loads only its own small script. Where the work is heavy, it is done by Go code compiled to WebAssembly (using TinyGo v0.45.0 for crypto-hash and metadata-scrubber, and standard Go 1.27.5 for archive-manager), which runs in a background worker so the page stays responsive, and which is only downloaded when you first use that tool. Here is what each tool runs on:")),
 				h.Div(h.Class("table-wrap"),
 					h.Table(h.Class("data-table"),
 						h.Caption(h.Class("sr-only"), g.Text("What each tool runs on")),

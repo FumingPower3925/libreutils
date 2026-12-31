@@ -44,30 +44,38 @@ const (
 // Pages.
 const tinyGoVersion = "0.45.0"
 
-const tinyGoReleaseBaseURL = "https://github.com/tinygo-org/tinygo/releases/download/v" + tinyGoVersion
+const (
+	tinyGoReleaseBaseURL  = "https://github.com/tinygo-org/tinygo/releases/download/v" + tinyGoVersion
+	tinyGoAssetAPIBaseURL = "https://api.github.com/repos/tinygo-org/tinygo/releases/assets"
+)
 
 // tinyGoArchive describes one official TinyGo release archive and its exact
 // SHA-256 digest from the GitHub v0.45.0 release.
 type tinyGoArchive struct {
 	filename string
+	assetID  string
 	sha256   string
 }
 
 var tinyGoReleases = map[string]tinyGoArchive{
 	"linux/amd64": {
 		filename: "tinygo" + tinyGoVersion + ".linux-amd64.tar.gz",
+		assetID:  "819226610",
 		sha256:   "a8557e525b8b125b02ca52b6ece5ec3bd9bda8e6d9a04321a3b3a9c5c82bc8a8",
 	},
 	"linux/arm64": {
 		filename: "tinygo" + tinyGoVersion + ".linux-arm64.tar.gz",
+		assetID:  "819226606",
 		sha256:   "20884c786bd891a6dc7f195d9fd71ddf2a9554039a039d9d5b986667cfb81576",
 	},
 	"darwin/amd64": {
 		filename: "tinygo" + tinyGoVersion + ".darwin-amd64.tar.gz",
+		assetID:  "819226608",
 		sha256:   "75b73c69374a6a71b2e21dedd5d244bb3a8c2fd680c3df2fa5c2576319501979",
 	},
 	"darwin/arm64": {
 		filename: "tinygo" + tinyGoVersion + ".darwin-arm64.tar.gz",
+		assetID:  "819226609",
 		sha256:   "3feb25a3f5c0a9f95351724bd587611ff80fba29a6e26100d777ff8fe5c513a7",
 	},
 }
@@ -225,7 +233,7 @@ func findOrDownloadTinyGo(ctx context.Context, stdout io.Writer) (binary, wasmEx
 		return "", "", fmt.Errorf("TinyGo %s is not on PATH and no official release tarball is configured for %s; install TinyGo %s manually",
 			tinyGoVersion, platform, tinyGoVersion)
 	}
-	if err := downloadTinyGo(ctx, tinyGoReleaseBaseURL, archive, installDir, stdout); err != nil {
+	if err := downloadTinyGo(ctx, tinyGoReleaseBaseURL, tinyGoAssetAPIBaseURL, archive, installDir, stdout); err != nil {
 		return "", "", err
 	}
 	execScript, ok := probeTinyGo(ctx, cachedBin)
@@ -240,30 +248,23 @@ const (
 	maxTarTotalSize = 2 << 30   // 2 GiB total extracted bytes
 )
 
-// downloadTinyGo fetches archive from baseURL, verifies its SHA-256 digest
-// before extracting, and installs it atomically into installDir.
-func downloadTinyGo(ctx context.Context, baseURL string, archive tinyGoArchive, installDir string, stdout io.Writer) error {
+// downloadTinyGo fetches archive from baseURL (falling back on 5xx to the
+// official GitHub Releases API asset endpoint when assetAPIBaseURL and
+// archive.assetID are set), verifies its SHA-256 digest before extracting, and
+// installs it atomically into installDir.
+func downloadTinyGo(ctx context.Context, baseURL, assetAPIBaseURL string, archive tinyGoArchive, installDir string, stdout io.Writer) error {
 	parent := filepath.Dir(installDir)
 	if err := os.MkdirAll(parent, 0o750); err != nil {
 		return fmt.Errorf("creating TinyGo cache directory: %w", err)
 	}
 
-	url := strings.TrimRight(baseURL, "/") + "/" + archive.filename
 	fmt.Fprintf(stdout, "Downloading TinyGo %s (%s)...\n", tinyGoVersion, archive.filename)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
+	resp, usedURL, err := fetchTinyGoArchive(ctx, baseURL, assetAPIBaseURL, archive)
 	if err != nil {
-		return fmt.Errorf("building TinyGo download request: %w", err)
-	}
-	client := &http.Client{Timeout: 5 * time.Minute}
-	resp, err := client.Do(req)
-	if err != nil {
-		return fmt.Errorf("downloading %s: %w", url, err)
+		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("downloading %s: unexpected HTTP %d", url, resp.StatusCode)
-	}
 
 	tarball, err := os.CreateTemp(parent, "tinygo-download-*.tar.gz")
 	if err != nil {
@@ -275,7 +276,7 @@ func downloadTinyGo(ctx context.Context, baseURL string, archive tinyGoArchive, 
 	hasher := sha256.New()
 	if _, err := io.Copy(io.MultiWriter(tarball, hasher), io.LimitReader(resp.Body, maxTarFileSize)); err != nil {
 		_ = tarball.Close()
-		return fmt.Errorf("saving %s: %w", url, err)
+		return fmt.Errorf("saving %s: %w", usedURL, err)
 	}
 	if err := tarball.Close(); err != nil {
 		return fmt.Errorf("closing temporary tarball: %w", err)
@@ -316,6 +317,45 @@ func downloadTinyGo(ctx context.Context, baseURL string, archive tinyGoArchive, 
 	}
 	cleaned = true
 	return nil
+}
+
+func fetchTinyGoArchive(ctx context.Context, baseURL, assetAPIBaseURL string, archive tinyGoArchive) (*http.Response, string, error) {
+	client := &http.Client{Timeout: 5 * time.Minute}
+	primaryURL := strings.TrimRight(baseURL, "/") + "/" + archive.filename
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, primaryURL, http.NoBody)
+	if err != nil {
+		return nil, "", fmt.Errorf("building TinyGo download request: %w", err)
+	}
+	resp, err := client.Do(req)
+	if err == nil && resp.StatusCode == http.StatusOK {
+		return resp, primaryURL, nil
+	}
+	primaryStatus := 0
+	if resp != nil {
+		primaryStatus = resp.StatusCode
+		_ = resp.Body.Close()
+	}
+
+	// Retry via the official GitHub Releases API asset endpoint when the
+	// direct release URL fails with a 5xx response.
+	if (err != nil || primaryStatus >= 500) && assetAPIBaseURL != "" && archive.assetID != "" {
+		apiURL := strings.TrimRight(assetAPIBaseURL, "/") + "/" + archive.assetID
+		apiReq, apiReqErr := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, http.NoBody)
+		if apiReqErr == nil {
+			apiReq.Header.Set("Accept", "application/octet-stream")
+			apiResp, apiErr := client.Do(apiReq)
+			if apiErr == nil && apiResp.StatusCode == http.StatusOK {
+				return apiResp, apiURL, nil
+			}
+			if apiResp != nil {
+				_ = apiResp.Body.Close()
+			}
+		}
+	}
+	if err != nil {
+		return nil, "", fmt.Errorf("downloading %s: %w", primaryURL, err)
+	}
+	return nil, "", fmt.Errorf("downloading %s: unexpected HTTP %d", primaryURL, primaryStatus)
 }
 
 // extractTarGz unpacks a .tar.gz archive into dst, stripping the leading

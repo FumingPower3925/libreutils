@@ -79,6 +79,7 @@ go tool -modfile=magefiles/go.mod mage check
 | `-no-build` | With `-serve`: serve the directory as it is. |
 | `-site-url https://libreutils.org` | Public address of the site, for canonical links and the sitemap. |
 | `-force` | Replace the output directory even if this tool did not make it. |
+| `-ensure-tinygo` | Ensure TinyGo v0.45.0 is available (downloading and SHA-256-verifying it if needed), print its binary path, and exit. |
 
 ## Deploying
 

@@ -44,8 +44,9 @@ jobs:
           path: |
             ~/.cache/libreutils/tinygo-0.45.0
             ~/.cache/tinygo
-          key: tinygo-0.45.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod') }}
+          key: tinygo-0.45.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod') }}-go
           restore-keys: |
+            tinygo-0.45.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod') }}-
             tinygo-0.45.0-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Formatting
@@ -112,7 +113,11 @@ jobs:
 
       - name: Tests as WebAssembly (TinyGo)
         run: |
-          TINYGO_BIN="$(command -v tinygo || echo "$HOME/.cache/libreutils/tinygo-0.45.0/bin/tinygo")"
+          TINYGO_BIN="$(go run ./cmd/build -ensure-tinygo)"
+          if [ -z "$TINYGO_BIN" ] || [ ! -x "$TINYGO_BIN" ]; then
+            echo "TinyGo binary not found or not executable: $TINYGO_BIN"
+            exit 1
+          fi
           "$TINYGO_BIN" test -target=wasm ./internal/wasmrt/
 
       - name: Fuzzing, briefly
@@ -142,8 +147,9 @@ jobs:
           path: |
             ~/.cache/libreutils/tinygo-0.45.0
             ~/.cache/tinygo
-          key: tinygo-0.45.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod') }}
+          key: tinygo-0.45.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod') }}-build
           restore-keys: |
+            tinygo-0.45.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod') }}-
             tinygo-0.45.0-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Build

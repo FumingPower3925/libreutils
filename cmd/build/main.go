@@ -36,11 +36,12 @@ import (
 
 // options is what the command line asks for.
 type options struct {
-	out     string
-	serve   string
-	noBuild bool
-	siteURL string
-	force   bool
+	out          string
+	serve        string
+	noBuild      bool
+	siteURL      string
+	force        bool
+	ensureTinyGo bool
 }
 
 // check reports what is wrong with the command line, if anything.
@@ -48,7 +49,9 @@ func (o options) check(rest []string) error {
 	switch {
 	case len(rest) > 0:
 		return fmt.Errorf("unexpected argument %q", rest[0])
-	case o.out == "":
+	case o.ensureTinyGo && (o.serve != "" || o.noBuild):
+		return errors.New("-ensure-tinygo cannot be combined with -serve or -no-build")
+	case !o.ensureTinyGo && o.out == "":
 		return errors.New("-out must name a directory")
 	case o.noBuild && o.serve == "":
 		return errors.New("-no-build leaves nothing to do without -serve")
@@ -79,6 +82,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	flags.BoolVar(&opts.noBuild, "no-build", false, "with -serve: serve the directory as it is, without building")
 	flags.StringVar(&opts.siteURL, "site-url", site.DefaultURL, "public `URL` of the site, for canonical links and the sitemap")
 	flags.BoolVar(&opts.force, "force", false, "replace the output directory even if this tool did not make it")
+	flags.BoolVar(&opts.ensureTinyGo, "ensure-tinygo", false, "ensure TinyGo "+tinyGoVersion+" is available, print its binary path, and exit")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -89,6 +93,19 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "build: %v\n", err)
 		flags.Usage()
 		return 2
+	}
+
+	if opts.ensureTinyGo {
+		bin, _, err := findOrDownloadTinyGo(ctx, stderr)
+		if err != nil {
+			if ctx.Err() != nil {
+				err = errors.New("interrupted")
+			}
+			fmt.Fprintf(stderr, "build: %v\n", err)
+			return 1
+		}
+		fmt.Fprintln(stdout, bin)
+		return 0
 	}
 
 	if !opts.noBuild {

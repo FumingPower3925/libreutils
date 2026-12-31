@@ -57,37 +57,30 @@ func TestWasm() error {
 }
 
 // TestTinyGo runs the internal/wasmrt tests compiled with TinyGo 0.45.0.
+// When TINYGO is unset, cmd/build -ensure-tinygo locates or downloads and
+// verifies TinyGo 0.45.0 as the single source of truth.
 func TestTinyGo() error {
-	bin, err := findTinyGo()
+	bin, err := ensureTinyGo()
 	if err != nil {
 		return err
 	}
 	return runRoot(bin, "test", "-target=wasm", "./internal/wasmrt/")
 }
 
-func findTinyGo() (string, error) {
-	const wantVersion = "0.45.0"
-	if envBin := os.Getenv("TINYGO"); envBin != "" {
-		return envBin, nil
-	}
-	hasVersion := func(bin string) bool {
-		out, err := exec.CommandContext(context.Background(), bin, "version").Output()
+func ensureTinyGo() (string, error) {
+	bin := os.Getenv("TINYGO")
+	if bin == "" {
+		var err error
+		bin, err = outputRoot("go", "run", "./cmd/build", "-ensure-tinygo")
 		if err != nil {
-			return false
-		}
-		fields := strings.Fields(string(out))
-		return len(fields) >= 3 && fields[0] == "tinygo" && fields[1] == "version" && fields[2] == wantVersion
-	}
-	if pathBin, err := exec.LookPath("tinygo"); err == nil && hasVersion(pathBin) {
-		return pathBin, nil
-	}
-	if cacheDir, err := os.UserCacheDir(); err == nil && cacheDir != "" {
-		cached := filepath.Join(cacheDir, "libreutils", "tinygo-"+wantVersion, "bin", "tinygo")
-		if hasVersion(cached) {
-			return cached, nil
+			return "", fmt.Errorf("ensuring TinyGo: %w", err)
 		}
 	}
-	return "", fmt.Errorf("tinygo %s not found on PATH or in user cache (run mage build first or set TINYGO)", wantVersion)
+	resolved, err := exec.LookPath(bin)
+	if err != nil {
+		return "", fmt.Errorf("TinyGo binary %q is not executable: %w", bin, err)
+	}
+	return resolved, nil
 }
 
 // Fuzz runs every fuzz target for FUZZTIME (default 15s).

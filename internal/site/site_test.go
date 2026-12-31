@@ -455,6 +455,11 @@ func TestLegalAndAboutPages(t *testing.T) {
 		}
 	}
 	about := all["/about/"]
+	for _, want := range []string{"TinyGo v0.45.0", "crypto-hash and metadata-scrubber", "standard Go 1.27.5", "archive-manager"} {
+		if !strings.Contains(about, want) {
+			t.Errorf("the about page lacks %q", want)
+		}
+	}
 	for _, tool := range tools.All {
 		row := `<a href="` + tool.Path() + `">` + tool.Name + `</a></th><td>` + tool.Engine.Label() + `</td>`
 		if !strings.Contains(about, row) {
