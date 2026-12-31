@@ -50,6 +50,7 @@ import (
 	"github.com/FumingPower3925/libreutils/pkg/tools/metadatascrubber"
 	"github.com/FumingPower3925/libreutils/pkg/tools/password"
 	"github.com/FumingPower3925/libreutils/pkg/tools/textencode"
+	"github.com/FumingPower3925/libreutils/pkg/tools/urltool"
 )
 
 // repoFile returns the path of a file of this repository.
@@ -3047,5 +3048,348 @@ func TestJWTInspector(t *testing.T) {
 		if leaked {
 			t.Errorf("%s: a private key reached the Inspect tab", alg)
 		}
+	}
+}
+
+func TestURLParser(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/url-parser/")
+
+	// Record clipboard writes in headless Chromium.
+	p.run(nil, `() => {
+		window.__copied = [];
+		Object.defineProperty(navigator, 'clipboard', {
+			value: { writeText: async (text) => { window.__copied.push(text); } },
+			configurable: true,
+		});
+	}`)
+	lastCopied := func() string {
+		t.Helper()
+		var copied []string
+		p.run(&copied, `() => window.__copied`)
+		if len(copied) == 0 {
+			t.Fatal("nothing was copied")
+		}
+		return copied[len(copied)-1]
+	}
+	verdict := func() (text, state string) { return p.text("#up-verdict"), p.attribute("#up-verdict", "data-state") }
+	disabled := func(selector string) bool {
+		var off bool
+		p.run(&off, `(selector) => document.querySelector(selector).disabled`, selector)
+		return off
+	}
+	type row struct{ Key, Value, Encoded string }
+	rows := func() []row {
+		var list []row
+		p.run(&list, `() => Array.from(document.querySelectorAll('#up-params-body > tr'), (tr) => ({
+			key: tr.cells[0].querySelector('input').value,
+			value: tr.cells[1].querySelector('input').value,
+			encoded: tr.cells[2].textContent,
+		}))`)
+		return list
+	}
+	cell := func(n, column int) string {
+		return fmt.Sprintf("#up-params-body > tr:nth-child(%d) > td:nth-child(%d) input", n, column)
+	}
+	warnings := func() []string {
+		var codes []string
+		p.run(&codes, `() => Array.from(document.querySelectorAll('#up-warnings > li'), (li) => li.dataset.code)`)
+		return codes
+	}
+
+	// Nothing to read yet: the parameter controls wait for a URL.
+	if text, state := verdict(); text != "Empty" || state != "empty" {
+		t.Errorf("the page starts as %q (%s)", text, state)
+	}
+	for _, id := range []string{"#up-add", "#up-sort", "#up-copy-json", "#up-import-toggle", "#up-clear-params"} {
+		if !disabled(id) {
+			t.Errorf("%s is enabled without a URL", id)
+		}
+	}
+
+	// A sample is read into its components and parameters.
+	p.click("#up-sample-rest")
+	rest := p.value("#up-url")
+	want, err := urltool.Parse(rest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text, state := verdict(); text != "Valid URL" || state != "ok" {
+		t.Errorf("the REST sample reads as %q (%s)", text, state)
+	}
+	for id, value := range map[string]string{
+		"#up-scheme": "https", "#up-username": "", "#up-password": "", "#up-host": "api.example.com", "#up-port": "", "#up-path": "/v2/users",
+		"#up-hash": "results", "#up-origin": "https://api.example.com", "#up-query": want.Query,
+	} {
+		if got := p.value(id); got != value {
+			t.Errorf("%s shows %q, want %q", id, got, value)
+		}
+	}
+	var segments []string
+	p.run(&segments, `() => Array.from(document.querySelectorAll('#up-segments > li'), (li) => li.textContent)`)
+	if !slices.Equal(segments, []string{"v2", "users"}) {
+		t.Errorf("the path segments are %v", segments)
+	}
+	params := urltool.ParseQuery(want.Query)
+	list := rows()
+	if len(list) != len(params) || len(list) != 7 {
+		t.Fatalf("the table has %d rows for %d parameters", len(list), len(params))
+	}
+	for i, r := range list {
+		if r.Key != params[i].Key || r.Value != params[i].Value {
+			t.Errorf("row %d is %q = %q, want %q = %q", i+1, r.Key, r.Value, params[i].Key, params[i].Value)
+		}
+	}
+	// Repeated names stay apart, and what is encoded in the URL is shown next to what it says.
+	if list[4].Key != "tag" || list[5].Key != "tag" || list[4].Value != "news" || list[5].Value != "tech" {
+		t.Errorf("the repeated tag parameter is %+v and %+v", list[4], list[5])
+	}
+	if list[3].Key != "filter[status]" || list[3].Encoded != "filter%5Bstatus%5D=active" || list[6].Value != "hello world" || list[6].Encoded != "q=hello+world" || list[0].Encoded != "–" {
+		t.Errorf("the encoded column reads %q, %q and %q", list[3].Encoded, list[7].Encoded, list[0].Encoded)
+	}
+	if disabled("#up-add") || disabled("#up-copy-json") {
+		t.Error("the parameter controls stay disabled for a valid URL")
+	}
+
+	// A component edit rewrites the URL bar and nothing else in it.
+	p.fill("#up-host", "api2.example.org")
+	p.fill("#up-port", "8443")
+	p.fill("#up-path", "v3/people")
+	// The field being typed in is left as typed; the others follow the URL.
+	if got := p.value("#up-path"); got != "v3/people" {
+		t.Errorf("the path field shows %q", got)
+	}
+	p.fill("#up-hash", "#top")
+	wantURL := strings.NewReplacer("api.example.com", "api2.example.org:8443", "/v2/users", "/v3/people", "#results", "#top").Replace(rest)
+	if got := p.value("#up-url"); got != wantURL {
+		t.Errorf("after editing the components the URL is\n %s\nwant\n %s", got, wantURL)
+	}
+	if got := p.value("#up-origin"); got != "https://api2.example.org:8443" {
+		t.Errorf("the origin is %q", got)
+	}
+	if got := p.value("#up-path"); got != "/v3/people" {
+		t.Errorf("the path field shows %q", got)
+	}
+	p.fill("#up-port", "99999")
+	text, kind := p.status("#up-status")
+	if kind != "error" || !strings.HasPrefix(text, "Not applied: The port must be a number") || p.value("#up-url") != wantURL {
+		t.Errorf("a port out of range gave %q (%s), and the URL is %q", text, kind, p.value("#up-url"))
+	}
+	p.fill("#up-port", "")
+	p.fill("#up-host", "api.example.com")
+	p.fill("#up-path", "/v2/users")
+	p.fill("#up-hash", "results")
+	if got := p.value("#up-url"); got != rest {
+		t.Errorf("putting the components back gave\n %s\nwant\n %s", got, rest)
+	}
+	if text, _ := p.status("#up-status"); text != "" {
+		t.Errorf("the status still says %q", text)
+	}
+
+	// A parameter edit is written afresh; the others keep their encoding.
+	p.fill(cell(1, 2), "3 & more")
+	if got, want := p.value("#up-url"), strings.Replace(rest, "page=2", "page=3%20%26%20more", 1); got != want {
+		t.Errorf("after editing a value the URL is\n %s\nwant\n %s", got, want)
+	}
+	if got := rows()[0].Encoded; got != "page=3%20%26%20more" {
+		t.Errorf("the encoded column of the edited row reads %q", got)
+	}
+	p.fill(cell(1, 2), "2")
+	if got := p.value("#up-url"); got != rest {
+		t.Errorf("an edit undone should give the URL back, got %s", got)
+	}
+
+	// Adding a parameter: it counts once it has a name.
+	p.click("#up-add")
+	var focused string
+	p.run(&focused, `() => document.activeElement.getAttribute('aria-label')`)
+	if focused != "Name of parameter 8" {
+		t.Errorf("the new row has the focus on %q", focused)
+	}
+	if p.value("#up-url") != rest {
+		t.Error("an empty parameter changed the URL")
+	}
+	p.fill(cell(8, 1), "x y")
+	p.fill(cell(8, 2), "1&2")
+	// A new parameter goes at the end of the query, before the fragment.
+	withNew := func(query string) string { return strings.Replace(query, "#results", "&", 1) }
+	if got := p.value("#up-url"); got != withNew(rest)+"x%20y=1%262#results" {
+		t.Errorf("the URL with a new parameter is %s", got)
+	}
+	p.click("#up-plus")
+	if got := p.value("#up-url"); got != withNew(rest)+"x+y=1%262#results" {
+		t.Errorf("with + for spaces the URL is %s", got)
+	}
+	if got := rows()[7]; got.Encoded != "x+y=1%262" {
+		t.Errorf("the encoded column in plus mode is %+v", got)
+	}
+	p.click("#up-plus")
+	// Every parameter is written afresh, the one that had a plus sign too.
+	if got, want := p.value("#up-url"), withNew(strings.Replace(rest, "q=hello+world", "q=hello%20world", 1))+"x%20y=1%262#results"; got != want {
+		t.Errorf("back to %%20 the URL is %s, want %s", got, want)
+	}
+
+	// Sort, copy as JSON, delete.
+	p.click("#up-sort")
+	var keys []string
+	for _, r := range rows() {
+		keys = append(keys, r.Key)
+	}
+	if !slices.IsSortedFunc(keys, strings.Compare) || len(keys) != 8 {
+		t.Errorf("the keys after sorting are %q", keys)
+	}
+	p.click("#up-copy-json")
+	copiedJSON := lastCopied()
+	if wantJSON := urltool.ParamsJSON(urltool.ParseQuery(p.value("#up-query"))); copiedJSON != wantJSON {
+		t.Errorf("copied JSON\n%s\nwant\n%s", copiedJSON, wantJSON)
+	}
+	if !strings.Contains(copiedJSON, "\"tag\": [\n    \"news\",\n    \"tech\"\n  ]") || !strings.Contains(copiedJSON, "\"x y\": \"1&2\"") {
+		t.Errorf("the JSON does not group repeated names:\n%s", copiedJSON)
+	}
+	p.click("#up-params-body > tr:nth-child(1) button")
+	if got := len(rows()); got != 7 {
+		t.Errorf("%d rows after deleting one", got)
+	}
+
+	// Import replaces them; a broken document is explained and changes nothing.
+	before := p.value("#up-url")
+	p.click("#up-import-toggle")
+	if !p.visible("#up-import") {
+		t.Fatal("the import box did not open")
+	}
+	p.fill("#up-import", `{"a": 1`)
+	p.click("#up-import-apply")
+	text, kind = p.status("#up-import-status")
+	if kind != "error" || text != "The JSON ends too early." || p.value("#up-url") != before {
+		t.Errorf("a broken document gave %q (%s)", text, kind)
+	}
+	p.fill("#up-import", `{"page": 2, "tag": ["a", "b c"], "flag": null, "q": "é"}`)
+	p.click("#up-import-apply")
+	if got := p.value("#up-url"); got != "https://api.example.com/v2/users?page=2&tag=a&tag=b%20c&flag&q=%C3%A9#results" {
+		t.Errorf("after importing, the URL is %s", got)
+	}
+	if p.visible("#up-import") {
+		t.Error("the import box stays open")
+	}
+	p.click("#up-clear-params")
+	if got := p.value("#up-url"); got != "https://api.example.com/v2/users#results" || len(rows()) != 0 {
+		t.Errorf("after clearing the parameters the URL is %s", got)
+	}
+
+	// The URL bar leads: what is typed is read, and a URL that does not hold says why.
+	p.fill("#up-url", "http://admin:s3cret@[2001:db8::1]:8080/a%20b/caf%C3%A9?x=%e2%82%ac&y=é#f")
+	if text, state := verdict(); state != "warn" || text != "Valid URL, 3 warnings" {
+		t.Errorf("a URL with credentials and mixed escapes reads as %q (%s)", text, state)
+	}
+	if got := warnings(); !slices.Equal(got, []string{urltool.WarnCredentials, urltool.WarnUnsafe, urltool.WarnMixed}) {
+		t.Errorf("the warnings are %v", got)
+	}
+	for id, value := range map[string]string{"#up-username": "admin", "#up-password": "s3cret", "#up-host": "[2001:db8::1]", "#up-port": "8080", "#up-origin": "http://[2001:db8::1]:8080"} {
+		if got := p.value(id); got != value {
+			t.Errorf("%s shows %q, want %q", id, got, value)
+		}
+	}
+	p.click("#up-sample-ipv6")
+	if got := warnings(); !slices.Equal(got, []string{urltool.WarnCredentials}) {
+		t.Errorf("the IPv6 sample has the warnings %v", got)
+	}
+	if text, state := verdict(); text != "Valid URL, 1 warning" || state != "warn" {
+		t.Errorf("the IPv6 sample reads as %q (%s)", text, state)
+	}
+	label := p.text("#up-warnings > li strong")
+	if label != "Embedded credentials" {
+		t.Errorf("the credentials warning is called %q", label)
+	}
+
+	p.fill("#up-url", "example.com/path")
+	if text, state := verdict(); text != "Invalid URL" || state != "error" {
+		t.Errorf("a URL without a scheme reads as %q (%s)", text, state)
+	}
+	_, wantErr := urltool.Parse("example.com/path")
+	if text, kind := p.status("#up-status"); kind != "error" || text != strings.ToUpper(wantErr.Error()[:1])+wantErr.Error()[1:]+"." {
+		t.Errorf("the reason is %q (%s)", text, kind)
+	}
+	if p.value("#up-host") != "" || !disabled("#up-add") || len(rows()) != 0 {
+		t.Error("an invalid URL still shows components or enables the parameter controls")
+	}
+
+	// Building from nothing: the URL appears when the parts hold together.
+	p.click("#up-clear")
+	if text, state := verdict(); text != "Empty" || state != "empty" || p.value("#up-url") != "" {
+		t.Errorf("clearing leaves %q (%s)", text, state)
+	}
+	p.fill("#up-host", "example.com")
+	if text, kind := p.status("#up-status"); kind != "error" || !strings.Contains(text, "no scheme") || p.value("#up-url") != "" {
+		t.Errorf("a host without a scheme gave %q (%s)", text, kind)
+	}
+	p.fill("#up-scheme", "https")
+	p.fill("#up-path", "/docs/a b")
+	p.fill("#up-username", "me")
+	if got := p.value("#up-url"); got != "https://me@example.com/docs/a b" {
+		t.Errorf("the URL built from components is %q", got)
+	}
+	if got := warnings(); !slices.Equal(got, []string{urltool.WarnCredentials, urltool.WarnUnsafe}) {
+		t.Errorf("the built URL has the warnings %v", got)
+	}
+	p.click("#up-add")
+	p.fill(cell(1, 1), "k")
+	p.fill(cell(1, 2), "v")
+	if got := p.value("#up-url"); got != "https://me@example.com/docs/a b?k=v" {
+		t.Errorf("the URL built with a parameter is %q", got)
+	}
+
+	// Every component has its own copy button, and the URL one copies the bar.
+	p.click(`[data-copy-target="up-host"]`)
+	if got := lastCopied(); got != "example.com" {
+		t.Errorf("the host copy gave %q", got)
+	}
+	p.click(`[data-copy-target="up-url"]`)
+	if got := lastCopied(); got != "https://me@example.com/docs/a b?k=v" {
+		t.Errorf("the URL copy gave %q", got)
+	}
+
+	// The encoder and decoder strip.
+	p.click("#up-tab-codec-tab")
+	if p.visible("#up-url") || !p.visible("#up-codec-input") {
+		t.Fatal("the encode and decode tab did not open")
+	}
+	p.click("#up-codec-sample")
+	sample := p.value("#up-codec-input")
+	for id, want := range map[string]string{
+		"#up-enc-component": urltool.EncodeURIComponent(sample), "#up-enc-uri": urltool.EncodeURI(sample), "#up-enc-form": urltool.EncodeForm(sample),
+	} {
+		if got := p.value(id); got != want || got == sample {
+			t.Errorf("%s shows %q, want %q", id, got, want)
+		}
+	}
+	input := "caf%C3%A9+au%20lait%2B100%25"
+	p.fill("#up-codec-input", input)
+	plain, _ := urltool.Decode(input)
+	form, _ := urltool.DecodeForm(input)
+	if got := p.value("#up-dec-component"); got != plain || got != "café+au lait+100%" {
+		t.Errorf("decodeURIComponent shows %q, want %q", got, plain)
+	}
+	if got := p.value("#up-dec-form"); got != form || got != "café au lait+100%" {
+		t.Errorf("form decoding shows %q, want %q", got, form)
+	}
+	if text, _ := p.status("#up-codec-status"); text != "" {
+		t.Errorf("a clean text gave the note %q", text)
+	}
+	p.fill("#up-codec-input", "50%+%E2%82")
+	if text, kind := p.status("#up-codec-status"); kind != "warn" || text == "" {
+		t.Errorf("an invalid escape gave %q (%s)", text, kind)
+	}
+	if got := p.value("#up-dec-component"); got != "50%+%E2%82" {
+		t.Errorf("the decoded text is %q", got)
+	}
+	p.click(`[data-copy-target="up-enc-uri"]`)
+	if got := lastCopied(); got != urltool.EncodeURI("50%+%E2%82") {
+		t.Errorf("the encodeURI copy gave %q", got)
+	}
+
+	var inline int
+	p.run(&inline, `() => document.querySelectorAll('[style]').length`)
+	if inline != 0 {
+		t.Errorf("%d elements carry a style attribute", inline)
 	}
 }

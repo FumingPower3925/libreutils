@@ -32,6 +32,8 @@ var toolGlyphs = map[string]glyphPath{
 	"password-generator": {"M5 7.5v6M2.4 9l5.2 3M2.4 12l5.2-3M12 7.5v6M9.4 9l5.2 3M9.4 12l5.2-3M19 7.5v6M16.4 9l5.2 3M16.4 12l5.2-3M3 18h18"},
 	// Angle brackets around a slash.
 	"text-encoder": {"M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 4.5l-3 15"},
+	// A globe: a circle with its equator and two meridians.
+	"url-parser": {"M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM3.5 12h17M12 3.5c-2.4 2.3-3.6 5.1-3.6 8.5s1.2 6.2 3.6 8.5M12 3.5c2.4 2.3 3.6 5.1 3.6 8.5s-1.2 6.2-3.6 8.5"},
 }
 
 // glyphPath is the d attribute of an SVG path.
