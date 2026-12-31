@@ -49,7 +49,7 @@ Why LibreUtils exists, in claims you can check yourself rather than take on trus
 
 ## Tools
 
-Nine tools at [libreutils.org](https://libreutils.org). The runtime column says what does the work; every tool runs on the user's device.
+Ten tools at [libreutils.org](https://libreutils.org). The runtime column says what does the work; every tool runs on the user's device.
 
 | Tool | What it does | Runtime |
 |------|--------------|---------|
@@ -59,6 +59,7 @@ Nine tools at [libreutils.org](https://libreutils.org). The runtime column says 
 | [**Encryption / Decryption**](https://libreutils.org/tools/encryption-decryption/) | Five AEAD ciphers (AES-256/192/128-GCM, ChaCha20-Poly1305, XChaCha20-Poly1305), keyed by password through Argon2id, scrypt or PBKDF2, by a raw key, or by a keyfile. Optional AAD, the authenticated `LUE2` envelope, ASCII Armor, Base64, Base64URL, Hex and `Raw + IV` output. Decryption detects `LUE2`, `LUE1` and legacy v1 files. | Web Crypto + TinyGo WASM |
 | [**Image Compressor**](https://libreutils.org/tools/image-compressor/) | Compresses, resizes and converts JPEG, PNG, WebP, animated and static GIF, AVIF, BMP, TIFF, ICO and SVG. Lossy palette-quantized or lossless PNG, a before and after preview, batch processing and a single ZIP download. | Browser Canvas + TinyGo WASM |
 | [**JSON Formatter, Validator and Path Query**](https://libreutils.org/tools/json-formatter/) | Formats (2 or 4 spaces, tab), minifies and validates JSON, reporting the exact line and column of a syntax error with a caret under it. Sorts keys, browses the document as a collapsible tree with a one-click path copy, and runs JSONPath queries (`..` descent, slices, `[?(@.price < 10)]` filters). Numbers, string escapes and key order are kept exactly as written. A browser script, held to the pure-Go reference engine `pkg/tools/jsonfmt` by tests. | JavaScript |
+| [**JWT Inspector & Signer**](https://libreutils.org/tools/jwt-inspector/) | Decodes a JWT into colour-coded header, payload and signature, and explains the registered claims (`iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti`) in local time and UTC with a live valid or expired status. Verifies HS256/384/512, RS256/384/512, PS256/384/512, ES256/384/512 and EdDSA signatures against a secret, a PEM public key or a JWK, and never accepts `alg: none`. Signs new tokens with a random secret or a generated test key pair. | Web Crypto |
 | [**Metadata Scrubber**](https://libreutils.org/tools/metadata-scrubber/) | Inspects and removes location, camera, author and date metadata from 25 photo, video, audio, PDF, Office and OpenDocument formats, with an inspector for every removed value. Files are rewritten without re-encoding, and large media streams in chunks. | TinyGo WASM |
 | [**Password Generator**](https://libreutils.org/tools/password-generator/) | Random passwords and passphrases from the 7,776-word EFF Large Wordlist, drawn with the browser's CSPRNG, with the exact entropy of what was generated. | Web Crypto |
 | [**Text Encoder / Decoder**](https://libreutils.org/tools/text-encoder/) | Base64, Base64URL, URL percent-encoding, HTML entities, Unicode escapes, hexadecimal and binary text, both ways. | JavaScript |
@@ -125,7 +126,7 @@ libreutils/
 │   └── jstest/                # Runs browser scripts under Node.js for Go tests
 ├── pkg/tools/                 # The engines: plain Go, no syscall/js
 │   ├── archive/  checksum/  diffcheck/  envelope/  imagecompress/
-│   └── jsonfmt/  metadatascrubber/  password/  textencode/
+│   └── jsonfmt/  jwttool/  metadatascrubber/  password/  textencode/
 ├── e2e/                       # End-to-end tests in headless Chromium, standard library only
 ├── magefiles/                 # Build, test, lint and check targets (own go.mod)
 └── docs/assets/               # README images; not part of the site build

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"encoding/xml"
+	stdhtml "html"
 	"maps"
 	"net/http"
 	"regexp"
@@ -399,7 +400,7 @@ func TestPagesNameTheirAssets(t *testing.T) {
 			}
 		}
 
-		for _, want := range []string{"<h1>" + tool.Name + "</h1>", `<span class="badge">` + tool.Category.Label() + `</span>`, `aria-label="Breadcrumb"`} {
+		for _, want := range []string{"<h1>" + stdhtml.EscapeString(tool.Name) + "</h1>", `<span class="badge">` + tool.Category.Label() + `</span>`, `aria-label="Breadcrumb"`} {
 			if !strings.Contains(html, want) {
 				t.Errorf("%s: the page lacks %q", tool.Slug, want)
 			}
@@ -491,7 +492,7 @@ func TestLegalAndAboutPages(t *testing.T) {
 		}
 	}
 	for _, tool := range tools.All {
-		row := `<a href="` + tool.Path() + `">` + tool.Name + `</a></th><td>` + tool.Engine.Label() + `</td>`
+		row := `<a href="` + tool.Path() + `">` + stdhtml.EscapeString(tool.Name) + `</a></th><td>` + tool.Engine.Label() + `</td>`
 		if !strings.Contains(about, row) {
 			t.Errorf("the about page does not say that %s runs on %s", tool.Name, tool.Engine.Label())
 		}

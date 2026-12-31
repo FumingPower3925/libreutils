@@ -8,9 +8,15 @@ import (
 	"bytes"
 	"compress/bzip2"
 	"compress/gzip"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	cryptorand "crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"image"
@@ -21,6 +27,7 @@ import (
 	"io"
 	"maps"
 	"math"
+	"math/big"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -39,6 +46,7 @@ import (
 	envelopev2 "github.com/FumingPower3925/libreutils/pkg/tools/envelope/v2"
 	"github.com/FumingPower3925/libreutils/pkg/tools/imagecompress"
 	"github.com/FumingPower3925/libreutils/pkg/tools/jsonfmt"
+	"github.com/FumingPower3925/libreutils/pkg/tools/jwttool"
 	"github.com/FumingPower3925/libreutils/pkg/tools/metadatascrubber"
 	"github.com/FumingPower3925/libreutils/pkg/tools/password"
 	"github.com/FumingPower3925/libreutils/pkg/tools/textencode"
@@ -2686,5 +2694,358 @@ func TestDiffChecker(t *testing.T) {
 	p.click("#dc-clear")
 	if p.value("#dc-original") != "" || p.value("#dc-modified") != "" || p.text("#dc-summary") != "Waiting for input" {
 		t.Errorf("clear did not reset tool: orig=%q mod=%q summary=%q", p.value("#dc-original"), p.value("#dc-modified"), p.text("#dc-summary"))
+	}
+}
+
+// attribute returns an attribute of the first element that matches.
+func (p *page) attribute(selector, name string) string {
+	p.t.Helper()
+	var value string
+	p.run(&value, `(selector, name) => {
+		const node = document.querySelector(selector);
+		if (!node) throw new Error('no element matches ' + selector);
+		return node.getAttribute(name) ?? '';
+	}`, selector, name)
+	return value
+}
+
+func TestJWTInspector(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/jwt-inspector/")
+	if p.attribute("#jwt-tab-inspect-tab", "aria-selected") != "true" || p.visible("#jwt-result") || p.visible("#jwt-segments") {
+		t.Fatal("the page does not open on an empty Inspect & verify tab")
+	}
+
+	const secret = "correct horse battery staple"
+	sign := func(alg, header, payload string, key any) string {
+		t.Helper()
+		token, err := jwttool.Sign(alg, []byte(header), []byte(payload), key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token
+	}
+	inspect := func(text string) {
+		t.Helper()
+		p.fill("#jwt-token", text)
+		p.wait("the token to be read", `() => {
+			const refused = document.querySelector('#jwt-status .status-error').textContent !== '';
+			return document.querySelector('#jwt-result').hidden === refused;
+		}`)
+	}
+	pill := func(id string) (text, state string) {
+		return p.text(id), p.attribute(id, "data-state")
+	}
+	waitVerdict := func(want string) {
+		t.Helper()
+		p.wait("the verdict "+want, `(want) => document.querySelector('#jwt-verdict').textContent === want`, want)
+	}
+
+	// Decoding: the token as written, pasted with a Bearer prefix and over
+	// two lines, is split into its three coloured parts and its claims are
+	// explained. It expired in 2018.
+	header := `{"alg":"HS256","typ":"JWT"}`
+	payload := `{"iss":"https://issuer.example","sub":"user-42","aud":["web","api"],"iat":1516239022,"nbf":1516239022,"exp":1516242622,"jti":"abc-123","role":"admin"}`
+	expired := sign("HS256", header, payload, []byte(secret))
+	half := len(expired) / 2
+	inspect("Bearer " + expired[:half] + "\n  " + expired[half:] + "\n")
+	parsed, err := jwttool.Parse(expired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for part, want := range map[string]string{"header": parsed.Header, "payload": parsed.Payload, "signature": parsed.Signature} {
+		if got := p.text("#jwt-segments > .jwt-part-" + part); got != want {
+			t.Errorf("the %s segment shows %q, want %q", part, got, want)
+		}
+	}
+	if got := p.text("#jwt-segments"); got != expired {
+		t.Errorf("the segments read %q", got)
+	}
+	// The three parts are told apart by class, never by an inline style.
+	var colours []string
+	p.run(&colours, `() => ['header', 'payload', 'signature'].map((part) => getComputedStyle(document.querySelector('#jwt-segments > .jwt-part-' + part)).color)`)
+	if colours[0] == colours[1] || colours[1] == colours[2] || colours[0] == colours[2] {
+		t.Errorf("the parts share a colour: %v", colours)
+	}
+	var inline int
+	p.run(&inline, `() => document.querySelectorAll('[style]').length`)
+	if inline != 0 {
+		t.Errorf("%d elements carry a style attribute", inline)
+	}
+	wantHeader, _ := jwttool.Pretty(parsed.HeaderJSON)
+	wantPayload, _ := jwttool.Pretty(parsed.PayloadJSON)
+	if got := p.value("#jwt-header-json"); got != wantHeader {
+		t.Errorf("header %q, want %q", got, wantHeader)
+	}
+	if got := p.value("#jwt-payload-json"); got != wantPayload {
+		t.Errorf("payload %q, want %q", got, wantPayload)
+	}
+	var rows []string
+	p.run(&rows, `() => Array.from(document.querySelectorAll('#jwt-claims-body > tr'), (row) => row.cells[0].textContent)`)
+	if want := []string{"iss", "sub", "aud", "exp", "nbf", "iat", "jti"}; !slices.Equal(rows, want) {
+		t.Errorf("the registered claims are %v, want %v", rows, want)
+	}
+	table := p.text("#jwt-claims-body")
+	for _, want := range []string{"https://issuer.example", "web, api", "UTC: 2018-01-18 02:30:22 UTC", "UTC: 2018-01-18 01:30:22 UTC", "Local: ", "Expiration time", "ago"} {
+		if !strings.Contains(table, want) {
+			t.Errorf("the claims table lacks %q:\n%s", want, table)
+		}
+	}
+	if text, state := pill("#jwt-expiry"); !strings.HasPrefix(text, "Expired ") || !strings.HasSuffix(text, " ago") || state != "error" {
+		t.Errorf("the status of an expired token is %q (%s)", text, state)
+	}
+
+	// Verifying with HS256: no key yet, then the right secret, then wrong ones.
+	if text, state := pill("#jwt-verdict"); text != "Unverified — enter key" || state != "info" {
+		t.Errorf("without a key the verdict is %q (%s)", text, state)
+	}
+	if p.visible("#jwt-public") || !p.visible("#jwt-secret") {
+		t.Error("an HS256 token must ask for a secret, not a public key")
+	}
+	p.fill("#jwt-secret", secret)
+	waitVerdict("Signature verified")
+	if _, state := pill("#jwt-verdict"); state != "ok" {
+		t.Errorf("a verified signature is shown as %q", state)
+	}
+	p.fill("#jwt-secret", secret+"!")
+	waitVerdict("Invalid signature")
+	if _, state := pill("#jwt-verdict"); state != "error" {
+		t.Errorf("an invalid signature is shown as %q", state)
+	}
+	// The secret may be given Base64URL-encoded.
+	p.fill("#jwt-secret", jwttool.Encode([]byte(secret)))
+	waitVerdict("Invalid signature")
+	p.click("#jwt-secret-encoded")
+	waitVerdict("Signature verified")
+	// A token with one character of the payload changed no longer verifies.
+	forged := parsed.Header + "." + jwttool.Encode([]byte(strings.Replace(payload, "user-42", "user-43", 1))) + "." + parsed.Signature
+	inspect(forged)
+	waitVerdict("Invalid signature")
+
+	// Valid and not yet valid, live: the status says how long is left.
+	now := time.Now()
+	valid := sign("HS256", header, fmt.Sprintf(`{"sub":"x","exp":%d}`, now.Add(2*time.Hour+14*time.Minute+30*time.Second).Unix()), []byte(secret))
+	inspect(valid)
+	if text, state := pill("#jwt-expiry"); text != "Valid · expires in 2h 14m" || state != "ok" {
+		t.Errorf("the status of a valid token is %q (%s)", text, state)
+	}
+	soon := sign("HS256", header, fmt.Sprintf(`{"nbf":%d,"exp":%d}`, now.Add(3*time.Hour+30*time.Second).Unix(), now.Add(5*time.Hour).Unix()), []byte(secret))
+	inspect(soon)
+	if text, state := pill("#jwt-expiry"); text != "Not yet valid · starts in 3h" || state != "warn" {
+		t.Errorf("the status of a token that is not valid yet is %q (%s)", text, state)
+	}
+	inspect(sign("HS256", header, `{"sub":"forever"}`, []byte(secret)))
+	if text, _ := pill("#jwt-expiry"); !strings.HasPrefix(text, "No expiry") {
+		t.Errorf("the status of a token without exp is %q", text)
+	}
+	// The status follows the clock while the page is open.
+	inspect(sign("HS256", header, fmt.Sprintf(`{"exp":%d}`, time.Now().Add(3*time.Second).Unix()), []byte(secret)))
+	p.wait("the token to expire", `() => document.querySelector('#jwt-expiry').dataset.state === 'error'`)
+
+	// alg none is never valid, whatever follows it.
+	for _, text := range []string{jwttool.Encode([]byte(`{"alg":"none"}`)) + "." + jwttool.Encode([]byte(`{"sub":"admin"}`)) + ".", jwttool.Encode([]byte(`{"alg":"NoNe"}`)) + "." + jwttool.Encode([]byte(`{"sub":"admin"}`)) + ".AAAA"} {
+		inspect(text)
+		if got, state := pill("#jwt-verdict"); got != "Warning: alg=none unsigned token" || state != "warn" {
+			t.Errorf("an unsigned token is %q (%s)", got, state)
+		}
+		if p.visible("#jwt-secret") || p.visible("#jwt-public") {
+			t.Error("an unsigned token must not ask for a key")
+		}
+	}
+
+	// Malformed tokens say what is wrong and show nothing else.
+	for text, want := range map[string]string{
+		"abc.def":                             "A JWT has three parts",
+		"a.b.c.d.e":                           "encrypted token (JWE)",
+		"e30=.e30.eA":                         "padding",
+		"bm90IGpzb24.e30.eA":                  "not valid JSON",
+		"e30.WzFd.eA":                         "not a JSON object",
+		jwttool.Encode([]byte("{}")) + ".+.x": "standard Base64",
+	} {
+		p.fill("#jwt-token", text)
+		p.wait("an error", `() => document.querySelector('#jwt-status .status-error').textContent !== ''`)
+		if message, kind := p.status("#jwt-status"); kind != "error" || !strings.Contains(message, want) {
+			t.Errorf("%q: %q (%s), want it to say %q", text, message, kind, want)
+		}
+		if p.visible("#jwt-result") || p.visible("#jwt-segments") {
+			t.Errorf("%q: a token that cannot be read is still shown", text)
+		}
+	}
+	p.click("#jwt-clear")
+	if message, _ := p.status("#jwt-status"); message != "" || p.value("#jwt-token") != "" {
+		t.Errorf("after clearing: status %q, token %q", message, p.value("#jwt-token"))
+	}
+
+	// RS256 and ES256 tokens made by the Go engine, verified with a PEM and with a JWK.
+	rsaKey, err := rsa.GenerateKey(cryptorand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ecKey, err := ecdsa.GenerateKey(elliptic.P256(), cryptorand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pemOf := func(key any) string {
+		der, err := x509.MarshalPKIXPublicKey(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
+	}
+	rsToken := sign("RS256", `{"alg":"RS256","kid":"one"}`, `{"sub":"rsa"}`, rsaKey)
+	inspect(rsToken)
+	if !p.visible("#jwt-public") || p.visible("#jwt-secret") {
+		t.Error("an RS256 token must ask for a public key, not a secret")
+	}
+	waitVerdict("Unverified — enter key")
+	p.fill("#jwt-public", pemOf(&rsaKey.PublicKey))
+	waitVerdict("Signature verified")
+	p.fill("#jwt-public", pemOf(&ecKey.PublicKey))
+	p.wait("a message about the key", `() => document.querySelector('#jwt-key-status .status-error').textContent !== ''`)
+	waitVerdict("Cannot verify")
+	jwk, err := json.Marshal(map[string]any{"keys": []any{
+		map[string]string{"kty": "RSA", "kid": "other", "n": jwttool.Encode(big.NewInt(3).Bytes()), "e": "AQAB"},
+		map[string]string{"kty": "RSA", "kid": "one", "n": jwttool.Encode(rsaKey.N.Bytes()), "e": jwttool.Encode(big.NewInt(int64(rsaKey.E)).Bytes())},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.fill("#jwt-public", string(jwk))
+	waitVerdict("Signature verified")
+	if message, _ := p.status("#jwt-key-status"); message != "" {
+		t.Errorf("the key status still says %q", message)
+	}
+	inspect(sign("ES256", `{"alg":"ES256"}`, `{"sub":"ec"}`, ecKey))
+	p.fill("#jwt-public", pemOf(&ecKey.PublicKey))
+	waitVerdict("Signature verified")
+	p.fill("#jwt-public", pemOf(&rsaKey.PublicKey))
+	waitVerdict("Cannot verify")
+
+	// The sample verifies out of the box.
+	p.click("#jwt-sample")
+	waitVerdict("Signature verified")
+	if text, state := pill("#jwt-expiry"); !strings.HasPrefix(text, "Valid · expires in ") || state != "ok" {
+		t.Errorf("the sample is %q (%s)", text, state)
+	}
+	if got := p.text("#jwt-claims-body"); !strings.Contains(got, "1234567890") {
+		t.Errorf("the sample claims are %q", got)
+	}
+
+	// Generate & sign, and back to Inspect.
+	p.click("#jwt-tab-sign-tab")
+	if !p.visible("#jwt-sign-output") || p.visible("#jwt-token") {
+		t.Fatal("the Generate & sign tab did not open")
+	}
+	p.wait("a signed token", `() => document.querySelector('#jwt-sign-output').value !== ''`)
+	output := p.value("#jwt-sign-output")
+	token, err := jwttool.Parse(output)
+	if err != nil || token.Algorithm != "HS256" {
+		t.Fatalf("the first token is %q (%v)", output, err)
+	}
+	randomSecret := p.value("#jwt-sign-secret")
+	if len(randomSecret) != 43 {
+		t.Errorf("the random secret is %q", randomSecret)
+	}
+	if err := jwttool.Verify(token, []byte(randomSecret)); err != nil {
+		t.Errorf("the engine does not accept the token the page signed: %v", err)
+	}
+	claims := func(output string) map[string]any {
+		t.Helper()
+		token, err := jwttool.Parse(output)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var claims map[string]any
+		if err := json.Unmarshal(token.PayloadJSON, &claims); err != nil {
+			t.Fatal(err)
+		}
+		return claims
+	}
+	// The presets write exp, relative to now.
+	for _, seconds := range []int{900, 3600, 86400, 604800} {
+		p.click(`[data-exp-preset="` + strconv.Itoa(seconds) + `"]`)
+		p.wait("the token to follow", `(seconds) => {
+			const payload = JSON.parse(document.querySelector('#jwt-sign-payload').value);
+			const output = document.querySelector('#jwt-sign-output').value;
+			if (!output) return false;
+			const body = JSON.parse(atob(output.split('.')[1].replaceAll('-', '+').replaceAll('_', '/')));
+			return Math.abs(payload.exp - Date.now() / 1000 - seconds) < 5 && body.exp === payload.exp;
+		}`, seconds)
+		got, ok := claims(p.value("#jwt-sign-output"))["exp"].(float64)
+		if !ok || math.Abs(got-float64(time.Now().Unix()+int64(seconds))) > 5 {
+			t.Errorf("preset %d gives exp %v", seconds, got)
+		}
+	}
+	p.set("#jwt-sign-payload", `{"sub":"x","iat":1}`)
+	p.click("#jwt-sign-iat")
+	p.wait("iat to change", `() => JSON.parse(document.querySelector('#jwt-sign-payload').value).iat > 1000`)
+	if got, _ := claims(p.value("#jwt-sign-output"))["iat"].(float64); math.Abs(got-float64(time.Now().Unix())) > 5 {
+		t.Errorf("iat is %v", got)
+	}
+	// A broken payload is explained and signs nothing.
+	p.fill("#jwt-sign-payload", `{"sub":`)
+	p.wait("an error", `() => document.querySelector('#jwt-sign-status .status-error').textContent !== ''`)
+	if message, _ := p.status("#jwt-sign-status"); !strings.Contains(message, "payload is not valid JSON") || p.value("#jwt-sign-output") != "" {
+		t.Errorf("a broken payload: %q, output %q", message, p.value("#jwt-sign-output"))
+	}
+	p.fill("#jwt-sign-payload", `{"sub":"roundtrip","exp":`+strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10)+`}`)
+	p.wait("a signed token", `() => document.querySelector('#jwt-sign-output').value !== ''`)
+
+	// Round trip: HS256, then RS256 and ES256 with a key pair made in the browser.
+	p.click("#jwt-sign-random")
+	p.wait("a new secret", `(old) => document.querySelector('#jwt-sign-secret').value !== old`, randomSecret)
+	p.click("#jwt-sign-inspect")
+	waitVerdict("Signature verified")
+	if p.attribute("#jwt-tab-inspect-tab", "aria-selected") != "true" || p.value("#jwt-secret") != p.value("#jwt-sign-secret") {
+		t.Error("Inspect this token did not open the Inspect tab with the token and its secret")
+	}
+	if text, _ := pill("#jwt-expiry"); !strings.HasPrefix(text, "Valid · expires in") {
+		t.Errorf("the signed token is %q", text)
+	}
+
+	for _, alg := range []string{"RS256", "ES256", "ES512", "PS384"} {
+		p.click("#jwt-tab-sign-tab")
+		p.set("#jwt-sign-alg", alg)
+		if !p.visible("#jwt-sign-keygen") || p.visible("#jwt-sign-random") {
+			t.Fatalf("%s: the key pair controls are not shown", alg)
+		}
+		if !strings.Contains(p.value("#jwt-sign-header"), `"`+alg+`"`) {
+			t.Errorf("%s: the header is %q", alg, p.value("#jwt-sign-header"))
+		}
+		if message, kind := p.status("#jwt-sign-status"); kind == "error" || !strings.Contains(message, "private key") || p.value("#jwt-sign-output") != "" {
+			t.Errorf("%s: before there is a key the page says %q (%s) and signs %q", alg, message, kind, p.value("#jwt-sign-output"))
+		}
+		p.click("#jwt-sign-keygen")
+		p.wait("a key pair and a token", `() => document.querySelector('#jwt-sign-public').value !== '' && document.querySelector('#jwt-sign-output').value !== ''`)
+		public, err := jwttool.ParsePublicKey([]byte(p.value("#jwt-sign-public")), "")
+		if err != nil {
+			t.Fatalf("%s: %v", alg, err)
+		}
+		if _, err := jwttool.ParsePrivateKey([]byte(p.value("#jwt-sign-private"))); err != nil {
+			t.Fatalf("%s: %v", alg, err)
+		}
+		made := p.value("#jwt-sign-output")
+		parsed, err := jwttool.Parse(made)
+		if err != nil || parsed.Algorithm != alg {
+			t.Fatalf("%s: token %q (%v)", alg, made, err)
+		}
+		if err := jwttool.Verify(parsed, public); err != nil {
+			t.Errorf("%s: the engine does not accept the token the page signed: %v", alg, err)
+		}
+		publicText := p.value("#jwt-sign-public")
+		p.click("#jwt-sign-inspect")
+		waitVerdict("Signature verified")
+		if got := p.value("#jwt-public"); got != publicText || !strings.HasPrefix(got, "-----BEGIN PUBLIC KEY-----") {
+			t.Errorf("%s: the Inspect tab holds the key %q, want %q", alg, got, publicText)
+		}
+		if got := p.value("#jwt-token"); got != made {
+			t.Errorf("%s: the Inspect tab holds the token %q, want %q", alg, got, made)
+		}
+		// The private key never travels to the Inspect tab.
+		var leaked bool
+		p.run(&leaked, `() => document.querySelector('#jwt-public').value.includes('PRIVATE')`)
+		if leaked {
+			t.Errorf("%s: a private key reached the Inspect tab", alg)
+		}
 	}
 }
