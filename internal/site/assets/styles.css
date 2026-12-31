@@ -3157,6 +3157,101 @@ details.license > summary:hover {
   font-weight: 500;
 }
 
+/* JWT Inspector & Signer -------------------------------------------------- */
+
+/* The token, in its three parts. The colours are the ones of the labels of
+   the same parts below it, and the dots between them stay quiet. */
+
+.jwt-parts {
+  margin: 1.25rem 0;
+  padding: 0.875rem 1rem;
+  border: 1px solid var(--lu-border);
+  border-radius: 3px;
+  background: var(--lu-bg-card);
+  font-size: 0.8125rem;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+.jwt-part-header,
+.field-head > .jwt-part-header {
+  color: var(--lu-link);
+}
+
+.jwt-part-payload,
+.field-head > .jwt-part-payload {
+  color: var(--lu-ok-text);
+}
+
+.jwt-part-signature,
+.field-head > .jwt-part-signature {
+  color: var(--lu-warn-text);
+}
+
+.jwt-dot {
+  color: var(--lu-text-muted);
+}
+
+.jwt-label {
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+
+/* What the token says about itself: whether the signature holds, and whether
+   it is within its dates. */
+
+.jwt-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.625rem;
+  margin: 0 0 1.25rem;
+}
+
+.jwt-pill {
+  margin: 0;
+  padding: 0.375rem 0.75rem;
+  border-left: 2px solid var(--lu-border-strong);
+  border-radius: 0 3px 3px 0;
+  background: var(--lu-bg-subtle);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--lu-text-secondary);
+}
+
+.jwt-pill[data-state="ok"] {
+  border-color: var(--lu-ok-text);
+  background: var(--lu-ok-bg);
+  color: var(--lu-ok-text);
+}
+
+.jwt-pill[data-state="warn"] {
+  border-color: var(--lu-warn-text);
+  background: var(--lu-warn-bg);
+  color: var(--lu-warn-text);
+}
+
+.jwt-pill[data-state="error"] {
+  border-color: var(--lu-error-text);
+  background: var(--lu-error-bg);
+  color: var(--lu-error-text);
+}
+
+.jwt-value {
+  overflow-wrap: anywhere;
+}
+
+.jwt-when {
+  margin-top: 0.1875rem;
+  font-size: 0.75rem;
+  color: var(--lu-text-muted);
+}
+
+.jwt-relative {
+  font-weight: 500;
+  color: var(--lu-text-secondary);
+}
+
 /* Narrower screens -------------------------------------------------------- */
 
 @media (max-width: 64rem) {

@@ -14,6 +14,7 @@ import (
 	encryptiondecryption "github.com/FumingPower3925/libreutils/internal/tools/encryption-decryption"
 	imagecompressor "github.com/FumingPower3925/libreutils/internal/tools/image-compressor"
 	jsonformatter "github.com/FumingPower3925/libreutils/internal/tools/json-formatter"
+	jwtinspector "github.com/FumingPower3925/libreutils/internal/tools/jwt-inspector"
 	metadatascrubber "github.com/FumingPower3925/libreutils/internal/tools/metadata-scrubber"
 	passwordgenerator "github.com/FumingPower3925/libreutils/internal/tools/password-generator"
 	textencoder "github.com/FumingPower3925/libreutils/internal/tools/text-encoder"
@@ -27,6 +28,7 @@ var All = []registry.Tool{
 	encryptiondecryption.Tool,
 	imagecompressor.Tool,
 	jsonformatter.Tool,
+	jwtinspector.Tool,
 	metadatascrubber.Tool,
 	passwordgenerator.Tool,
 	textencoder.Tool,
