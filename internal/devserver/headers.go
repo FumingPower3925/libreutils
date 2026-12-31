@@ -158,8 +158,10 @@ func validName(name string) bool {
 }
 
 func (r rule) matches(path string) bool {
-	// Host-scoped rules (such as *.pages.dev preview rules) do not apply on
-	// the local development server.
+	// Host-scoped rules (such as https://:project.pages.dev/*, which keeps
+	// search engines from indexing the <project>.pages.dev deployment alias
+	// while production is libreutils.org) do not apply on the local
+	// development server.
 	if r.host != "" {
 		return false
 	}
