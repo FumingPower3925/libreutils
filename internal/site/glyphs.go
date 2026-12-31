@@ -16,6 +16,8 @@ var toolGlyphs = map[string]glyphPath{
 	"archive-manager": {"M3.5 8.5h17V20h-17zM2.5 4.5h19v4h-19zM10 12.5h4"},
 	// The number sign, as in a digest.
 	"checksum-generator": {"M10 3.5 8 20.5M16 3.5l-2 17M4.5 8.75h16M3.5 15.25h16"},
+	// A split comparison frame: minus on the left, plus on the right.
+	"diff-checker": {"M3.5 4.5h17v15h-17zM12 4.5v15M5.75 12h4M14.25 12h4M16.25 10v4"},
 	// A padlock.
 	"encryption-decryption": {"M5 11h14v9.5H5zM8 11V7.5a4 4 0 0 1 8 0V11M12 14.5v2.5"},
 	// A picture frame with a horizon and a sun.

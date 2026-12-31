@@ -15,6 +15,7 @@ Every tool does its work on your device. The **Engine** column says what does th
 | Tool | Address | Engine | What it does |
 |------|---------|--------|--------------|
 | Text Encoder / Decoder | `/tools/text-encoder/` | JavaScript | Base64, Base64URL, URL percent-encoding, HTML entities, Unicode escapes, hexadecimal and binary text |
+| Diff Checker | `/tools/diff-checker/` | JavaScript | Side-by-side and unified Myers line diff with intra-line word/character highlights, file drop/picker, whitespace and case toggles, collapsible unchanged context, and standard unified `.patch` export |
 | Password Generator | `/tools/password-generator/` | Web Crypto | Random passwords, and passphrases drawn from the 7,776-word EFF Large Wordlist, with the exact entropy of what was generated |
 | Encryption / Decryption | `/tools/encryption-decryption/` | Web Crypto + Go WebAssembly | Authenticated encryption (AES-256/192/128-GCM, ChaCha20-Poly1305, XChaCha20-Poly1305) with Argon2id, PBKDF2-SHA256/SHA512, scrypt, raw symmetric keys, or keyfiles, optional AAD, `LUE2` + `Raw + IV` output, and auto-detected `LUE1` / legacy v1 decryption |
 | Checksum Generator | `/tools/checksum-generator/` | Go WebAssembly | 25 checksums in one pass, of text and of files of any size (read in 1 MiB pieces inside the worker): BLAKE3, BLAKE2b/2s, SHA-2 (SHA-224 to SHA-512/256), SHA-3, MD5, SHA-1, RIPEMD-160, CRC32, CRC64, Adler-32, FNV-1a and xxHash64. Ticking more algorithms computes only the missing ones, and a pasted checksum (bare, or a `sha256sum` / BSD line) is verified, finding its algorithm by length |
@@ -29,7 +30,7 @@ What the engines mean:
 - **Encryption / Decryption** runs AEAD ciphers (AES-GCM, ChaCha20-Poly1305, XChaCha20-Poly1305), memory-hard KDFs (Argon2id, scrypt), PBKDF2, HKDF-SHA256, and legacy v1 decryption in the TinyGo `crypto-hash` WebAssembly worker, alongside Web Crypto random key generation and fast-path `LUE1` decryption.
 - **Image Compressor** uses fast browser-native canvas codecs for JPEG, WebP, AVIF and SVG, and lazy-loads its pure-Go TinyGo WebAssembly module when optimizing animated/static GIFs, quantizing lossy PNGs, or handling TIFF, BMP and ICO.
 
-Some Go packages are reference implementations rather than what the browser runs: `pkg/tools/textencode` and `pkg/tools/password` define the behaviour, and tests hold the browser scripts to them.
+Some Go packages are reference implementations rather than what the browser runs: `pkg/tools/diffcheck`, `pkg/tools/textencode` and `pkg/tools/password` define the behaviour, and tests hold the browser scripts to them.
 
 ## How it is built
 
@@ -116,6 +117,7 @@ libreutils/
 ├── pkg/tools/               # The engines: plain Go, no syscall/js
 │   ├── archive/             # Streaming ZIP, 7z, RAR, TAR, gzip, bzip2, xz, zstd, lz4 and brotli, with safety checks
 │   ├── checksum/            # 25 checksum algorithms, streaming; imports audited hash modules
+│   ├── diffcheck/           # Myers line diff, intra-line word/character spans and unified .patch formatting
 │   ├── envelope/            # Stdlib LUE1 + legacy v1 encryption, and v2/ LUE2 multi-AEAD + Raw+IV engine
 │   ├── imagecompress/       # Animated GIF, quantized PNG, JPEG, BMP, TIFF, ICO and resizing
 │   ├── metadatascrubber/    # Metadata removal for images, video, audio and PDF
