@@ -19,6 +19,7 @@ import (
 	passwordgenerator "github.com/FumingPower3925/libreutils/internal/tools/password-generator"
 	regextester "github.com/FumingPower3925/libreutils/internal/tools/regex-tester"
 	textencoder "github.com/FumingPower3925/libreutils/internal/tools/text-encoder"
+	timestampconverter "github.com/FumingPower3925/libreutils/internal/tools/timestamp-converter"
 	urlparser "github.com/FumingPower3925/libreutils/internal/tools/url-parser"
 	uuidulidtool "github.com/FumingPower3925/libreutils/internal/tools/uuid-ulid"
 )
@@ -36,6 +37,7 @@ var All = []registry.Tool{
 	passwordgenerator.Tool,
 	regextester.Tool,
 	textencoder.Tool,
+	timestampconverter.Tool,
 	urlparser.Tool,
 	uuidulidtool.Tool,
 }

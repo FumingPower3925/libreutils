@@ -51,6 +51,7 @@ import (
 	"github.com/FumingPower3925/libreutils/pkg/tools/password"
 	"github.com/FumingPower3925/libreutils/pkg/tools/regextool"
 	"github.com/FumingPower3925/libreutils/pkg/tools/textencode"
+	"github.com/FumingPower3925/libreutils/pkg/tools/timestamp"
 	"github.com/FumingPower3925/libreutils/pkg/tools/urltool"
 	"github.com/FumingPower3925/libreutils/pkg/tools/uuidulid"
 )
@@ -3882,5 +3883,457 @@ func TestUUIDULID(t *testing.T) {
 	p.click("#uu-tab-generate-tab")
 	if wide := overflow(p); wide != "" {
 		t.Errorf("Generate tab (bulk) at 320px: %s", wide)
+	}
+}
+
+func TestTimestampConverter(t *testing.T) {
+	p := newPage(t)
+	// A browser in Madrid, and a clock that starts at 2026-01-01T00:00:00Z
+	// and runs at the speed of the real one.
+	const base = 1767225600
+	p.cmd("Emulation.setTimezoneOverride", map[string]any{"timezoneId": "Europe/Madrid"})
+	p.cmd("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": `(() => {
+		const start = performance.now();
+		Date.now = () => ` + strconv.Itoa(base*1000) + ` + Math.floor(performance.now() - start);
+	})()`})
+	p.open(baseURL + "/tools/timestamp-converter/")
+	p.run(nil, `() => {
+		window.__copied = [];
+		Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { window.__copied.push(text); } }, configurable: true });
+	}`)
+	copied := func() []string {
+		var list []string
+		p.run(&list, `() => window.__copied`)
+		return list
+	}
+	madrid, err := timestamp.ParseZone("Europe/Madrid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resultKeys := []string{"seconds", "milliseconds", "microseconds", "nanoseconds", "iso-utc", "iso-local", "rfc2822", "human-local", "human-utc", "relative", "day-of-year", "iso-week", "leap-year"}
+	results := func() map[string]string {
+		t.Helper()
+		var got map[string]string
+		p.run(&got, `(keys) => Object.fromEntries(keys.map((key) => [key, document.querySelector('#tc-out-' + key).textContent]))`, resultKeys)
+		return got
+	}
+	// wantResults is what the engine says about an instant, in a zone.
+	wantResults := func(at timestamp.Instant, zone timestamp.Zone) map[string]string {
+		d := timestamp.Describe(at, zone, timestamp.Instant{Sec: base})
+		leap := "No"
+		if d.LeapYear {
+			leap = "Yes"
+		}
+		return map[string]string{
+			"seconds": d.Seconds, "milliseconds": d.Milliseconds, "microseconds": d.Microseconds, "nanoseconds": d.Nanoseconds,
+			"iso-utc": d.ISOUTC, "iso-local": d.ISOLocal, "rfc2822": d.RFC2822, "human-local": d.HumanLocal, "human-utc": d.HumanUTC,
+			"day-of-year": strconv.Itoa(d.DayOfYear), "iso-week": d.ISOWeek, "leap-year": leap,
+		}
+	}
+	// checkResults compares every line but the relative time, which depends
+	// on how long the page has been open.
+	checkResults := func(what string, at timestamp.Instant, zone timestamp.Zone) {
+		t.Helper()
+		got := results()
+		for key, want := range wantResults(at, zone) {
+			if got[key] != want {
+				t.Errorf("%s: %s is %q, want %q", what, key, got[key], want)
+			}
+		}
+	}
+	type world struct{ Zone, Date, Time, Offset, Against, Badge, Class string }
+	worldRows := func() []world {
+		t.Helper()
+		var rows []world
+		p.run(&rows, `() => Array.from(document.querySelectorAll('#tc-world tr')).map((tr) => {
+			const cells = tr.querySelectorAll('th, td');
+			const badge = tr.querySelector('.tc-badge');
+			return {
+				Zone: tr.querySelector('.tc-zone-name')?.textContent ?? '',
+				Date: tr.querySelector('.tc-date')?.textContent ?? '',
+				Time: tr.querySelector('.tc-time')?.textContent ?? '',
+				Offset: cells[2]?.textContent ?? '',
+				Against: cells[3]?.textContent ?? '',
+				Badge: badge?.textContent ?? '',
+				Class: badge?.className ?? '',
+			};
+		})`)
+		return rows
+	}
+	zoneOf := func(name string) timestamp.Zone {
+		t.Helper()
+		if name == "Local" {
+			name = "Europe/Madrid"
+		}
+		zone, err := timestamp.ParseZone(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return zone
+	}
+	// checkWorld compares the table with the engine, row by row.
+	checkWorld := func(what string, at timestamp.Instant, names ...string) {
+		t.Helper()
+		rows := worldRows()
+		if len(rows) != len(names) {
+			t.Fatalf("%s: the table has %d rows, want %d: %+v", what, len(rows), len(names), rows)
+		}
+		labels := map[string]string{"business": "Business hours", "off": "Off hours", "weekend": "Weekend"}
+		for i, name := range names {
+			want := timestamp.Row(at, zoneOf(name), madrid)
+			against := want.Difference
+			if name == "Local" {
+				against = "you"
+			}
+			got := rows[i]
+			if got.Zone != name || got.Date != want.Date || got.Time != want.Time || got.Offset != want.Offset || got.Against != against ||
+				got.Badge != want.Weekday+" · "+labels[want.Daypart] || !strings.Contains(got.Class, "tc-"+map[string]string{"business": "business", "off": "off", "weekend": "weekend"}[want.Daypart]) {
+				t.Errorf("%s: row %d is %+v, want %+v (against %s)", what, i, got, want, against)
+			}
+		}
+	}
+	defaultZones := timestamp.DefaultZones()
+	setDateTime := func(value string) {
+		t.Helper()
+		p.run(nil, `(value) => {
+			const node = document.querySelector('#tc-datetime');
+			node.value = value;
+			node.dispatchEvent(new Event('input', { bubbles: true }));
+		}`, value)
+	}
+	status := func() (string, string) { return p.status("#tc-status") }
+
+	// The clock at the top ticks, pauses and resumes, and copies what it shows.
+	p.wait("the clock", `(base) => Number(document.querySelector('#tc-now-sec').textContent) >= base`, base)
+	if got := p.text("#tc-now-iso"); !strings.HasPrefix(got, "2026-01-01T00:0") || !strings.HasSuffix(got, "Z") {
+		t.Errorf("the clock reads %q in ISO 8601", got)
+	}
+	if got := p.text("#tc-now-state"); got != "Live" {
+		t.Errorf("the clock is %q", got)
+	}
+	first := p.text("#tc-now-ms")
+	p.wait("the milliseconds to move", `(first) => document.querySelector('#tc-now-ms').textContent !== first`, first)
+	p.click("#tc-pause")
+	if p.text("#tc-pause") != "Resume" || p.text("#tc-now-state") != "Paused" {
+		t.Errorf("after Pause: %q, %q", p.text("#tc-pause"), p.text("#tc-now-state"))
+	}
+	frozen, frozenISO := p.text("#tc-now-ms"), p.text("#tc-now-iso")
+	time.Sleep(400 * time.Millisecond)
+	if p.text("#tc-now-ms") != frozen || p.text("#tc-now-iso") != frozenISO {
+		t.Error("the clock moved while paused")
+	}
+	p.click(`[data-copy-target="tc-now-sec"]`)
+	p.click(`[data-copy-target="tc-now-iso"]`)
+	if got := copied(); len(got) != 2 || got[0] != p.text("#tc-now-sec") || got[1] != frozenISO {
+		t.Errorf("Copy seconds and Copy ISO wrote %q", got)
+	}
+	p.click("#tc-pause")
+	p.wait("the clock to run again", `(frozen) => document.querySelector('#tc-now-ms').textContent !== frozen`, frozen)
+	if p.text("#tc-pause") != "Pause" || p.text("#tc-now-state") != "Live" {
+		t.Errorf("after Resume: %q, %q", p.text("#tc-pause"), p.text("#tc-now-state"))
+	}
+
+	// The page starts on the current moment, in the browser's own zone.
+	if got := p.value("#tc-zone"); got != "Local" {
+		t.Errorf("the zone starts as %q", got)
+	}
+	startedAt, err := strconv.ParseInt(p.value("#tc-input"), 10, 64)
+	if err != nil || startedAt < base || startedAt > base+120 {
+		t.Fatalf("the page starts on %q", p.value("#tc-input"))
+	}
+	checkResults("the start", timestamp.Instant{Sec: startedAt}, madrid)
+	if text, kind := status(); kind != "ok" || text != "Read as Unix seconds (detected from its length)." {
+		t.Errorf("the status says %q (%s)", text, kind)
+	}
+	checkWorld("the start", timestamp.Instant{Sec: startedAt}, defaultZones...)
+	if got := p.text("#tc-world tr:first-child .tc-zone-sub"); got != "Europe/Madrid" {
+		t.Errorf("the local row names the zone %q", got)
+	}
+	if want := p.text("#tc-input"); want != p.text("#tc-out-seconds") {
+		t.Errorf("the text is %q and the seconds %q", want, p.text("#tc-out-seconds"))
+	}
+	var datetime string
+	p.run(&datetime, `() => document.querySelector('#tc-datetime').value`)
+	if !strings.HasPrefix(datetime, "2026-01-01T01:00") {
+		t.Errorf("the date field shows %q for a browser in Madrid", datetime)
+	}
+
+	// Numbers: each unit, a fraction, a negative, and a unit chosen by hand.
+	for _, c := range []struct {
+		text, note string
+		at         timestamp.Instant
+	}{
+		{"1767225600", "seconds", timestamp.Instant{Sec: 1767225600}},
+		{"1767225600123", "milliseconds", timestamp.Instant{Sec: 1767225600, Nsec: 123_000_000}},
+		{"1767225600123456", "microseconds", timestamp.Instant{Sec: 1767225600, Nsec: 123_456_000}},
+		{"1767225600123456789", "nanoseconds", timestamp.Instant{Sec: 1767225600, Nsec: 123_456_789}},
+		{"1767225600.5", "seconds", timestamp.Instant{Sec: 1767225600, Nsec: 500_000_000}},
+		{"-1.5", "seconds", timestamp.Instant{Sec: -2, Nsec: 500_000_000}},
+		{"1782864000", "seconds", timestamp.Instant{Sec: 1782864000}},
+	} {
+		p.fill("#tc-input", c.text)
+		p.wait("the results for "+c.text, `(want) => document.querySelector('#tc-out-seconds').textContent === want`, wantResults(c.at, madrid)["seconds"])
+		checkResults(c.text, c.at, madrid)
+		if text, kind := status(); kind != "ok" || !strings.HasPrefix(text, "Read as Unix "+c.note) {
+			t.Errorf("%s: the status says %q (%s)", c.text, text, kind)
+		}
+		checkWorld(c.text, c.at, defaultZones...)
+	}
+	p.fill("#tc-input", "1500")
+	p.set("#tc-unit", "ms")
+	p.wait("a count of milliseconds", `() => document.querySelector('#tc-out-milliseconds').textContent === '1500'`)
+	p.set("#tc-unit", "ns")
+	p.wait("a count of nanoseconds", `() => document.querySelector('#tc-out-nanoseconds').textContent === '1500'`)
+	p.set("#tc-unit", "s")
+	p.fill("#tc-input", "999999999999999")
+	if text, kind := p.waitStatus("#tc-status"); kind != "error" || text != timestamp.MsgRange {
+		t.Errorf("seconds beyond year 9999: %q (%s)", text, kind)
+	}
+	p.set("#tc-unit", "auto")
+
+	// Dates in every spelling: the same moment from each.
+	moment := timestamp.Instant{Sec: 1781517600}
+	for _, spelling := range []string{
+		"2026-06-15T12:00:00+02:00", "2026-06-15T10:00:00Z", "2026-06-15 10:00:00 UTC", "2026-06-15T12:00:00", "20260615T100000Z",
+		"Mon, 15 Jun 2026 12:00:00 +0200", "Mon, 15 Jun 2026 06:00:00 EDT", "Monday, 15 June 2026 10:00 GMT",
+	} {
+		p.fill("#tc-input", spelling)
+		p.wait("the date "+spelling, `(want) => document.querySelector('#tc-out-seconds').textContent === want`, "1781517600")
+		checkResults(spelling, moment, madrid)
+		if text, kind := status(); kind != "ok" || !strings.HasPrefix(text, "Read as ") {
+			t.Errorf("%s: the status says %q (%s)", spelling, text, kind)
+		}
+	}
+	p.fill("#tc-input", "2026-06-15 12:00")
+	if text, _ := status(); !strings.Contains(text, "without an offset, so in your local zone (Europe/Madrid)") {
+		t.Errorf("a date without an offset: %q", text)
+	}
+	p.fill("#tc-input", "Thu, 01 Jan 2026 00:00:00 +0000")
+	if text, _ := status(); text != "Read as an RFC 2822 date at UTC+00:00." {
+		t.Errorf("an RFC 2822 date: %q", text)
+	}
+
+	// The relative time counts from the clock of the page.
+	for _, c := range []struct{ text, want string }{
+		{"1577836800", "6 years ago"}, {"1767225000", "just now|seconds ago|minutes ago"}, {"1767312000", "in 23 hours|in 1 day"},
+		{"1830297600", "in 1 year"}, {"1771000000", "in 1 month"},
+	} {
+		p.fill("#tc-input", c.text)
+		p.wait("the relative time of "+c.text, `(text) => document.querySelector('#tc-input').value === text && document.querySelector('#tc-out-seconds').textContent !== ''`, c.text)
+		got := p.text("#tc-out-relative")
+		ok := false
+		for want := range strings.SplitSeq(c.want, "|") {
+			ok = ok || strings.Contains(got, want)
+		}
+		if !ok {
+			t.Errorf("%s is %q relative to now, want %s", c.text, got, c.want)
+		}
+	}
+
+	// Things that cannot be read say so, and clear what was there.
+	for _, c := range []struct{ text, want string }{
+		{"banana", timestamp.MsgUnreadable}, {"2026-02-30", timestamp.MsgNoSuchDate}, {"253402300800", ""}, {"1.2.3", timestamp.MsgUnreadable},
+	} {
+		p.fill("#tc-input", "1767225600")
+		p.wait("a good timestamp", `() => document.querySelector('#tc-out-seconds').textContent === '1767225600'`)
+		p.fill("#tc-input", c.text)
+		if c.want == "" {
+			continue
+		}
+		if text, kind := p.waitStatus("#tc-status"); kind != "error" || text != c.want {
+			t.Errorf("%q: the status says %q (%s), want %q", c.text, text, kind, c.want)
+		}
+		if got := p.text("#tc-out-seconds"); got != "–" {
+			t.Errorf("%q: the results still show %q", c.text, got)
+		}
+		var disabled int
+		p.run(&disabled, `() => document.querySelectorAll('.tc-quick:disabled').length`)
+		if disabled != 7 {
+			t.Errorf("%q: %d quick buttons are disabled, want 7", c.text, disabled)
+		}
+		if rows := worldRows(); len(rows) != 1 || rows[0].Zone != "" {
+			t.Errorf("%q: the world table shows %+v", c.text, rows)
+		}
+	}
+	p.fill("#tc-input", "")
+	if text, kind := status(); text != "" || kind == "error" || p.text("#tc-out-seconds") != "–" {
+		t.Errorf("an empty field: %q (%s), %q", text, kind, p.text("#tc-out-seconds"))
+	}
+
+	// The time zone: a preset, a name typed in, an offset, a name that does not exist.
+	p.fill("#tc-input", "1767225600")
+	tokyo, _ := timestamp.ParseZone("Asia/Tokyo")
+	p.click(`[data-zone="Asia/Tokyo"]`)
+	p.wait("Tokyo", `() => document.querySelector('#tc-out-iso-local').textContent.endsWith('+09:00')`)
+	checkResults("Tokyo", timestamp.Instant{Sec: 1767225600}, tokyo)
+	if got := p.value("#tc-zone"); got != "Asia/Tokyo" {
+		t.Errorf("the preset left %q in the field", got)
+	}
+	var pressed []string
+	p.run(&pressed, `() => Array.from(document.querySelectorAll('.tc-preset[aria-pressed="true"]')).map((b) => b.dataset.zone)`)
+	if len(pressed) != 1 || pressed[0] != "Asia/Tokyo" {
+		t.Errorf("the pressed presets are %v", pressed)
+	}
+	p.fill("#tc-input", "2026-01-01 09:00:00")
+	p.wait("a date read in Tokyo", `() => document.querySelector('#tc-out-seconds').textContent === '1767225600'`)
+	if text, _ := status(); !strings.Contains(text, "so in Asia/Tokyo") {
+		t.Errorf("a date in Tokyo: %q", text)
+	}
+	cairo, _ := timestamp.ParseZone("Africa/Cairo")
+	p.set("#tc-zone", "africa/cairo")
+	p.wait("Cairo", `() => document.querySelector('#tc-out-iso-local').textContent.endsWith('+02:00')`)
+	// The text "2026-01-01 09:00:00" now reads as Cairo time.
+	checkResults("Cairo", timestamp.Instant{Sec: 1767250800}, cairo)
+	p.set("#tc-zone", "UTC+05:30")
+	p.wait("an offset", `() => document.querySelector('#tc-out-iso-local').textContent.endsWith('+05:30')`)
+	p.set("#tc-zone", "Mars/Olympus")
+	if text, kind := p.waitStatus("#tc-zone-status"); kind != "error" || !strings.Contains(text, `"Mars/Olympus"`) {
+		t.Errorf("an unknown zone: %q (%s)", text, kind)
+	}
+	if !strings.HasSuffix(p.text("#tc-out-iso-local"), "+05:30") {
+		t.Error("an unknown zone changed the results")
+	}
+	p.click(`[data-zone="Local"]`)
+	p.wait("the local zone", `() => document.querySelector('#tc-out-iso-local').textContent.endsWith('+01:00')`)
+	if text, _ := p.status("#tc-zone-status"); text != "" {
+		t.Errorf("the zone status says %q", text)
+	}
+
+	// From a date to a timestamp, including the two hours a change of clocks
+	// makes ambiguous: the one that happens twice and the one that does not happen.
+	for _, c := range []struct {
+		value string
+		zone  string
+		wall  timestamp.Wall
+	}{
+		{"2026-01-01T01:00:00.000", "Europe/Madrid", timestamp.Wall{Year: 2026, Month: 1, Day: 1, Hour: 1}},
+		{"2026-03-29T02:30:00.000", "Europe/Madrid", timestamp.Wall{Year: 2026, Month: 3, Day: 29, Hour: 2, Minute: 30}},
+		{"2026-10-25T02:30:15.250", "Europe/Madrid", timestamp.Wall{Year: 2026, Month: 10, Day: 25, Hour: 2, Minute: 30, Second: 15, Nsec: 250_000_000}},
+		{"2026-11-01T01:30:00.000", "America/New_York", timestamp.Wall{Year: 2026, Month: 11, Day: 1, Hour: 1, Minute: 30}},
+		{"1999-12-31T23:59:59.999", "Australia/Lord_Howe", timestamp.Wall{Year: 1999, Month: 12, Day: 31, Hour: 23, Minute: 59, Second: 59, Nsec: 999_000_000}},
+	} {
+		p.set("#tc-zone", c.zone)
+		zone := zoneOf(c.zone)
+		want, err := zone.FromLocal(c.wall)
+		if err != nil {
+			t.Fatal(err)
+		}
+		setDateTime(c.value)
+		p.wait("the date "+c.value, `(want) => document.querySelector('#tc-out-nanoseconds').textContent === want`, wantResults(want, zone)["nanoseconds"])
+		checkResults(c.value+" in "+c.zone, want, zone)
+		if got, wantText := p.value("#tc-input"), timestamp.FormatEpoch(want, timestamp.Seconds); got != wantText {
+			t.Errorf("%s in %s: the text field shows %q, want %q", c.value, c.zone, got, wantText)
+		}
+	}
+	p.set("#tc-zone", "Europe/Madrid")
+	setDateTime("2026-03-28T12:00:00.000")
+	start, _ := madrid.FromLocal(timestamp.Wall{Year: 2026, Month: 3, Day: 28, Hour: 12})
+	p.wait("noon in Madrid", `(want) => document.querySelector('#tc-out-seconds').textContent === want`, strconv.FormatInt(start.Sec, 10))
+
+	// The quick buttons move the moment: by exact hours, by days on the calendar of the zone.
+	plus1d, _ := madrid.AddDays(start, 1)
+	steps := []struct {
+		shift string
+		want  timestamp.Instant
+	}{
+		{"+1h", timestamp.Instant{Sec: start.Sec + 3600}},
+		{"-1h", start},
+		{"+1d", plus1d}, // across the change of clocks: 23 hours later, noon again
+	}
+	for _, step := range steps {
+		p.click(`[data-shift="` + step.shift + `"]`)
+		p.wait("the shift "+step.shift, `(want) => document.querySelector('#tc-out-seconds').textContent === want`, strconv.FormatInt(step.want.Sec, 10))
+		checkResults(step.shift, step.want, madrid)
+	}
+	if got := p.text("#tc-out-iso-local"); got != "2026-03-29T12:00:00+02:00" {
+		t.Errorf("a day after noon on the 28th is %s", got)
+	}
+	var wall string
+	p.run(&wall, `() => document.querySelector('#tc-datetime').value`)
+	if wall != "2026-03-29T12:00" {
+		t.Errorf("the date field shows %q after +1d", wall)
+	}
+	cursor := plus1d
+	for _, step := range []struct {
+		shift string
+		move  func(timestamp.Instant) (timestamp.Instant, error)
+	}{
+		{"-1d", func(at timestamp.Instant) (timestamp.Instant, error) { return madrid.AddDays(at, -1) }},
+		{"+7d", func(at timestamp.Instant) (timestamp.Instant, error) { return madrid.AddDays(at, 7) }},
+		{"day", madrid.StartOfDay},
+		{"month", madrid.StartOfMonth},
+	} {
+		next, err := step.move(cursor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.click(`[data-shift="` + step.shift + `"]`)
+		p.wait("the shift "+step.shift, `(want) => document.querySelector('#tc-out-seconds').textContent === want`, strconv.FormatInt(next.Sec, 10))
+		checkResults(step.shift, next, madrid)
+		cursor = next
+	}
+	if got := p.text("#tc-out-iso-local"); got != "2026-04-01T00:00:00+02:00" {
+		t.Errorf("the start of the month is %s", got)
+	}
+	checkWorld("the start of April", cursor, defaultZones...)
+
+	// Use now goes back to the clock.
+	p.click("#tc-use-now")
+	p.wait("the clock", `(base) => Number(document.querySelector('#tc-input').value) >= base && Number(document.querySelector('#tc-input').value) < base + 3600`, base)
+
+	// The world table: add, refuse a repeat and a stranger, remove, reset.
+	p.fill("#tc-input", "1767225600")
+	p.wait("the results", `() => document.querySelector('#tc-out-seconds').textContent === '1767225600'`)
+	at := timestamp.Instant{Sec: 1767225600}
+	checkWorld("the table", at, defaultZones...)
+	p.fill("#tc-add-zone", "Asia/Dubai")
+	p.click("#tc-add")
+	checkWorld("after Add", at, append(append([]string{}, defaultZones...), "Asia/Dubai")...)
+	if text, kind := p.status("#tc-world-status"); kind != "ok" || text != "Added Asia/Dubai." {
+		t.Errorf("after Add: %q (%s)", text, kind)
+	}
+	if got := p.value("#tc-add-zone"); got != "" {
+		t.Errorf("the add field still holds %q", got)
+	}
+	p.fill("#tc-add-zone", "asia/dubai")
+	p.press("Enter")
+	if text, kind := p.waitStatus("#tc-world-status"); kind != "warn" || text != "Asia/Dubai is already in the list." {
+		t.Errorf("after a repeat: %q (%s)", text, kind)
+	}
+	p.fill("#tc-add-zone", "Mars/Olympus")
+	p.click("#tc-add")
+	if text, kind := p.waitStatus("#tc-world-status"); kind != "error" || !strings.Contains(text, `"Mars/Olympus"`) {
+		t.Errorf("after a stranger: %q (%s)", text, kind)
+	}
+	if len(worldRows()) != len(defaultZones)+1 {
+		t.Error("a repeat or a stranger was added")
+	}
+	p.click(`[data-remove="UTC"]`)
+	withoutUTC := slices.DeleteFunc(append(append([]string{}, defaultZones...), "Asia/Dubai"), func(s string) bool { return s == "UTC" })
+	checkWorld("after Remove", at, withoutUTC...)
+	p.click("#tc-reset-zones")
+	checkWorld("after Reset", at, defaultZones...)
+	for _, name := range []string{"Local", "UTC", "America/New_York", "America/Los_Angeles", "Europe/London", "Europe/Madrid", "Asia/Tokyo", "Australia/Sydney"} {
+		p.click(`[data-remove="` + name + `"]`)
+	}
+	if rows := worldRows(); len(rows) != 1 || !strings.Contains(p.text("#tc-world"), "No time zones") {
+		t.Errorf("an empty table shows %+v", rows)
+	}
+	p.click("#tc-reset-zones")
+	p.click(`[data-copy-target="tc-out-iso-utc"]`)
+	if got := copied(); got[len(got)-1] != "2026-01-01T00:00:00Z" {
+		t.Errorf("Copy on a result line wrote %q", got[len(got)-1])
+	}
+
+	// The datalist offers the zones the browser knows, and no element carries a style.
+	var offered int
+	p.run(&offered, `() => document.querySelectorAll('#tc-zone-list option').length`)
+	if offered < 100 {
+		t.Errorf("the zone list has %d entries", offered)
+	}
+	var styled int
+	p.run(&styled, `() => document.querySelectorAll('[style]').length`)
+	if styled != 0 {
+		t.Errorf("%d elements carry a style attribute", styled)
 	}
 }
