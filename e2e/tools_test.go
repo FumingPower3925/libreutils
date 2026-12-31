@@ -35,6 +35,7 @@ import (
 	"testing"
 	"unicode"
 
+	"github.com/FumingPower3925/libreutils/pkg/tools/archive"
 	"github.com/FumingPower3925/libreutils/pkg/tools/envelope"
 	"github.com/FumingPower3925/libreutils/pkg/tools/imagecompress"
 	"github.com/FumingPower3925/libreutils/pkg/tools/password"
@@ -961,13 +962,15 @@ func TestArchiveManager(t *testing.T) {
 		return cells
 	}
 
-	// Create: pack three files, read the result with Go's own readers.
+	// Create: pack three files in ZIP, TAR.GZ, TAR.ZST, TAR.XZ and TAR.BZ2,
+	// reading the results back with Go's own readers.
 	p.click("#am-tab-create-tab")
 	p.choose("#am-add-drop", paths...)
 	if got := p.text("#am-queue-summary"); !strings.HasPrefix(got, "3 files, ") {
 		t.Errorf("the queue says %q", got)
 	}
 	p.fill("#am-name", "backup")
+
 	p.set("#am-format", "zip")
 	name, zipped := p.download(func() { p.click("#am-create") })
 	if message, kind := p.waitStatus("#am-status"); kind != "ok" || !strings.HasPrefix(message, "Created backup.zip") {
@@ -998,21 +1001,43 @@ func TestArchiveManager(t *testing.T) {
 	}
 	same("backup.tar.gz", untar(t, inflated))
 
-	// A gzip file holds one file; asking for three is refused in words.
+	for _, format := range []string{"tar.zst", "tar.xz", "tar.bz2"} {
+		p.set("#am-format", format)
+		name, packed := p.download(func() { p.click("#am-create") })
+		p.waitStatus("#am-status")
+		if name != "backup."+format {
+			t.Errorf("format %s saved as %q", format, name)
+		}
+		res, err := archive.Extract(archive.Source{Name: name, Data: packed}, archive.Limits{})
+		if err != nil {
+			t.Fatalf("Go engine failed to extract %s: %v", name, err)
+		}
+		got := map[string][]byte{}
+		for _, f := range res.Files {
+			if !f.IsDir {
+				got[f.Name] = f.Data
+			}
+		}
+		same(name, got)
+	}
+
+	// Single-file formats reject multiple files cleanly.
 	p.set("#am-format", "gz")
 	p.click("#am-create")
 	if message, kind := p.status("#am-status"); kind != "error" || !strings.Contains(message, "exactly one file") {
 		t.Errorf("three files as GZ: %q (%s)", message, kind)
 	}
-	if calls := p.wasmCalls(); len(calls) != 2 || slices.ContainsFunc(calls, func(call wasmCall) bool { return call.Action != "create" || !call.Transferred }) {
-		t.Errorf("the module was called with %+v, want two creates with their buffers handed over", calls)
+	// Streaming create passes File handles (0 bytes copied on main thread).
+	if calls := p.wasmCalls(); len(calls) != 5 || slices.ContainsFunc(calls, func(call wasmCall) bool { return call.Action != "create" || call.Bytes != 0 }) {
+		t.Errorf("the module was called with %+v, want 5 streaming creates with 0 bytes copied on main thread", calls)
 	}
 
-	// Open: list what the browser itself packed, then unpack it.
+	// Open: list what the browser packed. No awkward "Read ..." status message.
 	p.click("#am-tab-open-tab")
 	p.choose("#am-drop", tempFile(t, "backup.zip", zipped))
-	if message, kind := p.waitStatus("#am-status"); message != "Read backup.zip." || kind != "ok" {
-		t.Fatalf("reading the ZIP: %q (%s)", message, kind)
+	p.wait("listing to appear", `() => !document.getElementById('am-listing').hidden`)
+	if message, _ := p.status("#am-status"); message != "" {
+		t.Errorf("opening an archive should not show a 'Read ...' status, got %q", message)
 	}
 	if got := p.text("#am-title"); got != "backup.zip" {
 		t.Errorf("listing title %q", got)
@@ -1020,9 +1045,41 @@ func TestArchiveManager(t *testing.T) {
 	if got := p.text("#am-summary"); !strings.HasPrefix(got, "ZIP archive · 3 files · ") {
 		t.Errorf("listing summary %q", got)
 	}
-	if got := rows("#am-entries"); !slices.Equal(slices.Sorted(slices.Values(got)), names) {
-		t.Errorf("the listing shows %v, want %v", got, names)
+	// Default sort is Largest first: data.bin (64 KB) must be row 0.
+	if got := rows("#am-entries"); len(got) != 3 || got[0] != "data.bin" {
+		t.Errorf("default largest-first listing = %v, want data.bin first", got)
 	}
+
+	// Single-file preview: text and image.
+	previewTxt := p.find(`() => Array.from(document.querySelectorAll('#am-entries tr'))
+		.find((row) => row.cells[0].textContent === 'notes.txt')?.querySelector('button[aria-label^="Preview"]')`)
+	p.click(previewTxt)
+	p.wait("text preview", `() => !document.getElementById('am-preview').hidden && document.querySelector('#am-preview-body pre')?.textContent.includes('remember the milk')`)
+
+	previewImg := p.find(`() => Array.from(document.querySelectorAll('#am-entries tr'))
+		.find((row) => row.cells[0].textContent === 'photo.jpg')?.querySelector('button[aria-label^="Preview"]')`)
+	p.click(previewImg)
+	p.wait("image preview", `() => {
+		const img = document.querySelector('#am-preview-body img');
+		return Boolean(img && img.src.startsWith('blob:') && img.complete && img.naturalWidth > 0);
+	}`)
+	p.click("#am-preview-close")
+	if p.visible("#am-preview") {
+		t.Error("preview drawer stayed visible after Close")
+	}
+
+	// Single-file extract directly from the row without extracting the whole archive.
+	dlTxt := p.find(`() => Array.from(document.querySelectorAll('#am-entries tr'))
+		.find((row) => row.cells[0].textContent === 'notes.txt')?.querySelector('button[aria-label^="Download"]')`)
+	saved, singleData := p.download(func() { p.click(dlTxt) })
+	if saved != "notes.txt" || !bytes.Equal(singleData, files["notes.txt"]) {
+		t.Errorf("single-file download saved %q (%d bytes)", saved, len(singleData))
+	}
+	if message, kind := p.waitStatus("#am-status"); kind != "ok" || !strings.HasPrefix(message, "Extracted notes.txt") {
+		t.Errorf("single-file download status: %q (%s)", message, kind)
+	}
+
+	// Extract all via streaming session.
 	p.click("#am-extract")
 	if message, kind := p.waitStatus("#am-status"); message != "Extracted 3 files." || kind != "ok" {
 		t.Fatalf("extracting the ZIP: %q (%s)", message, kind)
@@ -1036,14 +1093,13 @@ func TestArchiveManager(t *testing.T) {
 	}
 	same("what was extracted", extracted)
 
-	// A second archive: nothing of the first one stays on screen. This one
-	// is a bzip2 tarball with a link in it, which is left out and named.
+	// Open a bzip2 tarball with a symlink: previous extracted files clear, notice appears.
 	fixture := repoFile("pkg", "tools", "archive", "testdata", "sample.tar.bz2")
 	inside := untar(t, bzip2.NewReader(bytes.NewReader(readFile(t, fixture))))
 	p.choose("#am-drop", fixture)
-	message, kind := p.waitStatus("#am-status")
-	if message != "Read sample.tar.bz2." || kind != "warn" {
-		t.Fatalf("reading the tarball: %q (%s)", message, kind)
+	p.wait("tar.bz2 listing", `() => document.getElementById('am-title').textContent === 'sample.tar.bz2'`)
+	if message, _ := p.status("#am-status"); message != "" {
+		t.Errorf("opening tar.bz2 left status %q", message)
 	}
 	if p.visible("#am-extracted") || len(rows("#am-files")) != 0 {
 		t.Error("the files of the previous archive are still shown")
@@ -1064,10 +1120,30 @@ func TestArchiveManager(t *testing.T) {
 	if saved != "readme.txt" || !bytes.Equal(data, inside["docs/readme.txt"]) {
 		t.Errorf("saved %q as %q, want %q as readme.txt", data, saved, inside["docs/readme.txt"])
 	}
-	for _, call := range p.wasmCalls() {
-		if call.Module != "archive-manager" || !call.Transferred {
-			t.Errorf("call %+v: the archive must be handed over to the module, not copied", call)
+
+	// Open .7z and .rar fixtures.
+	for _, tc := range []struct {
+		file  string
+		label string
+	}{
+		{"sample.7z", "7Z archive · 2 files"},
+		{"sample.rar", "RAR archive · 2 files"},
+	} {
+		p.choose("#am-drop", repoFile("pkg", "tools", "archive", "testdata", tc.file))
+		p.wait(tc.file+" listing", `(name) => document.getElementById('am-title').textContent === name`, tc.file)
+		if got := p.text("#am-summary"); !strings.HasPrefix(got, tc.label) {
+			t.Errorf("%s summary = %q, want prefix %q", tc.file, got, tc.label)
 		}
+		previewBtn := p.find(`() => Array.from(document.querySelectorAll('#am-entries tr'))
+			.find((row) => row.cells[0].textContent === 'docs/readme.txt')?.querySelector('button[aria-label^="Preview"]')`)
+		p.click(previewBtn)
+		p.wait(tc.file+" preview", `() => !document.getElementById('am-preview').hidden && document.querySelector('#am-preview-body pre')?.textContent.includes('LibreUtils sample archive fixture')`)
+	}
+
+	// Encrypted RAR reports a clean password-protected error.
+	p.choose("#am-drop", repoFile("pkg", "tools", "archive", "testdata", "encrypted.rar"))
+	if message, kind := p.waitStatus("#am-status"); kind != "error" || !strings.Contains(strings.ToLower(message), "password") {
+		t.Errorf("encrypted.rar status = %q (%s)", message, kind)
 	}
 
 	// What is not an archive is refused, and nothing stale stays behind.
@@ -1077,6 +1153,143 @@ func TestArchiveManager(t *testing.T) {
 	}
 	if p.visible("#am-listing") || p.visible("#am-extracted") {
 		t.Error("the previous archive is still shown after a failed read")
+	}
+}
+
+func TestArchiveManagerLargeArchiveBrowser(t *testing.T) {
+	// Build a 512-entry ZIP archive covering text, truncated text (>512 KiB),
+	// image, PDF, binary, and 507 regular files to test Top-5 collapse, sort,
+	// search, chunked expand/collapse, and all preview kinds.
+	img := image.NewNRGBA(image.Rect(0, 0, 64, 64))
+	for y := range 64 {
+		for x := range 64 {
+			img.SetNRGBA(x, y, color.NRGBA{R: uint8(x * 4), G: uint8(y * 4), B: 180, A: 255})
+		}
+	}
+	var pngBuf bytes.Buffer
+	if err := png.Encode(&pngBuf, img); err != nil {
+		t.Fatal(err)
+	}
+	hugeLog := bytes.Repeat([]byte("2026-12-31 INFO archive streaming check ok\n"), 14500) // ~623 KB > 512 KB
+	pdfBytes := []byte("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n")
+	binBytes := append([]byte{0x00, 0x01, 0x02, 0x03, 0x7f, 0x80, 0xff}, bytes.Repeat([]byte("BIN\x00"), 128)...)
+
+	inputs := make([]archive.InputFile, 0, 512)
+	inputs = append(inputs,
+		archive.InputFile{Name: "assets/huge-log.txt", Data: hugeLog},
+		archive.InputFile{Name: "media/badge.png", Data: pngBuf.Bytes()},
+		archive.InputFile{Name: "docs/manual.pdf", Data: pdfBytes},
+		archive.InputFile{Name: "bin/firmware.bin", Data: binBytes},
+		archive.InputFile{Name: "reports/summary.md", Data: []byte("# Release Summary\n\nAll checks passed.\n")},
+	)
+	for i := range 507 {
+		inputs = append(inputs, archive.InputFile{
+			Name: fmt.Sprintf("items/entry-%03d.txt", i+1),
+			Data: bytes.Repeat([]byte("x"), 20+(i%40)),
+		})
+	}
+	zipData, err := archive.Create(inputs, archive.FormatZIP)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	p := newPage(t)
+	p.open(baseURL + "/tools/archive-manager/")
+	p.choose("#am-drop", tempFile(t, "release-bundle.zip", zipData))
+	p.wait("512-entry listing", `() => !document.getElementById('am-listing').hidden && document.querySelectorAll('#am-entries tr').length === 5`)
+
+	// No "Read ..." message on open.
+	if message, _ := p.status("#am-status"); message != "" {
+		t.Errorf("unexpected status after open: %q", message)
+	}
+
+	// Default Top-5 collapsed, sorted Largest first.
+	var firstRow string
+	p.run(&firstRow, `() => document.querySelector('#am-entries tr td').textContent`)
+	if firstRow != "assets/huge-log.txt" {
+		t.Errorf("row 1 = %q, want largest entry assets/huge-log.txt", firstRow)
+	}
+	if got := p.text("#am-more"); got != "Showing 5 of 512 entries" {
+		t.Errorf("pager note = %q", got)
+	}
+	if got := p.text("#am-show-more"); got != "Show 50 more" {
+		t.Errorf("show more button = %q", got)
+	}
+	if got := p.text("#am-show-all"); got != "Show all 512" {
+		t.Errorf("show all button = %q", got)
+	}
+	if p.visible("#am-collapse") {
+		t.Error("collapse button should be hidden when already collapsed to top 5")
+	}
+
+	// Chunked expand -> 55 rows, then collapse -> 5 rows, then show all -> 512 rows.
+	p.click("#am-show-more")
+	var rowCount int
+	p.run(&rowCount, `() => document.querySelectorAll('#am-entries tr').length`)
+	if rowCount != 55 || !p.visible("#am-collapse") {
+		t.Errorf("after Show 50 more: %d rows, collapse visible=%v", rowCount, p.visible("#am-collapse"))
+	}
+	p.click("#am-collapse")
+	p.run(&rowCount, `() => document.querySelectorAll('#am-entries tr').length`)
+	if rowCount != 5 {
+		t.Errorf("after Collapse: %d rows, want 5", rowCount)
+	}
+	p.click("#am-show-all")
+	p.run(&rowCount, `() => document.querySelectorAll('#am-entries tr').length`)
+	if rowCount != 512 {
+		t.Errorf("after Show all: %d rows, want 512", rowCount)
+	}
+	p.click("#am-collapse")
+
+	// Sort toggle: Name puts badge.png before huge-log.txt.
+	p.set("#am-sort", "name")
+	p.run(&firstRow, `() => document.querySelector('#am-entries tr td').textContent`)
+	if firstRow != "media/badge.png" {
+		t.Errorf("name sort row 1 = %q, want media/badge.png", firstRow)
+	}
+	p.set("#am-sort", "size")
+
+	// Instant search filter + truncated text preview (>512 KiB) + full download.
+	p.fill("#am-search", "huge-log")
+	if got := p.text("#am-match-count"); got != "1 / 512" {
+		t.Errorf("match count = %q, want 1 / 512", got)
+	}
+	p.click(`#am-entries tr button[aria-label^="Preview"]`)
+	p.wait("truncated text preview", `() => !document.getElementById('am-preview').hidden && !document.getElementById('am-preview-notice').hidden`)
+	if got := p.text("#am-preview-notice"); !strings.Contains(got, "512.0 KB") {
+		t.Errorf("truncation notice = %q", got)
+	}
+	dlName, dlBytes := p.download(func() { p.click("#am-preview-download") })
+	if dlName != "huge-log.txt" || !bytes.Equal(dlBytes, hugeLog) {
+		t.Errorf("preview full download saved %q (%d bytes), want huge-log.txt (%d bytes)", dlName, len(dlBytes), len(hugeLog))
+	}
+
+	// Image preview.
+	p.fill("#am-search", "badge.png")
+	p.click(`#am-entries tr button[aria-label^="Preview"]`)
+	p.wait("png preview", `() => {
+		const img = document.querySelector('#am-preview-body img');
+		return Boolean(img && img.src.startsWith('blob:') && img.complete && img.naturalWidth === 64);
+	}`)
+
+	// Binary hex preview.
+	p.fill("#am-search", "firmware.bin")
+	p.click(`#am-entries tr button[aria-label^="Preview"]`)
+	p.wait("hex preview", `() => document.querySelector('#am-preview-body pre')?.textContent.includes('00 01 02 03')`)
+
+	// PDF preview (summary + Open in new tab, zero CSP errors).
+	p.fill("#am-search", "manual.pdf")
+	p.click(`#am-entries tr button[aria-label^="Preview"]`)
+	p.wait("pdf preview", `() => document.querySelector('#am-preview-body')?.textContent.includes('Open in new tab')`)
+
+	// Clear search restores Top-5 view.
+	p.click("#am-search-clear")
+	if got := p.text("#am-match-count"); got != "512 entries" {
+		t.Errorf("after clear match count = %q, want 512 entries", got)
+	}
+	p.run(&rowCount, `() => document.querySelectorAll('#am-entries tr').length`)
+	if rowCount != 5 {
+		t.Errorf("after clear rows = %d, want 5", rowCount)
 	}
 }
 

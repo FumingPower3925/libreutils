@@ -11,6 +11,64 @@ let loading = null; // the promise of { module, go, api }, once a module was ask
 let goOutput = ''; // captured Go/TinyGo runtime output, for crash reports
 let hooksInstalled = false;
 
+// Streaming File/Blob bridge: File handles transferred via postMessage are
+// registered here so Go can read arbitrary byte ranges synchronously via
+// FileReaderSync + Blob.slice() without ever copying the whole file into RAM.
+const openFiles = new Map();
+const pinnedFiles = new Set();
+let nextFileId = 1;
+let syncReader = null;
+let activeCallId = null;
+
+function isBlob(value) {
+  return typeof Blob === 'function' && value instanceof Blob;
+}
+
+function registerBlob(blob, callFileIds) {
+  const id = nextFileId++;
+  openFiles.set(id, blob);
+  callFileIds.push(id);
+  return { __luFileId: id, name: blob.name || '', size: blob.size };
+}
+
+function prepareArgs(args, callFileIds) {
+  return args.map((arg) => {
+    if (isBlob(arg)) return registerBlob(arg, callFileIds);
+    if (Array.isArray(arg)) {
+      return arg.map((item) => (isBlob(item) ? registerBlob(item, callFileIds) : item));
+    }
+    return arg;
+  });
+}
+
+self.__luReadAt = (fileId, offset, target) => {
+  const blob = openFiles.get(fileId);
+  if (!blob) throw new Error('File handle is no longer open.');
+  if (offset >= blob.size || target.byteLength === 0) return 0;
+  const end = Math.min(blob.size, offset + target.byteLength);
+  syncReader ??= new FileReaderSync();
+  const buf = syncReader.readAsArrayBuffer(blob.slice(offset, end));
+  const view = new Uint8Array(buf);
+  target.set(view);
+  return view.byteLength;
+};
+
+self.__luPinFile = (fileId) => {
+  if (openFiles.has(fileId)) pinnedFiles.add(fileId);
+};
+
+self.__luReleaseFile = (fileId) => {
+  pinnedFiles.delete(fileId);
+  openFiles.delete(fileId);
+};
+
+self.__luWriteChunk = (chunk) => {
+  if (activeCallId == null || !chunk || chunk.byteLength === 0) return;
+  const copy = new Uint8Array(chunk.byteLength);
+  copy.set(chunk);
+  self.postMessage({ id: activeCallId, streamChunk: true, chunk: copy }, [copy.buffer]);
+};
+
 function appendOutput(text) {
   if (!text) return;
   goOutput += text;
@@ -50,6 +108,8 @@ function installOutputHooks() {
 }
 
 function fatal(error) {
+  openFiles.clear();
+  pinnedFiles.clear();
   self.postMessage({ id: null, fatal: true, error });
   self.close();
 }
@@ -140,13 +200,21 @@ self.onmessage = async ({ data }) => {
     return;
   }
 
+  const callFileIds = [];
+  const prepared = prepareArgs(args || [], callFileIds);
+  activeCallId = id;
   let outcome;
   try {
-    outcome = state.api.call(action, args || []);
+    outcome = state.api.call(action, prepared);
   } catch (err) {
     // A trap, or an exit in the middle of a call, leaves the module unusable.
     fatal(describeCrash(err instanceof Error ? err.message : String(err)));
     return;
+  } finally {
+    activeCallId = null;
+    for (const fileId of callFileIds) {
+      if (!pinnedFiles.has(fileId)) openFiles.delete(fileId);
+    }
   }
   if (state.go.exited || !outcome) {
     fatal(describeCrash(state.go.exitCode != null ? `exit code ${state.go.exitCode}` : ''));

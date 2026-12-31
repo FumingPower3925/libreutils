@@ -64,12 +64,55 @@ jobs:
           go mod tidy -diff
           go -C magefiles mod verify
           go -C magefiles mod tidy -diff
-          modules="$(go list -m -f '{{if not .Main}}{{.Path}}{{end}}' all)"
-          if [ "$modules" != "maragu.dev/gomponents" ]; then
-            echo "The only dependency is maragu.dev/gomponents, which has none of its own. Found:"
-            echo "$modules"
+
+          # Host site/build packages and all non-archive engines may only compile
+          # maragu.dev/gomponents (strictly isolated from archive codec modules).
+          host_mods="$(go list -deps -f '{{if and .Module (not .Module.Main)}}{{.Module.Path}}{{end}}' \
+            ./cmd/build ./internal/site ./internal/ui ./internal/registry ./internal/tools/... \
+            ./pkg/tools/checksum ./pkg/tools/envelope ./pkg/tools/imagecompress \
+            ./pkg/tools/metadatascrubber ./pkg/tools/password ./pkg/tools/textencode | sort -u)"
+          if [ "$host_mods" != "maragu.dev/gomponents" ]; then
+            echo "Host and non-archive packages may only depend on maragu.dev/gomponents. Found:"
+            echo "$host_mods"
             exit 1
           fi
+
+          # TinyGo WebAssembly modules must remain 100% standard-library only.
+          tinygo_mods="$(GOOS=js GOARCH=wasm go list -deps -f '{{if and .Module (not .Module.Main)}}{{.Module.Path}}{{end}}' \
+            ./cmd/wasm/crypto-hash ./cmd/wasm/metadata-scrubber | sort -u)"
+          if [ -n "$tinygo_mods" ]; then
+            echo "TinyGo modules must not depend on third-party modules. Found:"
+            echo "$tinygo_mods"
+            exit 1
+          fi
+
+          # archive-manager.wasm may only compile stdlib + audited pure-Go archive codecs.
+          archive_mods="$(GOOS=js GOARCH=wasm go list -deps -f '{{if and .Module (not .Module.Main)}}{{.Module.Path}}{{end}}' \
+            ./cmd/wasm/archive-manager | sort -u)"
+          allowed_archive_mods="$(printf '%s\n' \
+            github.com/andybalholm/brotli \
+            github.com/bodgit/plumbing \
+            github.com/bodgit/sevenzip \
+            github.com/bodgit/windows \
+            github.com/dsnet/compress \
+            github.com/hashicorp/golang-lru/v2 \
+            github.com/klauspost/compress \
+            github.com/nwaples/rardecode/v2 \
+            github.com/pierrec/lz4/v4 \
+            github.com/spf13/afero \
+            github.com/stangelandcl/ppmd \
+            github.com/ulikunitz/xz \
+            go4.org \
+            golang.org/x/text)"
+          if [ "$archive_mods" != "$allowed_archive_mods" ]; then
+            echo "archive-manager compiled unexpected modules."
+            echo "Expected:"
+            echo "$allowed_archive_mods"
+            echo "Found:"
+            echo "$archive_mods"
+            exit 1
+          fi
+
           if grep -rn --include='*.go' '"syscall/js"' pkg; then
             echo "pkg/ holds plain Go that runs anywhere: it must not import syscall/js."
             exit 1

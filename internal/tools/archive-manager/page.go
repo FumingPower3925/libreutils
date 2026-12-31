@@ -1,59 +1,123 @@
 package archivemanager
 
 import (
-	"fmt"
-
 	g "maragu.dev/gomponents"
 	h "maragu.dev/gomponents/html"
 
 	"github.com/FumingPower3925/libreutils/internal/ui"
-	"github.com/FumingPower3925/libreutils/pkg/tools/archive"
 )
 
-// maxMiB is the largest archive the page opens, and the most it packs.
-const maxMiB = 256
-
-// formatLabels names the formats that can be written.
-var formatLabels = map[archive.Format]string{
-	archive.FormatZIP:   "ZIP (opens everywhere)",
-	archive.FormatTarGz: "TAR.GZ (compressed tarball)",
-	archive.FormatTAR:   "TAR (no compression)",
-	archive.FormatGzip:  "GZ (one file, compressed)",
+type creatableFormat struct {
+	id    string
+	label string
 }
+
+// creatableFormats lists the formats offered in the Create tab in display
+// order. tool_test.go enforces 1:1 parity with archive.CreatableFormats() so
+// the host build (cmd/build) stays completely free of archive codec imports.
+var creatableFormats = []creatableFormat{
+	{id: "zip", label: "ZIP (opens everywhere)"},
+	{id: "tar.gz", label: "TAR.GZ (gzip tarball)"},
+	{id: "tar.zst", label: "TAR.ZST (Zstandard tarball)"},
+	{id: "tar.xz", label: "TAR.XZ (XZ tarball)"},
+	{id: "tar.bz2", label: "TAR.BZ2 (bzip2 tarball)"},
+	{id: "tar", label: "TAR (no compression)"},
+	{id: "gz", label: "GZ (one file, gzip)"},
+	{id: "zst", label: "ZST (one file, Zstandard)"},
+	{id: "xz", label: "XZ (one file, XZ)"},
+	{id: "bz2", label: "BZ2 (one file, bzip2)"},
+}
+
+const searchGlyph = "M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.5 15.5 20 20"
 
 func page() g.Node {
 	var formats []g.Node
-	for _, format := range archive.CreatableFormats() {
-		formats = append(formats, h.Option(h.Value(string(format)), g.Text(formatLabels[format])))
+	for _, format := range creatableFormats {
+		formats = append(formats, h.Option(h.Value(format.id), g.Text(format.label)))
 	}
 	return ui.Bench(
 		ui.Panel(
 			ui.Tabs("What to do",
 				ui.Tab{ID: "am-tab-open", Label: "Open an archive", Panel: g.Group{
 					ui.Dropzone("am-drop", "am-file", "Drop an archive here, or choose one",
-						fmt.Sprintf("ZIP, TAR, TAR.GZ, TAR.BZ2, GZ and BZ2, up to %d MiB.", maxMiB),
-						h.Accept(".zip,.tar,.tgz,.gz,.tbz,.tbz2,.bz2,application/zip,application/gzip,application/x-tar,application/x-bzip2")),
+						"ZIP, 7z, RAR, TAR, TAR.GZ, TAR.ZST, TAR.XZ, TAR.BZ2, TAR.LZ4, GZ, ZST, XZ, BZ2, LZ4 and BR.",
+						h.Accept(".zip,.7z,.rar,.tar,.tgz,.gz,.tbz,.tbz2,.tb2,.bz2,.bz,.txz,.xz,.tzst,.zst,.zstd,.tlz4,.lz4,.br,application/zip,application/x-7z-compressed,application/vnd.rar,application/gzip,application/x-tar,application/x-bzip2,application/x-xz,application/zstd")),
 					h.Div(h.ID("am-listing"), h.Class("listing"), ui.Hidden(),
 						h.Div(h.Class("listing-head"),
 							h.Div(
 								h.H2(h.ID("am-title"), h.Class("listing-title")),
 								h.P(h.ID("am-summary"), h.Class("listing-summary")),
 							),
-							ui.Button("am-extract", "Extract the files", "primary"),
+							h.Div(h.Class("listing-actions"),
+								ui.Button("am-extract-folder", "Extract to folder", "primary", ui.Hidden()),
+								ui.Button("am-extract", "Extract all", "primary"),
+							),
+						),
+						h.Div(h.ID("am-confirm"), h.Class("confirm-box"), ui.Hidden(),
+							h.P(h.ID("am-confirm-text"), h.Class("status status-warn")),
+							ui.Row(
+								ui.Button("am-confirm-go", "Extract anyway", "primary"),
+								ui.Button("am-confirm-cancel", "Cancel", "secondary"),
+							),
 						),
 						h.Ul(h.ID("am-notices"), h.Class("notice-list")),
-						ui.Table("Contents of the archive", "am-entries", "Name", "Size", "Packed", "Modified"),
-						h.P(h.ID("am-more"), h.Class("hint"), ui.Hidden()),
+						h.Div(h.Class("browser-bar"),
+							h.Div(h.Class("browser-search"),
+								h.Label(h.For("am-search"), h.Class("sr-only"), g.Text("Filter archive entries")),
+								ui.Glyph("search-icon", searchGlyph),
+								h.Input(h.Type("search"), h.ID("am-search"), h.Class("search-input"),
+									h.Placeholder("Filter by path or filename"), h.AutoComplete("off"), h.SpellCheck("false")),
+								h.Button(h.Type("button"), h.ID("am-search-clear"), h.Class("search-clear"), h.Aria("label", "Clear filter"), ui.Hidden(), g.Text("Clear")),
+							),
+							h.Div(h.Class("browser-sort"),
+								h.Label(h.For("am-sort"), g.Text("Sort")),
+								h.Select(h.ID("am-sort"),
+									h.Option(h.Value("size"), g.Text("Largest")),
+									h.Option(h.Value("name"), g.Text("Name")),
+									h.Option(h.Value("path"), g.Text("Path")),
+								),
+							),
+							h.P(h.ID("am-match-count"), h.Class("browser-tally"), h.Aria("live", "polite")),
+						),
+						ui.Table("Contents of the archive", "am-entries", "Name", "Size", "Packed", "Modified", "Actions"),
+						h.P(h.ID("am-empty-filter"), h.Class("hint"), ui.Hidden(), g.Text("No entries match your filter.")),
+						h.Div(h.ID("am-pager"), h.Class("browser-pager"), ui.Hidden(),
+							h.P(h.ID("am-more"), h.Class("hint")),
+							ui.Row(
+								ui.Button("am-show-more", "Show 50 more", "secondary", ui.Hidden()),
+								ui.Button("am-show-all", "Show all", "secondary", ui.Hidden()),
+								ui.Button("am-collapse", "Collapse to top 5", "quiet", ui.Hidden()),
+							),
+						),
+						h.Section(h.ID("am-preview"), h.Class("preview-drawer"), h.Aria("labelledby", "am-preview-name"), ui.Hidden(),
+							h.Div(h.Class("preview-head"),
+								h.Div(
+									h.H3(h.ID("am-preview-name"), h.Class("preview-title")),
+									h.P(h.ID("am-preview-meta"), h.Class("preview-meta")),
+								),
+								ui.Row(
+									ui.Button("am-preview-download", "Download file", "secondary"),
+									ui.Button("am-preview-close", "Close", "quiet"),
+								),
+							),
+							h.P(h.ID("am-preview-notice"), h.Class("status status-warn"), ui.Hidden()),
+							h.Div(h.ID("am-preview-body"), h.Class("preview-body")),
+						),
 						h.Div(h.ID("am-extracted"), h.Class("listing"), ui.Hidden(),
 							ui.Label("Extracted files"),
 							ui.Table("Extracted files", "am-files", "Name", "Size", "Save"),
-							h.P(h.ID("am-files-more"), h.Class("hint"), ui.Hidden()),
+							h.Div(h.ID("am-files-pager"), h.Class("browser-pager"), ui.Hidden(),
+								h.P(h.ID("am-files-more"), h.Class("hint")),
+								ui.Row(
+									ui.Button("am-files-show-more", "Show 50 more", "secondary", ui.Hidden()),
+								),
+							),
 						),
 					),
 				}},
 				ui.Tab{ID: "am-tab-create", Label: "Create an archive", Panel: g.Group{
 					ui.Dropzone("am-add-drop", "am-add-file", "Drop files here, or choose them",
-						fmt.Sprintf("Up to %d MiB together.", maxMiB), h.Multiple()),
+						"Streamed directly in your browser without a fixed file-count or size cap.", h.Multiple()),
 					h.Div(h.ID("am-queue-box"), h.Class("listing"), ui.Hidden(),
 						ui.Table("Files to pack", "am-queue", "Name", "Size", "Remove"),
 						h.P(h.ID("am-queue-summary"), h.Class("hint")),
@@ -65,6 +129,7 @@ func page() g.Node {
 					),
 					ui.Row(
 						ui.Button("am-create", "Create the archive", "primary", h.Disabled()),
+						ui.Button("am-create-save", "Save stream to file", "secondary", h.Disabled(), ui.Hidden()),
 						ui.Button("am-clear", "Remove all", "secondary", h.Disabled()),
 					),
 				}},
@@ -74,10 +139,10 @@ func page() g.Node {
 		ui.Panel(
 			ui.Label("Formats"),
 			ui.Spec(
-				[2]string{"Opens", "ZIP, TAR, TAR.GZ, TAR.BZ2, GZ, BZ2"},
-				[2]string{"Creates", "ZIP, TAR, TAR.GZ, GZ"},
-				[2]string{"Size", fmt.Sprintf("up to %d MiB", maxMiB)},
-				[2]string{"Files packed", "up to 2,000"},
+				[2]string{"Opens", "ZIP, 7z, RAR, TAR, TAR.GZ, TAR.ZST, TAR.XZ, TAR.BZ2, TAR.LZ4, GZ, ZST, XZ, BZ2, LZ4, BR"},
+				[2]string{"Creates", "ZIP, TAR, TAR.GZ, TAR.ZST, TAR.XZ, TAR.BZ2, GZ, ZST, XZ, BZ2"},
+				[2]string{"Streaming", "File.slice() in a worker; bounded only by browser memory"},
+				[2]string{"Safety", "Blocks path traversal, links, devices and encrypted payloads"},
 			),
 			ui.Hint(g.Text("Links, devices and entries whose paths would land outside the archive are never unpacked. They are left out, and listed.")),
 		),

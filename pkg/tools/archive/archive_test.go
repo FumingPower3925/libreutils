@@ -193,13 +193,17 @@ func TestCreateValidatesAndDeduplicates(t *testing.T) {
 	if _, err := Create([]InputFile{{Name: "../evil", Data: []byte("x")}}, FormatZIP); !errors.Is(err, ErrZipSlip) {
 		t.Fatalf("Create with traversal name err = %v, want ErrZipSlip", err)
 	}
-	for _, format := range []Format{FormatBzip2, FormatTarBz2, FormatUnknown, "rar"} {
+	for _, format := range []Format{FormatUnknown, FormatRAR, Format7z} {
 		if _, err := Create([]InputFile{{Name: "a", Data: []byte("x")}}, format); !errors.Is(err, ErrUnsupportedFormat) {
 			t.Errorf("Create(%q) err = %v, want ErrUnsupportedFormat", format, err)
 		}
 	}
-	if !slices.Equal(CreatableFormats(), []Format{FormatZIP, FormatTarGz, FormatTAR, FormatGzip}) {
-		t.Errorf("CreatableFormats = %v", CreatableFormats())
+	wantCreatable := []Format{
+		FormatZIP, FormatTarGz, FormatTarZst, FormatTarXz, FormatTarBz2, FormatTAR,
+		FormatGzip, FormatZstd, FormatXz, FormatBzip2,
+	}
+	if !slices.Equal(CreatableFormats(), wantCreatable) {
+		t.Errorf("CreatableFormats = %v, want %v", CreatableFormats(), wantCreatable)
 	}
 
 	// Same-named inputs (two photos both called IMG_0001.jpg) must all survive.
