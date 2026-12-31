@@ -81,11 +81,12 @@ var tinyGoReleases = map[string]tinyGoArchive{
 }
 
 // moduleCompilers maps each WebAssembly module to the compiler that builds it.
-// crypto-hash and metadata-scrubber compile cleanly with TinyGo for much
-// smaller downloads; archive-manager stays on standard Go.
+// crypto-hash, image-compressor and metadata-scrubber compile cleanly with
+// TinyGo for much smaller downloads; archive-manager stays on standard Go.
 var moduleCompilers = map[string]compiler{
 	"archive-manager":   compilerGo,
 	"crypto-hash":       compilerTinyGo,
+	"image-compressor":  compilerTinyGo,
 	"metadata-scrubber": compilerTinyGo,
 }
 

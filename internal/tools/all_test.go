@@ -179,7 +179,8 @@ func TestModulesAndActionsAgree(t *testing.T) {
 // thirdParty names the engines allowed to import code that is not in the
 // standard library, and which packages each may import: the archive codecs for
 // pkg/tools/archive, the hash algorithms the standard library lacks for
-// pkg/tools/checksum, and the AEAD/KDF packages for pkg/tools/envelope/v2.
+// pkg/tools/checksum, the pure-Go image codecs for pkg/tools/imagecompress, and the
+// AEAD/KDF packages for pkg/tools/envelope/v2.
 // cmd/build has tests that check the same from the other side: nothing else
 // may import them either, and no other WebAssembly module may carry them.
 var thirdParty = map[string][]string{
@@ -199,6 +200,11 @@ var thirdParty = map[string][]string{
 		"golang.org/x/crypto/blake2s",
 		"golang.org/x/crypto/ripemd160",
 		"lukechampine.com/blake3",
+	},
+	"pkg/tools/imagecompress": {
+		"golang.org/x/image/bmp",
+		"golang.org/x/image/tiff",
+		"golang.org/x/image/webp",
 	},
 	"pkg/tools/envelope/v2": {
 		"golang.org/x/crypto/argon2",

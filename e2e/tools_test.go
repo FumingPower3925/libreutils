@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"image/gif"
 	"image/jpeg"
 	"image/png"
 	"io"
@@ -29,6 +30,8 @@ import (
 	"testing"
 	"time"
 	"unicode"
+
+	"golang.org/x/image/tiff"
 
 	"github.com/FumingPower3925/libreutils/pkg/tools/archive"
 	"github.com/FumingPower3925/libreutils/pkg/tools/envelope"
@@ -1890,99 +1893,281 @@ func untar(t *testing.T, from io.Reader) map[string][]byte {
 	}
 }
 
+func makeE2EAnimatedGIF(t *testing.T, w, h, frameCount int) []byte {
+	t.Helper()
+	pal := make(color.Palette, 256)
+	for i := range 256 {
+		pal[i] = color.RGBA{R: uint8((i * 7) % 256), G: uint8((i * 13) % 256), B: uint8((i * 23) % 256), A: 255}
+	}
+	pal[1] = color.RGBA{R: 220, G: 50, B: 30, A: 255}
+	g := &gif.GIF{LoopCount: 0, Config: image.Config{Width: w, Height: h}}
+	for f := range frameCount {
+		fp := make(color.Palette, len(pal))
+		copy(fp, pal)
+		fp[255] = color.RGBA{R: uint8(f * 20), G: 180, B: 90, A: 255}
+		img := image.NewPaletted(image.Rect(0, 0, w, h), fp)
+		for y := range h {
+			for x := range w {
+				img.SetColorIndex(x, y, uint8(((x/4+y/4)%48)+2))
+			}
+		}
+		sx := 8 + f*12
+		for y := 12; y < min(40, h); y++ {
+			for x := sx; x < min(sx+24, w); x++ {
+				img.SetColorIndex(x, y, 1)
+			}
+		}
+		g.Image = append(g.Image, img)
+		g.Delay = append(g.Delay, 10)
+		g.Disposal = append(g.Disposal, gif.DisposalNone)
+	}
+	var buf bytes.Buffer
+	if err := gif.EncodeAll(&buf, g); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
 func TestImageCompressor(t *testing.T) {
 	p := newPage(t)
 	p.open(baseURL + "/tools/image-compressor/")
 
-	// A picture with detail in it, and with a transparent corner.
-	picture := image.NewNRGBA(image.Rect(0, 0, 400, 300))
-	for y := range 300 {
-		for x := range 400 {
+	// 1. Rich photographic-detail 32-bit RGBA PNG with transparent corner and
+	// semi-transparent band.
+	picture := image.NewNRGBA(image.Rect(0, 0, 320, 240))
+	rng := rand.New(rand.NewPCG(42, 7))
+	for y := range 240 {
+		for x := range 320 {
 			alpha := uint8(255)
-			if x < 80 && y < 60 {
+			switch {
+			case x < 64 && y < 48:
 				alpha = 0
+			case y >= 48 && y < 96:
+				alpha = 128
 			}
-			picture.SetNRGBA(x, y, color.NRGBA{R: uint8(x * 255 / 400), G: uint8(y * 255 / 300), B: uint8((x ^ y) & 0xff), A: alpha})
+			// Smooth color field + subtle film grain (representative of real photos).
+			baseR := float64(x)*220/320 + 20*math.Sin(float64(y)/11)
+			baseG := float64(y)*210/240 + 20*math.Cos(float64(x)/13)
+			baseB := 130 + 60*math.Sin(float64(x+y)/25)
+			jitter := float64(rng.IntN(17) - 8)
+			clamp := func(v float64) uint8 {
+				return uint8(max(0, min(255, int(math.Round(v)))))
+			}
+			picture.SetNRGBA(x, y, color.NRGBA{
+				R: clamp(baseR + jitter),
+				G: clamp(baseG + jitter),
+				B: clamp(baseB + jitter),
+				A: alpha,
+			})
 		}
 	}
 	var encoded bytes.Buffer
 	if err := png.Encode(&encoded, picture); err != nil {
 		t.Fatal(err)
 	}
-	p.choose("#ic-drop", tempFile(t, "holiday snap.png", encoded.Bytes()))
-	if message, kind := p.waitStatus("#ic-status"); kind == "error" || !strings.Contains(message, "400×300 pixels.") {
-		t.Fatalf("compressing: %q (%s)", message, kind)
+	pngPath := tempFile(t, "holiday snap.png", encoded.Bytes())
+	p.choose("#ic-drop", pngPath)
+	p.wait("single PNG result", `() => !document.getElementById('ic-result').hidden && document.getElementById('ic-result-meta').textContent.includes('320×240') && document.getElementById('ic-result-meta').textContent.includes('colors')`)
+	// Clean single-file mode: no redundant green banner, no batch queue.
+	if message, _ := p.status("#ic-status"); message != "" {
+		t.Errorf("single-file clean compression should not show a redundant status banner, got %q", message)
 	}
-	if !p.visible("#ic-preview") {
-		t.Error("no preview is shown")
+	if p.visible("#ic-batch") || !p.visible("#ic-before") || !p.visible("#ic-preview") {
+		t.Error("single-file mode must hide batch queue and show Before / After previews")
+	}
+	name, data := p.download(func() { p.click("#ic-download") })
+	if name != "holiday snap-compressed.png" {
+		t.Fatalf("saved %q, want holiday snap-compressed.png", name)
+	}
+	if len(data) >= encoded.Len()/2 {
+		t.Errorf("quantized PNG was %d bytes vs %d original; expected >50%% savings", len(data), encoded.Len())
+	}
+	decPNG, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("decode quantized PNG: %v", err)
+	}
+	if _, ok := decPNG.(*image.Paletted); !ok {
+		t.Errorf("quantized PNG decoded as %T, want *image.Paletted", decPNG)
+	}
+	if _, _, _, a := decPNG.At(10, 10).RGBA(); a != 0 {
+		t.Errorf("transparent corner alpha = %d, want 0", a>>8)
+	}
+	if _, _, _, a := decPNG.At(160, 72).RGBA(); a>>8 < 80 || a>>8 > 180 {
+		t.Errorf("semi-transparent band alpha = %d, want ~128", a>>8)
 	}
 
-	// JPEG is the default. It has no transparency: what was transparent
-	// becomes white, not black.
-	name, data := p.download(func() { p.click("#ic-download") })
-	decoded, err := jpeg.Decode(bytes.NewReader(data))
+	// Switching to JPEG flattens transparency onto white and resizes cleanly.
+	p.set("#ic-format", "jpeg")
+	p.wait("JPEG conversion", `() => document.getElementById('ic-result-meta').textContent.includes('→ JPEG')`)
+	p.set("#ic-max-width", "150")
+	width, height := imagecompress.FitDimensions(320, 240, 150, 0)
+	p.wait("resized JPEG", `(want) => document.getElementById('ic-result-meta').textContent.includes(want)`, fmt.Sprintf("320×240 → %d×%d", width, height))
+	name, data = p.download(func() { p.click("#ic-download") })
+	decJPG, err := jpeg.Decode(bytes.NewReader(data))
 	if name != "holiday snap-compressed.jpg" || err != nil {
 		t.Fatalf("saved %q, which decodes with %v", name, err)
 	}
-	if size := decoded.Bounds().Size(); size != image.Pt(400, 300) {
-		t.Errorf("the JPEG is %v", size)
+	if size := decJPG.Bounds().Size(); size != image.Pt(width, height) {
+		t.Errorf("resized JPEG is %v, want %dx%d", size, width, height)
 	}
-	if r, g, b, _ := decoded.At(20, 20).RGBA(); r>>8 < 240 || g>>8 < 240 || b>>8 < 240 {
-		t.Errorf("the transparent corner became rgb(%d, %d, %d), want white", r>>8, g>>8, b>>8)
-	}
-	var disabled bool
-	p.run(&disabled, `() => document.getElementById('ic-quality').disabled`)
-	if disabled {
-		t.Error("the quality cannot be set for JPEG")
+	if r, g, b, _ := decJPG.At(8, 8).RGBA(); r>>8 < 240 || g>>8 < 240 || b>>8 < 240 {
+		t.Errorf("transparent corner became rgb(%d,%d,%d), want white", r>>8, g>>8, b>>8)
 	}
 
-	// A bound resizes, to exactly the size the Go engine would choose, and
-	// the picture is compressed again on its own.
-	p.set("#ic-max-width", "150")
-	width, height := imagecompress.FitDimensions(400, 300, 150, 0)
-	if message, kind := p.waitStatus("#ic-status"); kind == "error" || !strings.Contains(message, fmt.Sprintf("400×300 → %d×%d pixels.", width, height)) {
-		t.Fatalf("resizing: %q (%s)", message, kind)
-	}
-	_, data = p.download(func() { p.click("#ic-download") })
-	if config, err := jpeg.DecodeConfig(bytes.NewReader(data)); err != nil || config.Width != width || config.Height != height {
-		t.Errorf("the resized JPEG is %d×%d (%v), want %d×%d", config.Width, config.Height, err, width, height)
-	}
-
-	// PNG is lossless: the quality means nothing and is switched off; the
-	// transparent corner stays transparent.
-	p.set("#ic-format", "png")
-	if message, kind := p.waitStatus("#ic-status"); kind == "error" {
-		t.Fatalf("as PNG: %q (%s)", message, kind)
-	}
-	p.run(&disabled, `() => document.getElementById('ic-quality').disabled`)
-	if !disabled {
-		t.Error("the quality can be set for PNG, where it means nothing")
-	}
-	name, data = p.download(func() { p.click("#ic-download") })
-	lossless, err := png.Decode(bytes.NewReader(data))
-	if name != "holiday snap-compressed.png" || err != nil {
-		t.Fatalf("saved %q, which decodes with %v", name, err)
-	}
-	if _, _, _, alpha := lossless.At(5, 5).RGBA(); lossless.Bounds().Size() != image.Pt(width, height) || alpha != 0 {
-		t.Errorf("the PNG is %v with alpha %d in the corner", lossless.Bounds().Size(), alpha)
-	}
-
+	// WebP output uses browser canvas.
 	p.set("#ic-format", "webp")
-	if message, kind := p.waitStatus("#ic-status"); kind == "error" {
-		t.Fatalf("as WebP: %q (%s)", message, kind)
-	}
+	p.wait("WebP conversion", `() => document.getElementById('ic-result-meta').textContent.includes('→ WebP')`)
 	name, data = p.download(func() { p.click("#ic-download") })
 	if name != "holiday snap-compressed.webp" || len(data) < 12 || string(data[:4]) != "RIFF" || string(data[8:12]) != "WEBP" {
-		t.Errorf("saved %d bytes as %q, want a WebP file", len(data), name)
+		t.Errorf("saved %d bytes as %q, want WebP", len(data), name)
 	}
 
-	// What is not a picture is refused, and the old result goes away.
+	// BMP disables quality slider and produces valid BMP bytes.
+	p.set("#ic-format", "bmp")
+	p.wait("BMP conversion", `() => document.getElementById('ic-result-meta').textContent.includes('→ BMP')`)
+	var disabled bool
+	p.run(&disabled, `() => document.getElementById('ic-quality').disabled`)
+	if !disabled {
+		t.Error("quality slider should be disabled for BMP")
+	}
+	name, data = p.download(func() { p.click("#ic-download") })
+	if name != "holiday snap-compressed.bmp" || len(data) < 26 || string(data[:2]) != "BM" {
+		t.Errorf("saved %d bytes as %q, want BMP", len(data), name)
+	}
+
+	// 2. Animated GIF optimization preserves animation, reduces size, and resizes all frames.
+	p.click("#ic-clear")
+	p.set("#ic-max-width", "")
+	p.set("#ic-format", "auto")
+	p.set("#ic-quality", "60")
+	gifBytes := makeE2EAnimatedGIF(t, 180, 120, 6)
+	gifPath := tempFile(t, "loop.gif", gifBytes)
+	p.choose("#ic-drop", gifPath)
+	p.wait("animated GIF result", `() => !document.getElementById('ic-result').hidden && document.getElementById('ic-result-meta').textContent.includes('6 frames')`)
+	if message, _ := p.status("#ic-status"); message != "" {
+		t.Errorf("animated GIF clean compression left banner %q", message)
+	}
+	name, data = p.download(func() { p.click("#ic-download") })
+	if name != "loop-compressed.gif" || len(data) >= len(gifBytes) {
+		t.Fatalf("GIF download = %q (%d vs %d original)", name, len(data), len(gifBytes))
+	}
+	outGIF, err := gif.DecodeAll(bytes.NewReader(data))
+	if err != nil || len(outGIF.Image) != 6 {
+		t.Fatalf("decoded GIF frames=%d err=%v", len(outGIF.Image), err)
+	}
+
+	// 3. TIFF input -> WebP output (WASM decode + canvas encode + Before preview).
+	var tiffBuf bytes.Buffer
+	if err := tiff.Encode(&tiffBuf, picture, &tiff.Options{Compression: tiff.Deflate}); err != nil {
+		t.Fatal(err)
+	}
+	p.click("#ic-clear")
+	p.set("#ic-format", "webp")
+	p.choose("#ic-drop", tempFile(t, "scan.tiff", tiffBuf.Bytes()))
+	p.wait("TIFF -> WebP result", `() => !document.getElementById('ic-result').hidden && document.getElementById('ic-result-meta').textContent.includes('TIFF → WebP')`)
+	p.wait("TIFF before preview", `() => {
+		const img = document.getElementById('ic-before');
+		return Boolean(img && img.complete && img.naturalWidth > 0);
+	}`)
+
+	// 4. SVG input -> 64x64 ICO favicon output.
+	svgBytes := []byte(`<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128"><rect width="128" height="128" rx="24" fill="#c83e2b"/><circle cx="64" cy="64" r="36" fill="#f7f5f0"/></svg>`)
+	svgPath := tempFile(t, "badge.svg", svgBytes)
+	p.click("#ic-clear")
+	p.set("#ic-format", "ico")
+	p.set("#ic-ico-size", "64")
+	p.choose("#ic-drop", svgPath)
+	p.wait("SVG -> ICO result", `() => !document.getElementById('ic-result').hidden && document.getElementById('ic-result-meta').textContent.includes('64×64')`)
+	name, data = p.download(func() { p.click("#ic-download") })
+	if name != "badge-compressed.ico" || imagecompress.DetectFormat(data) != imagecompress.FormatICO {
+		t.Fatalf("SVG -> ICO saved %q (detected %q)", name, imagecompress.DetectFormat(data))
+	}
+
+	// 5. Batch multi-image mode: compact queue, zero redundant green banner,
+	// hovering <dialog> modal preview on row click, and store-mode ZIP download.
+	p.click("#ic-clear")
+	p.set("#ic-format", "auto")
+	p.set("#ic-quality", "75")
+	p.choose("#ic-drop", pngPath, gifPath, svgPath)
+	p.wait("batch queue ready", `() => !document.getElementById('ic-batch').hidden && document.querySelectorAll('#ic-queue tr').length === 3 && document.getElementById('ic-batch-title').textContent === '3 of 3 images ready'`)
+	if message, _ := p.status("#ic-status"); message != "" {
+		t.Errorf("batch clean compression must not show a redundant status banner, got %q", message)
+	}
+	if p.visible("#ic-result") {
+		t.Error("multi-file mode must hide the inline single-file comparison card")
+	}
+
+	// Clicking Preview on row 2 opens the centered hovering <dialog> modal.
+	secondPreview := p.find(`() => document.querySelectorAll('#ic-queue tr')[1]?.querySelector('button[aria-label^="Preview"]')`)
+	p.click(secondPreview)
+	var modalOpen bool
+	p.run(&modalOpen, `() => document.getElementById('ic-modal').open`)
+	if !modalOpen {
+		t.Fatal("clicking Preview in multi-file mode did not open #ic-modal via showModal()")
+	}
+	if got := p.text("#ic-modal-name"); got != "loop.gif" {
+		t.Errorf("modal title = %q, want loop.gif", got)
+	}
+	p.wait("modal Before/After images", `() => {
+		const a = document.getElementById('ic-modal-before');
+		const b = document.getElementById('ic-modal-preview');
+		return Boolean(a && b && a.complete && b.complete && a.naturalWidth > 0 && b.naturalWidth > 0);
+	}`)
+	// Modal Download works and Escape closes the hovering dialog cleanly.
+	dlName, dlBytes := p.download(func() { p.click("#ic-modal-download") })
+	if dlName != "loop-compressed.gif" || len(dlBytes) == 0 {
+		t.Errorf("modal download saved %q (%d bytes)", dlName, len(dlBytes))
+	}
+	p.press("Escape")
+	p.run(&modalOpen, `() => document.getElementById('ic-modal').open`)
+	if modalOpen {
+		t.Error("Escape did not close #ic-modal")
+	}
+
+	// Store-mode ZIP download contains all 3 compressed images.
+	zipName, zipData := p.download(func() { p.click("#ic-download-zip") })
+	if zipName != "compressed-images.zip" {
+		t.Fatalf("batch zip name = %q, want compressed-images.zip", zipName)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(zipData), int64(len(zipData)))
+	if err != nil {
+		t.Fatalf("batch ZIP invalid: %v", err)
+	}
+	if len(zr.File) != 3 {
+		t.Fatalf("batch ZIP has %d entries, want 3", len(zr.File))
+	}
+	gotEntries := map[string]int{}
+	for _, entry := range zr.File {
+		rc, err := entry.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := io.ReadAll(rc)
+		rc.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		gotEntries[entry.Name] = len(b)
+	}
+	for _, want := range []string{"holiday snap-compressed.png", "loop-compressed.gif", "badge-compressed.png"} {
+		if gotEntries[want] == 0 {
+			t.Errorf("batch ZIP missing or empty entry %q: %v", want, gotEntries)
+		}
+	}
+
+	// Clear resets both batch and preview cleanly.
+	p.click("#ic-clear")
+	if p.visible("#ic-batch") || p.visible("#ic-result") {
+		t.Error("Clear all left batch or preview visible")
+	}
+
+	// 6. Non-image input is refused cleanly.
 	p.choose("#ic-drop", tempFile(t, "notes.txt", []byte("not a picture")))
 	if message, kind := p.waitStatus("#ic-status"); kind != "error" || message == "" {
 		t.Errorf("a file that is no picture: %q (%s)", message, kind)
 	}
-	if p.visible("#ic-result") {
-		t.Error("the previous result is still shown after a failure")
+	if p.visible("#ic-result") || p.visible("#ic-batch") {
+		t.Error("a stale result or batch remained visible after a failure")
 	}
 }
 

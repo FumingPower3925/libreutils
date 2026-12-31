@@ -64,6 +64,10 @@ const (
 	EngineWebCrypto Engine = "webcrypto"
 	// EngineCanvas tools use the browser's own image codecs through a canvas.
 	EngineCanvas Engine = "canvas"
+	// EngineCanvasWASM tools use the browser's own image codecs through a
+	// canvas and also load a Go WebAssembly module for formats and encoders
+	// the browser does not provide.
+	EngineCanvasWASM Engine = "canvas+wasm"
 	// EngineWASM tools run Go code compiled to WebAssembly, in a worker.
 	EngineWASM Engine = "wasm"
 	// EngineWebCryptoWASM tools use the browser's cryptography API and also
@@ -75,6 +79,7 @@ var engineLabels = map[Engine]string{
 	EngineJavaScript:    "JavaScript",
 	EngineWebCrypto:     "Web Crypto",
 	EngineCanvas:        "Browser Canvas",
+	EngineCanvasWASM:    "Browser Canvas + Go WebAssembly",
 	EngineWASM:          "Go WebAssembly",
 	EngineWebCryptoWASM: "Web Crypto + Go WebAssembly",
 }
@@ -92,7 +97,7 @@ func (e Engine) Label() string {
 
 // UsesWASM reports whether tools of this engine load a WebAssembly module.
 func (e Engine) UsesWASM() bool {
-	return e == EngineWASM || e == EngineWebCryptoWASM
+	return e == EngineWASM || e == EngineWebCryptoWASM || e == EngineCanvasWASM
 }
 
 // WASMModule names a Go WebAssembly module, built from cmd/wasm/<Name>, and

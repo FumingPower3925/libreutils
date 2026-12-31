@@ -11,15 +11,23 @@ import (
 //go:embed tool.js
 var script []byte
 
-// Tool is the catalog entry. Images are decoded and encoded by the browser's
-// own codecs through a canvas, which is what its engine declaration says.
+// Tool is the catalog entry. Standard JPEG, WebP, AVIF and SVG paths use the
+// browser's own canvas codecs; animated/static GIF optimization, lossy RGBA
+// palette-quantized PNG, TIFF, BMP and ICO lazy-load the TinyGo module.
 var Tool = registry.Tool{
 	Slug:        "image-compressor",
 	Name:        "Image Compressor",
-	Description: "Shrink JPEG, PNG and WebP images by choosing the format, the quality and the largest size, using the image codecs built into your browser.",
+	Description: "Compress, resize and convert JPEG, PNG, WebP, GIF, AVIF, BMP, TIFF, ICO and SVG images, including animated GIFs, lossy PNGs and batch ZIP export.",
 	Category:    registry.CategoryImage,
-	Engine:      registry.EngineCanvas,
-	Keywords:    []string{"image", "compress", "resize", "shrink", "jpeg", "jpg", "png", "webp", "quality", "optimize", "photo"},
-	Page:        page,
-	Script:      script,
+	Engine:      registry.EngineCanvasWASM,
+	Keywords: []string{
+		"image", "compress", "resize", "shrink", "jpeg", "jpg", "png", "webp",
+		"gif", "animated", "avif", "bmp", "tiff", "ico", "favicon", "svg",
+		"batch", "zip", "quantize", "quality", "optimize", "photo",
+	},
+	Modules: []registry.WASMModule{
+		{Name: "image-compressor", Actions: []string{"compress", "decode", "encodeRGBA"}},
+	},
+	Page:   page,
+	Script: script,
 }

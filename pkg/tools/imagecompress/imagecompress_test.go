@@ -121,10 +121,13 @@ func TestRejectsBadInput(t *testing.T) {
 	if _, err := Compress(nil, Options{}); !errors.Is(err, ErrEmptyInput) {
 		t.Errorf("empty input err = %v, want ErrEmptyInput", err)
 	}
-	for _, data := range [][]byte{[]byte("GIF89a not really"), []byte("plain text"), {0x00}} {
+	for _, data := range [][]byte{[]byte("plain text"), {0x00}, []byte("SVG<svg/>")} {
 		if _, err := Compress(data, Options{}); !errors.Is(err, ErrUnsupportedFormat) {
 			t.Errorf("Compress(%q) err = %v, want ErrUnsupportedFormat", data, err)
 		}
+	}
+	if _, err := Compress([]byte("GIF89a not really"), Options{}); err == nil {
+		t.Error("corrupt GIF header was accepted")
 	}
 	valid := encodePNG(t, gradient(32, 32))
 	if _, err := Compress(valid[:len(valid)/2], Options{}); err == nil {
@@ -294,14 +297,14 @@ func TestDownscaleWeightsColourByAlpha(t *testing.T) {
 		}
 	}
 
-	// End to end through PNG: the alpha channel survives a resize.
+	// End to end through lossless PNG: the alpha channel survives a resize.
 	big := image.NewNRGBA(image.Rect(0, 0, 4, 4))
 	for y := range 4 {
 		for x := range 4 {
 			big.SetNRGBA(x, y, color.NRGBA{R: 10, G: 200, B: 30, A: uint8(60 * x)})
 		}
 	}
-	res, err := Compress(encodePNG(t, big), Options{MaxWidth: 2})
+	res, err := Compress(encodePNG(t, big), Options{Quality: 100, MaxWidth: 2})
 	if err != nil {
 		t.Fatalf("Compress: %v", err)
 	}
@@ -358,7 +361,7 @@ func TestPNGPassThroughKeepsPixelFormat(t *testing.T) {
 	for i := range pal.Pix {
 		pal.Pix[i] = uint8(i % 4)
 	}
-	res, err := Compress(encodePNG(t, pal), Options{})
+	res, err := Compress(encodePNG(t, pal), Options{Quality: 100})
 	if err != nil {
 		t.Fatalf("Compress: %v", err)
 	}
@@ -378,7 +381,7 @@ func TestPNGPassThroughKeepsPixelFormat(t *testing.T) {
 	for i := range gray.Pix {
 		gray.Pix[i] = uint8(i)
 	}
-	res, err = Compress(encodePNG(t, gray), Options{})
+	res, err = Compress(encodePNG(t, gray), Options{Quality: 100})
 	if err != nil {
 		t.Fatalf("Compress: %v", err)
 	}
@@ -387,7 +390,7 @@ func TestPNGPassThroughKeepsPixelFormat(t *testing.T) {
 	}
 
 	// Resizing a paletted image keeps its translucency exactly.
-	small, err := Compress(encodePNG(t, pal), Options{MaxWidth: 4})
+	small, err := Compress(encodePNG(t, pal), Options{Quality: 100, MaxWidth: 4})
 	if err != nil {
 		t.Fatalf("Compress resized: %v", err)
 	}

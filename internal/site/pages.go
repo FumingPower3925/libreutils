@@ -212,7 +212,7 @@ func (gen *generator) aboutPage() page {
 				h.P(g.Text(Name+" is a collection of tools for everyday jobs: inspecting and removing metadata from photos, videos, audio, PDF and Office documents before sharing them, checking a download, packing a few files, generating a password. Many sites offer the same, but ask you to upload your files to do it. Here nothing is uploaded: the page you open contains the whole tool, and your files never leave your browser.")),
 			),
 			docSection("How it works",
-				h.P(g.Text("The site is a set of plain HTML pages, generated ahead of time by a Go program. Each tool loads only its own small script. Where the work is heavy—including AES-GCM, ChaCha20-Poly1305, XChaCha20-Poly1305, Argon2id, PBKDF2, scrypt, 25 checksums, metadata scrubbing, and archive handling—it is done by Go code compiled to WebAssembly (using TinyGo v0.45.0 for crypto-hash and metadata-scrubber, and standard Go 1.27.5 for archive-manager), which runs in a background worker so the page stays responsive, and which is only downloaded when you first use that tool. Archive Manager and Checksum Generator read files incrementally via File.slice() inside their workers, so large archives (ZIP, 7z, RAR, TAR, ZST, XZ, BZ2, LZ4, BR) are inspected, unlocked with a password where encrypted (ZIP AES-256/ZipCrypto, 7z, RAR), and extracted—or packed with configurable compression levels and optional AES-256 ZIP encryption—and files of any size are hashed, without fixed size caps or whole-file copies in memory. Here is what each tool runs on:")),
+				h.P(g.Text("The site is a set of plain HTML pages, generated ahead of time by a Go program. Each tool loads only its own small script. Where the work is heavy—including AES-GCM, ChaCha20-Poly1305, XChaCha20-Poly1305, Argon2id, PBKDF2, scrypt, 25 checksums, image optimization, metadata scrubbing, and archive handling—it is done by Go code compiled to WebAssembly (using TinyGo v0.45.0 for crypto-hash, image-compressor and metadata-scrubber, and standard Go 1.27.5 for archive-manager), which runs in a background worker so the page stays responsive, and which is only downloaded when you first use that tool. Image Compressor pairs browser-native canvas codecs for JPEG, WebP, AVIF and SVG with its lazy-loaded TinyGo module for animated GIF optimization, lossy RGBA palette-quantized PNG, TIFF, BMP and ICO. Archive Manager and Checksum Generator read files incrementally via File.slice() inside their workers, so large archives (ZIP, 7z, RAR, TAR, ZST, XZ, BZ2, LZ4, BR) are inspected, unlocked with a password where encrypted (ZIP AES-256/ZipCrypto, 7z, RAR), and extracted—or packed with configurable compression levels and optional AES-256 ZIP encryption—and files of any size are hashed, without fixed size caps or whole-file copies in memory. Here is what each tool runs on:")),
 				h.Div(h.Class("table-wrap"),
 					h.Table(h.Class("data-table spec-table"),
 						h.Caption(h.Class("sr-only"), g.Text("What each tool runs on")),
@@ -283,7 +283,7 @@ func (gen *generator) legalPage() page {
 							h.Tr(
 								h.Th(h.Scope("row"), h.A(h.Href("https://tinygo.org/"), h.Rel("noopener noreferrer"), g.Text("TinyGo runtime and wasm_exec.js"))),
 								h.Td(g.Text("BSD-3-Clause")),
-								h.Td(g.Text("Compiles crypto-hash and metadata-scrubber to WebAssembly, together with its runtime and wasm_exec.js.")),
+								h.Td(g.Text("Compiles crypto-hash, image-compressor and metadata-scrubber to WebAssembly, together with its runtime and wasm_exec.js.")),
 							),
 							h.Tr(
 								h.Th(h.Scope("row"), h.A(h.Href("https://llvm.org/"), h.Rel("noopener noreferrer"), g.Text("LLVM compiler-rt"))),
@@ -386,6 +386,11 @@ func (gen *generator) legalPage() page {
 								h.Td(g.Text("Reader utilities used by bodgit/sevenzip inside archive-manager.")),
 							),
 							h.Tr(
+								h.Th(h.Scope("row"), h.A(h.Href("https://pkg.go.dev/golang.org/x/image"), h.Rel("noopener noreferrer"), g.Text("golang.org/x/image"))),
+								h.Td(g.Text("BSD-3-Clause")),
+								h.Td(g.Text("Pure-Go TIFF, BMP and WebP codecs in the image-compressor WebAssembly module.")),
+							),
+							h.Tr(
 								h.Th(h.Scope("row"), h.A(h.Href("https://pkg.go.dev/golang.org/x/text"), h.Rel("noopener noreferrer"), g.Text("golang.org/x/text"))),
 								h.Td(g.Text("BSD-3-Clause")),
 								h.Td(g.Text("Unicode text utilities used by bodgit/sevenzip and spf13/afero inside archive-manager.")),
@@ -399,7 +404,7 @@ func (gen *generator) legalPage() page {
 					license("License of TinyGo", "tinygo.txt"),
 					license("License of LLVM compiler-rt", "llvm-compiler-rt.txt"),
 					license("License of wasi-libc, cloudlibc and musl", "wasi-libc.txt"),
-					license("License of golang.org/x/crypto and golang.org/x/sys", "golang-x.txt"),
+					license("License of golang.org/x/crypto, golang.org/x/image and golang.org/x/sys", "golang-x.txt"),
 					license("License of BLAKE3 for Go", "blake3.txt"),
 					license("License of xxhash", "xxhash.txt"),
 					license("License of klauspost/cpuid", "cpuid.txt"),

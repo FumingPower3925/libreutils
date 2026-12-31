@@ -70,7 +70,7 @@ jobs:
           # hash modules).
           host_mods="$(go list -deps -f '{{if and .Module (not .Module.Main)}}{{.Module.Path}}{{end}}' \
             ./cmd/build ./internal/site ./internal/ui ./internal/registry ./internal/tools/... \
-            ./pkg/tools/checksum/algorithms ./pkg/tools/envelope ./pkg/tools/imagecompress \
+            ./pkg/tools/checksum/algorithms ./pkg/tools/envelope \
             ./pkg/tools/metadatascrubber ./pkg/tools/password ./pkg/tools/textencode | sort -u)"
           if [ "$host_mods" != "maragu.dev/gomponents" ]; then
             echo "Host and non-archive packages may only depend on maragu.dev/gomponents. Found:"
@@ -106,6 +106,16 @@ jobs:
           fi
           if [ -z "$hash_mods" ]; then
             echo "The hash module check looked at nothing."
+            exit 1
+          fi
+
+          # image-compressor.wasm and pkg/tools/imagecompress may only compile
+          # stdlib + golang.org/x/image.
+          image_mods="$(GOOS=js GOARCH=wasm go list -deps -f '{{if and .Module (not .Module.Main)}}{{.Module.Path}}{{end}}' \
+            ./cmd/wasm/image-compressor ./pkg/tools/imagecompress | sort -u)"
+          if [ "$image_mods" != "golang.org/x/image" ]; then
+            echo "image-compressor compiled unexpected modules. Expected golang.org/x/image, found:"
+            echo "$image_mods"
             exit 1
           fi
 
