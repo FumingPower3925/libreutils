@@ -13,13 +13,15 @@ import (
 // applies the same file, so that what is tested locally is what is deployed.
 //
 // The supported subset is the one the site uses: comments, rules made of a
-// path pattern followed by indented "Name: value" lines, one "*" wildcard per
-// pattern, and "! Name" lines that remove a header.
+// path pattern (or a host-scoped http/https URL pattern) followed by indented
+// "Name: value" lines, one "*" wildcard per path pattern, and "! Name" lines
+// that remove a header.
 type Headers struct {
 	rules []rule
 }
 
 type rule struct {
+	host    string
 	pattern string
 	set     [][2]string
 	remove  []string
@@ -42,15 +44,11 @@ func ParseHeaders(data []byte) (*Headers, error) {
 		}
 
 		if line[0] != ' ' && line[0] != '\t' {
-			switch {
-			case !strings.HasPrefix(trimmed, "/"):
-				return nil, fail("a rule must start with a path beginning with /, got %q", trimmed)
-			case strings.Count(trimmed, "*") > 1:
-				return nil, fail("more than one * in %q", trimmed)
-			case strings.ContainsAny(trimmed, ": \t"):
-				return nil, fail("unsupported pattern %q", trimmed)
+			host, path, err := parsePattern(trimmed)
+			if err != nil {
+				return nil, fail("%s", err)
 			}
-			headers.rules = append(headers.rules, rule{pattern: trimmed})
+			headers.rules = append(headers.rules, rule{host: host, pattern: path})
 			continue
 		}
 
@@ -79,12 +77,80 @@ func ParseHeaders(data []byte) (*Headers, error) {
 	return headers, nil
 }
 
+func parsePattern(pattern string) (host, path string, err error) {
+	if strings.ContainsAny(pattern, " \t") {
+		return "", "", fmt.Errorf("unsupported pattern %q", pattern)
+	}
+	if rest, ok := strings.CutPrefix(pattern, "https://"); ok {
+		return parseURLPattern(pattern, rest)
+	}
+	if rest, ok := strings.CutPrefix(pattern, "http://"); ok {
+		return parseURLPattern(pattern, rest)
+	}
+	if !strings.HasPrefix(pattern, "/") {
+		return "", "", fmt.Errorf("a rule must start with a path beginning with /, got %q", pattern)
+	}
+	if err := validatePathPattern(pattern); err != nil {
+		return "", "", err
+	}
+	return "", pattern, nil
+}
+
+func parseURLPattern(full, rest string) (host, path string, err error) {
+	host, pathRest, ok := strings.Cut(rest, "/")
+	if !ok || !validHostPattern(host) {
+		return "", "", fmt.Errorf("unsupported pattern %q", full)
+	}
+	path = "/" + pathRest
+	if err := validatePathPattern(path); err != nil {
+		return "", "", err
+	}
+	return host, path, nil
+}
+
+func validatePathPattern(path string) error {
+	switch {
+	case strings.Count(path, "*") > 1:
+		return fmt.Errorf("more than one * in %q", path)
+	case strings.ContainsAny(path, ": \t"):
+		return fmt.Errorf("unsupported pattern %q", path)
+	}
+	return nil
+}
+
+func validHostPattern(host string) bool {
+	if host == "" {
+		return false
+	}
+	for label := range strings.SplitSeq(host, ".") {
+		if label == "" {
+			return false
+		}
+		if name, ok := strings.CutPrefix(label, ":"); ok {
+			if !validName(name) {
+				return false
+			}
+			continue
+		}
+		for _, c := range label {
+			if !isHostChar(c) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func isHostChar(c rune) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-'
+}
+
 func validName(name string) bool {
 	if name == "" {
 		return false
 	}
 	for _, c := range name {
-		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+		if !isHostChar(c) && c != '_' {
 			return false
 		}
 	}
@@ -92,6 +158,11 @@ func validName(name string) bool {
 }
 
 func (r rule) matches(path string) bool {
+	// Host-scoped rules (such as *.pages.dev preview rules) do not apply on
+	// the local development server.
+	if r.host != "" {
+		return false
+	}
 	prefix, suffix, wildcard := strings.Cut(r.pattern, "*")
 	if !wildcard {
 		return path == r.pattern

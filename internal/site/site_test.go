@@ -212,10 +212,10 @@ func TestPagesAreCompleteAndSafe(t *testing.T) {
 		if n := len(headingPattern.FindAllString(html, -1)); n != 1 {
 			t.Errorf("%s: %d first-level headings", address, n)
 		}
-		if title := titlePattern.FindStringSubmatch(html); title == nil || !strings.Contains(title[1], Name) {
+		if title := titlePattern.FindStringSubmatch(html); len(title) < 2 || !strings.Contains(title[1], Name) {
 			t.Errorf("%s: title %q", address, title)
 		}
-		if description := metaPattern.FindStringSubmatch(html); description == nil ||
+		if description := metaPattern.FindStringSubmatch(html); len(description) < 2 ||
 			len(description[1]) < registry.MinDescription || len(description[1]) > registry.MaxDescription {
 			t.Errorf("%s: description %q is missing or not between %d and %d characters", address, description, registry.MinDescription, registry.MaxDescription)
 		}
@@ -530,6 +530,10 @@ func TestHeaders(t *testing.T) {
 		if strings.Contains(ContentSecurityPolicy, unsafe) {
 			t.Errorf("the content security policy contains %s", unsafe)
 		}
+	}
+
+	if !strings.Contains(text, "https://:project.pages.dev/*\n  X-Robots-Tag: noindex\n") {
+		t.Error("missing noindex rule for Cloudflare Pages preview deployments")
 	}
 
 	// The local server reads the file the way the production host does.

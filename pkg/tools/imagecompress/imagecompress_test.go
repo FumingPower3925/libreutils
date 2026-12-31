@@ -108,7 +108,7 @@ func TestAutoFormatAndQuality(t *testing.T) {
 	if err != nil {
 		t.Fatalf("default quality: %v", err)
 	}
-	if !(low.OutputSize < def.OutputSize && def.OutputSize < high.OutputSize) {
+	if low.OutputSize >= def.OutputSize || def.OutputSize >= high.OutputSize {
 		t.Fatalf("quality does not order output sizes: %d, %d, %d", low.OutputSize, def.OutputSize, high.OutputSize)
 	}
 
@@ -287,8 +287,8 @@ func TestDownscaleWeightsColourByAlpha(t *testing.T) {
 		t.Fatalf("pixel = %+v, want %+v", got.NRGBAAt(0, 0), want)
 	}
 
-	clear := downscale(image.NewNRGBA(image.Rect(0, 0, 4, 4)), 2, 2)
-	for _, v := range clear.Pix {
+	transparent := downscale(image.NewNRGBA(image.Rect(0, 0, 4, 4)), 2, 2)
+	for _, v := range transparent.Pix {
 		if v != 0 {
 			t.Fatal("fully transparent image did not stay fully transparent")
 		}

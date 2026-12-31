@@ -224,8 +224,8 @@ func toNRGBA(src image.Image) *image.NRGBA {
 		for i, c := range s.Palette {
 			if n, ok := c.(color.NRGBA); ok {
 				palette[i] = n
-			} else {
-				palette[i] = color.NRGBAModel.Convert(c).(color.NRGBA)
+			} else if n, ok := color.NRGBAModel.Convert(c).(color.NRGBA); ok {
+				palette[i] = n
 			}
 		}
 		dst := image.NewNRGBA(image.Rect(0, 0, w, h))

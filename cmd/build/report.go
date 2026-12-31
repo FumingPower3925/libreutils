@@ -36,8 +36,8 @@ func gzipSize(data []byte) int {
 	var count countingWriter
 	// The level is valid and the writer never fails, so nothing here can.
 	zw, _ := gzip.NewWriterLevel(&count, gzip.BestCompression)
-	zw.Write(data)
-	zw.Close()
+	_, _ = zw.Write(data)
+	_ = zw.Close()
 	return count.n
 }
 

@@ -81,7 +81,7 @@ func TestScriptNeverCallsAnIncompleteResultClean(t *testing.T) {
 	if len(reports) < 10 {
 		t.Fatalf("only %d golden files were found", len(reports))
 	}
-	real := len(reports)
+	goldenCount := len(reports)
 
 	// Reports that contradict themselves must still be read cautiously.
 	synthetic := []jsReport{
@@ -125,10 +125,10 @@ func TestScriptNeverCallsAnIncompleteResultClean(t *testing.T) {
 	for i, got := range response.Described {
 		report := reports[i]
 		name := "synthetic report"
-		if i < real {
+		if i < goldenCount {
 			name = names[i]
-		} else if got.State != wantSynthetic[i-real] {
-			t.Errorf("synthetic report %d is shown as %q, want %q", i-real, got.State, wantSynthetic[i-real])
+		} else if got.State != wantSynthetic[i-goldenCount] {
+			t.Errorf("synthetic report %d is shown as %q, want %q", i-goldenCount, got.State, wantSynthetic[i-goldenCount])
 		}
 		states[got.State]++
 

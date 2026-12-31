@@ -628,7 +628,7 @@ func (p *page) download(action func()) (string, []byte) {
 
 // status returns the message a tool shows, and whether it is shown as an
 // error (in the live region that interrupts a screen reader).
-func (p *page) status(area string) (text string, kind string) {
+func (p *page) status(area string) (text, kind string) {
 	p.t.Helper()
 	var status struct {
 		Text string `json:"text"`
@@ -644,7 +644,7 @@ func (p *page) status(area string) (text string, kind string) {
 
 // waitStatus waits until a tool shows a final message, that is, one that
 // does not end in an ellipsis, and returns it.
-func (p *page) waitStatus(area string) (text string, kind string) {
+func (p *page) waitStatus(area string) (text, kind string) {
 	p.t.Helper()
 	p.waitFor(2*time.Minute, "the tool to finish", `(area) => {
 		const text = document.querySelector(area).textContent;

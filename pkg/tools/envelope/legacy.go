@@ -203,7 +203,7 @@ func safeLegacyFilename(name string) string {
 // safeLegacyMIMEType keeps the MIME hint only when it is a plain type/subtype.
 func safeLegacyMIMEType(mime string) string {
 	mime = strings.TrimSpace(mime)
-	if len(mime) == 0 || len(mime) > 127 {
+	if mime == "" || len(mime) > 127 {
 		return ""
 	}
 	slash := false

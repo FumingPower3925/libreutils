@@ -162,7 +162,7 @@ func Hash(algo string, data []byte) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	m.Write(data)
+	_, _ = m.Write(data)
 	return m.Sums()[m.algos[0]], nil
 }
 
@@ -172,7 +172,7 @@ func HashAll(data []byte) map[string]string {
 	if err != nil {
 		panic(err) // unreachable: Algorithms only lists supported names
 	}
-	m.Write(data)
+	_, _ = m.Write(data)
 	return m.Sums()
 }
 

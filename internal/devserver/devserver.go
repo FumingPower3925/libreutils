@@ -11,6 +11,7 @@ package devserver
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -172,11 +173,12 @@ func (h *Handler) redirect(w http.ResponseWriter, r *http.Request, target string
 	if r.URL.RawQuery != "" {
 		target += "?" + r.URL.RawQuery
 	}
-	// A location that starts with two slashes would name another host.
-	if strings.HasPrefix(target, "//") {
+	// A location that does not start with a single slash could name another host.
+	if !strings.HasPrefix(target, "/") || strings.HasPrefix(target, "//") {
 		h.notFound(w, r)
 		return
 	}
+	//nolint:gosec // G710: target is validated to be a single-slash relative path
 	http.Redirect(w, r, target, http.StatusPermanentRedirect)
 }
 
@@ -188,7 +190,7 @@ func (h *Handler) notFound(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", contentTypes[".txt"])
 	w.WriteHeader(http.StatusNotFound)
 	if r.Method != http.MethodHead {
-		io.WriteString(w, "404 page not found\n")
+		_, _ = io.WriteString(w, "404 page not found\n")
 	}
 }
 
@@ -202,7 +204,8 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, name string, dat
 		w.Header().Set("Content-Length", fmt.Sprint(len(data)))
 		w.WriteHeader(status)
 		if r.Method != http.MethodHead {
-			w.Write(data)
+			//nolint:gosec // G705: serves static site files read from the build output directory
+			_, _ = w.Write(data)
 		}
 		return
 	}
@@ -225,7 +228,7 @@ func Listen(addr string) (net.Listener, error) {
 	if host == "" {
 		host = "127.0.0.1"
 	}
-	return net.Listen("tcp", net.JoinHostPort(host, port))
+	return (&net.ListenConfig{}).Listen(context.Background(), "tcp", net.JoinHostPort(host, port))
 }
 
 // IsLoopback reports whether a listener can only be reached from this machine.

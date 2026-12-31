@@ -40,7 +40,7 @@ func TestDecryptLegacyV1Fixtures(t *testing.T) {
 	seen := map[string]bool{}
 	for _, f := range fixtures {
 		t.Run(f.File, func(t *testing.T) {
-			payload, err := os.ReadFile(filepath.Join("testdata/legacy_v1", f.File))
+			payload, err := os.ReadFile(filepath.Join("testdata", "legacy_v1", f.File))
 			if err != nil {
 				t.Fatalf("read payload: %v", err)
 			}

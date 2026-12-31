@@ -104,7 +104,7 @@ export function init(lu) {
       $('#am-summary').textContent = summarize(listing, lu.formatBytes);
       $('#am-notices').replaceChildren(...notices(listing).map((text) => el('li', { class: 'status status-warn', text })));
       $('#am-entries').replaceChildren(...listing.entries.slice(0, MAX_ROWS).map((entry) => el('tr', {},
-        el('td', { class: 'mono', text: entry.name + (entry.encrypted ? ' 🔒' : '') }),
+        el('td', { class: 'mono', text: entry.name + (entry.encrypted ? ' (encrypted)' : '') }),
         el('td', { text: entry.isDir ? 'Folder' : lu.formatBytes(entry.size) }),
         el('td', { text: entry.isDir ? '' : lu.formatBytes(entry.compressedSize) }),
         el('td', { text: entry.modTime ? entry.modTime.slice(0, 16).replace('T', ' ') : '' }),

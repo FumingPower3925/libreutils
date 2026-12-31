@@ -41,7 +41,7 @@ func Run(t testing.TB, harness string, input, output any) {
 		t.Fatal(err)
 	}
 
-	cmd := exec.Command(node, path)
+	cmd := exec.CommandContext(t.Context(), node, path)
 	cmd.Stdin = bytes.NewReader(payload)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -73,7 +73,7 @@ func Check(t testing.TB, name string, source []byte, module bool) {
 	if err := os.WriteFile(path, source, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if output, err := exec.Command(node, "--check", path).CombinedOutput(); err != nil {
+	if output, err := exec.CommandContext(t.Context(), node, "--check", path).CombinedOutput(); err != nil {
 		t.Errorf("%s does not parse: %v\n%s", name, err, output)
 	}
 }

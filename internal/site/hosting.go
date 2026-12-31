@@ -69,6 +69,8 @@ func (gen *generator) headersFile() []byte {
 	for _, pattern := range []string{pathHome, pathAbout, pathLegal, "/tools/*", pathNotFound, strings.TrimSuffix(pathNotFound, ".html")} {
 		rule(pattern, "Cache-Control: "+cacheRecheck)
 	}
+	// Keep Cloudflare Pages preview deployments out of search indexes.
+	rule("https://:project.pages.dev/*", "X-Robots-Tag: noindex")
 	return []byte(strings.TrimRight(b.String(), "\n") + "\n")
 }
 

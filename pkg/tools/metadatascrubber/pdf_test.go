@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -65,11 +66,11 @@ var pdfXrefEntry = regexp.MustCompile(`(?m)^(\d{10}) (\d{5}) n ?\r?$`)
 // fails unless every in-use entry still points at the start of an object.
 func checkPDFXref(t testing.TB, pdf []byte) {
 	t.Helper()
-	i := bytes.LastIndex(pdf, []byte("startxref"))
-	if i < 0 {
+	_, after, ok := bytes.CutLast(pdf, []byte("startxref"))
+	if !ok {
 		t.Fatal("no startxref")
 	}
-	fields := strings.Fields(string(pdf[i+len("startxref"):]))
+	fields := strings.Fields(string(after))
 	offset, err := strconv.Atoi(fields[0])
 	if err != nil || offset >= len(pdf) || !bytes.HasPrefix(pdf[offset:], []byte("xref")) {
 		t.Fatalf("startxref %q does not point at a cross-reference table", fields[0])
@@ -599,7 +600,7 @@ func TestPDFLexer(t *testing.T) {
 		"123456789012345678901234567890": {pdfReal},
 		"true false null R":              {pdfKeyword, pdfKeyword, pdfKeyword, pdfKeyword},
 	} {
-		if got := kinds(src); fmt.Sprint(got) != fmt.Sprint(want) {
+		if got := kinds(src); !slices.Equal(got, want) {
 			t.Errorf("tokens of %q = %v, want %v", src, got, want)
 		}
 	}

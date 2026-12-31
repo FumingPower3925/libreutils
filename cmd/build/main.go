@@ -21,6 +21,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/signal"
 	"strings"
@@ -185,6 +186,8 @@ func serve(ctx context.Context, dir, addr string, stdout io.Writer) error {
 	if err := server.Shutdown(grace); err != nil {
 		server.Close()
 	}
-	<-done
+	if err := <-done; err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
 	return nil
 }
