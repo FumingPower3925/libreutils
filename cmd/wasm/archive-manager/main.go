@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"syscall/js"
 
 	"github.com/FumingPower3925/libreutils/pkg/tools/archive"
@@ -42,7 +43,12 @@ func errorResult(msg string) js.Value {
 	return obj
 }
 
-func handleList(_ js.Value, args []js.Value) any {
+func handleList(_ js.Value, args []js.Value) (res any) {
+	defer func() {
+		if r := recover(); r != nil {
+			res = errorResult(fmt.Sprintf("internal error: %v", r))
+		}
+	}()
 	if len(args) < 2 {
 		return errorResult("expected filename and archive bytes")
 	}
@@ -65,14 +71,19 @@ func handleList(_ js.Value, args []js.Value) any {
 		jsEntries.SetIndex(i, item)
 	}
 
-	res := js.Global().Get("Object").New()
-	res.Set("ok", true)
-	res.Set("format", string(format))
-	res.Set("entries", jsEntries)
-	return res
+	out := js.Global().Get("Object").New()
+	out.Set("ok", true)
+	out.Set("format", string(format))
+	out.Set("entries", jsEntries)
+	return out
 }
 
-func handleExtract(_ js.Value, args []js.Value) any {
+func handleExtract(_ js.Value, args []js.Value) (res any) {
+	defer func() {
+		if r := recover(); r != nil {
+			res = errorResult(fmt.Sprintf("internal error: %v", r))
+		}
+	}()
 	if len(args) < 2 {
 		return errorResult("expected filename and archive bytes")
 	}
@@ -93,14 +104,19 @@ func handleExtract(_ js.Value, args []js.Value) any {
 		jsFiles.SetIndex(i, item)
 	}
 
-	res := js.Global().Get("Object").New()
-	res.Set("ok", true)
-	res.Set("format", string(format))
-	res.Set("files", jsFiles)
-	return res
+	out := js.Global().Get("Object").New()
+	out.Set("ok", true)
+	out.Set("format", string(format))
+	out.Set("files", jsFiles)
+	return out
 }
 
-func handleCreate(_ js.Value, args []js.Value) any {
+func handleCreate(_ js.Value, args []js.Value) (res any) {
+	defer func() {
+		if r := recover(); r != nil {
+			res = errorResult(fmt.Sprintf("internal error: %v", r))
+		}
+	}()
 	if len(args) < 2 {
 		return errorResult("expected format and file list")
 	}
@@ -121,9 +137,9 @@ func handleCreate(_ js.Value, args []js.Value) any {
 		return errorResult(err.Error())
 	}
 
-	res := js.Global().Get("Object").New()
-	res.Set("ok", true)
-	res.Set("format", string(format))
-	res.Set("data", bytesToJS(blob))
-	return res
+	out := js.Global().Get("Object").New()
+	out.Set("ok", true)
+	out.Set("format", string(format))
+	out.Set("data", bytesToJS(blob))
+	return out
 }

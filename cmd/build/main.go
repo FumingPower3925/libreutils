@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"flag"
 	"fmt"
 	"io/fs"
@@ -87,8 +89,59 @@ func runBuild(outDir string) error {
 		}
 	}
 
-	// 4. Report exact raw and gzipped sizes for every artifact.
+	// 4. Stamp deterministic build hash (including WASM & wasm_exec.js) into sw.js.
+	if err := stampServiceWorkerHash(outDir); err != nil {
+		return err
+	}
+
+	// 5. Report exact raw and gzipped sizes for every artifact.
 	return printSizeReport(outDir)
+}
+
+func stampServiceWorkerHash(outDir string) error {
+	var paths []string
+	err := filepath.WalkDir(outDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(outDir, path)
+		if err != nil {
+			return err
+		}
+		relSlash := filepath.ToSlash(rel)
+		if relSlash == "sw.js" {
+			return nil
+		}
+		paths = append(paths, relSlash)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	sort.Strings(paths)
+
+	h := sha256.New()
+	for _, rel := range paths {
+		data, err := os.ReadFile(filepath.Join(outDir, filepath.FromSlash(rel)))
+		if err != nil {
+			return err
+		}
+		h.Write([]byte(rel))
+		h.Write([]byte{0})
+		h.Write(data)
+	}
+	buildHash := hex.EncodeToString(h.Sum(nil))[:12]
+
+	swPath := filepath.Join(outDir, "sw.js")
+	swBytes, err := os.ReadFile(swPath)
+	if err != nil {
+		return err
+	}
+	lines := strings.Split(string(swBytes), "\n")
+	if len(lines) > 0 && strings.HasPrefix(lines[0], "const CACHE_VERSION = ") {
+		lines[0] = fmt.Sprintf("const CACHE_VERSION = '%s';", buildHash)
+	}
+	return os.WriteFile(swPath, []byte(strings.Join(lines, "\n")), 0o644)
 }
 
 func copyWasmExec(outDir string) error {

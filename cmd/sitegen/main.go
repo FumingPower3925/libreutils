@@ -30,19 +30,22 @@ func generateSite(outDir string) error {
 		pages[filepath.Join("tools", tool.Slug, "index.html")] = renderToolPage(tool)
 	}
 
+	rendered := make(map[string][]byte, len(pages))
 	for relPath, node := range pages {
 		var buf bytes.Buffer
 		if err := node.Render(&buf); err != nil {
 			return fmt.Errorf("render %s: %w", relPath, err)
 		}
+		data := buf.Bytes()
+		rendered[filepath.ToSlash(relPath)] = data
 		target := filepath.Join(outDir, relPath)
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(target, buf.Bytes(), 0o644); err != nil {
+		if err := os.WriteFile(target, data, 0o644); err != nil {
 			return fmt.Errorf("write %s: %w", target, err)
 		}
 	}
 
-	return writeStaticAssets(outDir)
+	return writeStaticAssets(outDir, rendered)
 }

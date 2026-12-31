@@ -109,8 +109,8 @@ func GeneratePassword(opts PasswordOptions) (string, error) {
 
 // GeneratePassphrase generates a memorable passphrase from the built-in wordlist.
 func GeneratePassphrase(opts PassphraseOptions) (string, error) {
-	if opts.Words < 3 || opts.Words > 12 {
-		return "", errors.New("word count must be between 3 and 12")
+	if opts.Words < 5 || opts.Words > 12 {
+		return "", errors.New("word count must be between 5 and 12")
 	}
 	sep := opts.Separator
 	if sep == "" {

@@ -1,4 +1,4 @@
-const CACHE_VERSION = '1.0.0';
+const CACHE_VERSION = '__BUILD_HASH__';
 const CACHE_NAME = `libreutils-v${CACHE_VERSION}`;
 const PRECACHE_URLS = [
   '/',
@@ -15,13 +15,27 @@ const PRECACHE_URLS = [
   '/assets/styles.css',
   '/assets/app.js',
   '/assets/wasm-worker.js',
+  '/assets/wasm_exec.js',
   '/manifest.json',
   '/favicon.svg'
 ];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS)).catch(() => {})
+    caches.open(CACHE_NAME).then(async (cache) => {
+      try {
+        await cache.addAll(PRECACHE_URLS);
+      } catch (err) {
+        console.warn('[SW] Precache incomplete, caching individually:', err);
+        await Promise.allSettled(
+          PRECACHE_URLS.map((url) =>
+            cache.add(url).catch((itemErr) => {
+              console.warn(`[SW] Failed to cache ${url}:`, itemErr);
+            })
+          )
+        );
+      }
+    })
   );
   self.skipWaiting();
 });
@@ -44,14 +58,18 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Cache-first with background refresh for static pages and lazy-loaded WASM modules.
+  // Stale-while-revalidate with event.waitUntil keeping background cache writes alive.
   event.respondWith(
     caches.match(event.request).then((cached) => {
-      const networkFetch = fetch(event.request)
+      const networkPromise = fetch(event.request)
         .then((response) => {
           if (response && response.ok) {
             const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+            event.waitUntil(
+              caches.open(CACHE_NAME)
+                .then((cache) => cache.put(event.request, copy))
+                .catch((err) => console.warn('[SW] Cache update failed:', err))
+            );
           }
           return response;
         })
@@ -63,7 +81,11 @@ self.addEventListener('fetch', (event) => {
           return new Response('Offline', { status: 503 });
         });
 
-      return cached || networkFetch;
+      if (cached) {
+        event.waitUntil(networkPromise.catch(() => {}));
+        return cached;
+      }
+      return networkPromise;
     })
   );
 });

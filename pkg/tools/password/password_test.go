@@ -40,8 +40,15 @@ func TestGeneratePassword(t *testing.T) {
 }
 
 func TestGeneratePassphrase(t *testing.T) {
+	if _, err := GeneratePassphrase(PassphraseOptions{Words: 3}); err == nil {
+		t.Fatal("expected error for 3-word passphrase below minimum 5")
+	}
+	if _, err := GeneratePassphrase(PassphraseOptions{Words: 4}); err == nil {
+		t.Fatal("expected error for 4-word passphrase below minimum 5")
+	}
+
 	phrase, err := GeneratePassphrase(PassphraseOptions{
-		Words:         5,
+		Words:         6,
 		Separator:     "-",
 		Capitalize:    true,
 		IncludeNumber: true,
@@ -50,8 +57,8 @@ func TestGeneratePassphrase(t *testing.T) {
 		t.Fatalf("GeneratePassphrase: %v", err)
 	}
 	parts := strings.Split(phrase, "-")
-	if len(parts) != 5 {
-		t.Fatalf("passphrase %q parts = %d, want 5", phrase, len(parts))
+	if len(parts) != 6 {
+		t.Fatalf("passphrase %q parts = %d, want 6", phrase, len(parts))
 	}
 	for _, p := range parts {
 		if p[0] < 'A' || p[0] > 'Z' {

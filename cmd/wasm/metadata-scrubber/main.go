@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"syscall/js"
 
 	"github.com/FumingPower3925/libreutils/pkg/tools/metadatascrubber"
@@ -41,14 +42,24 @@ func errorResult(msg string) js.Value {
 	return obj
 }
 
-func handleDetectFormat(_ js.Value, args []js.Value) any {
+func handleDetectFormat(_ js.Value, args []js.Value) (res any) {
+	defer func() {
+		if r := recover(); r != nil {
+			res = string(metadatascrubber.FormatUnknown)
+		}
+	}()
 	if len(args) < 1 {
 		return string(metadatascrubber.FormatUnknown)
 	}
 	return string(metadatascrubber.DetectFormat(bytesFromJS(args[0])))
 }
 
-func handleScrub(_ js.Value, args []js.Value) any {
+func handleScrub(_ js.Value, args []js.Value) (res any) {
+	defer func() {
+		if r := recover(); r != nil {
+			res = errorResult(fmt.Sprintf("internal error: %v", r))
+		}
+	}()
 	if len(args) < 1 {
 		return errorResult("missing file bytes")
 	}
@@ -62,6 +73,10 @@ func handleScrub(_ js.Value, args []js.Value) any {
 	for i, f := range report.FieldsRemoved {
 		fields.SetIndex(i, f)
 	}
+	notes := js.Global().Get("Array").New(len(report.Notes))
+	for i, n := range report.Notes {
+		notes.SetIndex(i, n)
+	}
 
 	repObj := js.Global().Get("Object").New()
 	repObj.Set("format", string(report.Format))
@@ -70,10 +85,11 @@ func handleScrub(_ js.Value, args []js.Value) any {
 	repObj.Set("bytesRemoved", report.BytesRemoved)
 	repObj.Set("metadataBytesCleared", report.MetadataBytesCleared)
 	repObj.Set("fieldsRemoved", fields)
+	repObj.Set("notes", notes)
 
-	res := js.Global().Get("Object").New()
-	res.Set("ok", true)
-	res.Set("data", bytesToJS(cleaned))
-	res.Set("report", repObj)
-	return res
+	out := js.Global().Get("Object").New()
+	out.Set("ok", true)
+	out.Set("data", bytesToJS(cleaned))
+	out.Set("report", repObj)
+	return out
 }

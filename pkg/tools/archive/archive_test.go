@@ -5,6 +5,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"errors"
+	"os"
 	"testing"
 )
 
@@ -121,6 +122,28 @@ func TestZipSlipBlocked(t *testing.T) {
 	_ = tw.Close()
 	if _, err := Extract(symBuf.Bytes(), FormatTAR, ExtractOptions{}); !errors.Is(err, ErrZipSlip) {
 		t.Fatalf("TAR symlink err = %v, want ErrZipSlip", err)
+	}
+}
+
+func TestZipSymlinkBlocked(t *testing.T) {
+	var zbuf bytes.Buffer
+	zw := zip.NewWriter(&zbuf)
+	hdr := &zip.FileHeader{
+		Name:   "evil-link",
+		Method: zip.Store,
+	}
+	hdr.SetMode(os.ModeSymlink | 0o777)
+	w, err := zw.CreateHeader(hdr)
+	if err != nil {
+		t.Fatalf("zip create symlink header: %v", err)
+	}
+	_, _ = w.Write([]byte("/etc/passwd"))
+	if err := zw.Close(); err != nil {
+		t.Fatalf("zip close: %v", err)
+	}
+
+	if _, err := Extract(zbuf.Bytes(), FormatZIP, ExtractOptions{}); !errors.Is(err, ErrZipSlip) {
+		t.Fatalf("ZIP symlink err = %v, want ErrZipSlip", err)
 	}
 }
 

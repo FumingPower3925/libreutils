@@ -89,13 +89,47 @@
   }
 
   function bindTabs(container) {
+    if (!container) return;
     const btns = $$('[role="tab"]', container);
     const panels = $$('[role="tabpanel"]', container);
-    btns.forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const target = btn.getAttribute('aria-controls');
-        btns.forEach((b) => b.setAttribute('aria-selected', String(b === btn)));
-        panels.forEach((p) => p.classList.toggle('hidden', p.id !== target));
+    if (!btns.length) return;
+
+    const activate = (btn, moveFocus = false) => {
+      const target = btn.getAttribute('aria-controls');
+      btns.forEach((b) => {
+        const selected = b === btn;
+        b.setAttribute('aria-selected', String(selected));
+        b.setAttribute('tabindex', selected ? '0' : '-1');
+      });
+      panels.forEach((p) => p.classList.toggle('hidden', p.id !== target));
+      if (moveFocus) btn.focus();
+    };
+
+    const initial = btns.find((b) => b.getAttribute('aria-selected') === 'true') || btns[0];
+    activate(initial, false);
+
+    btns.forEach((btn, idx) => {
+      btn.addEventListener('click', () => activate(btn, false));
+      btn.addEventListener('keydown', (e) => {
+        let nextIdx = -1;
+        switch (e.key) {
+          case 'ArrowRight':
+            nextIdx = (idx + 1) % btns.length;
+            break;
+          case 'ArrowLeft':
+            nextIdx = (idx - 1 + btns.length) % btns.length;
+            break;
+          case 'Home':
+            nextIdx = 0;
+            break;
+          case 'End':
+            nextIdx = btns.length - 1;
+            break;
+          default:
+            return;
+        }
+        e.preventDefault();
+        activate(btns[nextIdx], true);
       });
     });
   }
@@ -104,13 +138,33 @@
   const workers = new Map();
   let nextReqId = 1;
 
+  function teardownWorker(moduleName, entry, reason) {
+    const err = new Error(reason || 'WASM worker terminated');
+    for (const p of entry.pending.values()) p.reject(err);
+    entry.pending.clear();
+    try {
+      entry.worker.terminate();
+    } catch {
+      // ignore termination errors
+    }
+    if (workers.get(moduleName) === entry) {
+      workers.delete(moduleName);
+    }
+  }
+
   function callWasm(moduleName, action, args = [], transfers = []) {
     let entry = workers.get(moduleName);
     if (!entry) {
       const worker = new Worker('/assets/wasm-worker.js');
       const pending = new Map();
+      entry = { worker, pending };
       worker.onmessage = (e) => {
         const { id, ok, result, error } = e.data || {};
+        // Fatal unkeyed worker/init error: reject all pending calls and allow respawn.
+        if (id === null || id === undefined) {
+          teardownWorker(moduleName, entry, error || 'WASM worker initialization failed');
+          return;
+        }
         const p = pending.get(id);
         if (!p) return;
         pending.delete(id);
@@ -118,12 +172,8 @@
         else p.reject(new Error(error || 'WASM error'));
       };
       worker.onerror = (err) => {
-        const msg = err.message || 'Worker error';
-        for (const p of pending.values()) p.reject(new Error(msg));
-        pending.clear();
-        workers.delete(moduleName);
+        teardownWorker(moduleName, entry, err.message || 'Worker error');
       };
-      entry = { worker, pending };
       workers.set(moduleName, entry);
     }
 
@@ -401,7 +451,9 @@
     };
 
     const generatePassphrase = () => {
-      const count = parseInt($('#pp-words').value, 10) || 5;
+      const rawCount = parseInt($('#pp-words').value, 10);
+      const count = Math.max(5, Math.min(12, Number.isNaN(rawCount) ? 6 : rawCount));
+      $('#pp-words').value = String(count);
       const sep = $('#pp-sep').value || '-';
       const cap = $('#pp-cap').checked;
       const addNum = $('#pp-num').checked;
@@ -679,6 +731,9 @@
           const fieldsList = r.fieldsRemoved && r.fieldsRemoved.length
             ? r.fieldsRemoved.map((f) => `<span class="badge">${escapeHTML(f)}</span>`).join(' ')
             : '<span class="badge badge-engine">No metadata found (already clean)</span>';
+          const notesHTML = r.notes && r.notes.length
+            ? `<div class="status status-info" style="margin-top:0.75rem;">${r.notes.map((n) => escapeHTML(n)).join('<br>')}</div>`
+            : '';
 
           card.innerHTML = `
             <div class="row" style="justify-content:space-between;margin-bottom:0.75rem;">
@@ -693,6 +748,7 @@
               Bytes removed: ${formatBytes(r.bytesRemoved)} | Metadata bytes cleared: ${formatBytes(r.metadataBytesCleared)}
             </p>
             <div class="row">${fieldsList}</div>
+            ${notesHTML}
           `;
           $('.ms-dl-btn', card).addEventListener('click', () => {
             triggerDownload(`scrubbed-${file.name}`, res.data, file.type || 'application/octet-stream');

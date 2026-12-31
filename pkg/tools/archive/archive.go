@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path"
 	"strings"
 	"time"
@@ -351,9 +352,12 @@ func extractZIP(data []byte, opts ExtractOptions) ([]ExtractedFile, error) {
 		if err != nil {
 			return nil, err
 		}
-		// Reject symlinks in zip files.
-		if f.Mode()&0o170000 == 0o120000 {
+		// Reject symlinks and special non-regular files in zip archives.
+		if f.Mode()&os.ModeSymlink != 0 {
 			return nil, fmt.Errorf("%w: symlink %q not allowed", ErrZipSlip, f.Name)
+		}
+		if f.Mode()&(os.ModeDevice|os.ModeNamedPipe|os.ModeSocket) != 0 {
+			return nil, fmt.Errorf("%w: special file %q not allowed", ErrZipSlip, f.Name)
 		}
 		if isDir {
 			out = append(out, ExtractedFile{Name: safeName, IsDir: true})

@@ -14,40 +14,49 @@ async function ensureModule(moduleName) {
   loadedModule = moduleName;
 
   readyPromise = (async () => {
-    if (typeof Go === 'undefined') {
-      importScripts('/assets/wasm_exec.js');
-    }
-    const go = new Go();
-    const wasmURL = `/wasm/${moduleName}.wasm`;
+    try {
+      if (typeof Go === 'undefined') {
+        importScripts('/assets/wasm_exec.js');
+      }
+      const go = new Go();
+      const wasmURL = `/wasm/${moduleName}.wasm`;
 
-    const readySignal = new Promise((resolve) => {
-      self.__onWasmReady = () => resolve();
-    });
+      const readySignal = new Promise((resolve) => {
+        self.__onWasmReady = () => resolve();
+      });
 
-    let result;
-    const response = await fetch(wasmURL);
-    if (!response.ok) {
-      throw new Error(`Failed to fetch ${wasmURL}: HTTP ${response.status}`);
-    }
-    if (WebAssembly.instantiateStreaming) {
-      try {
-        result = await WebAssembly.instantiateStreaming(response.clone(), go.importObject);
-      } catch (_streamErr) {
+      let result;
+      const response = await fetch(wasmURL);
+      if (!response.ok) {
+        throw new Error(`Failed to fetch ${wasmURL}: HTTP ${response.status}`);
+      }
+      if (WebAssembly.instantiateStreaming) {
+        try {
+          result = await WebAssembly.instantiateStreaming(response.clone(), go.importObject);
+        } catch (_streamErr) {
+          const bytes = await response.arrayBuffer();
+          result = await WebAssembly.instantiate(bytes, go.importObject);
+        }
+      } else {
         const bytes = await response.arrayBuffer();
         result = await WebAssembly.instantiate(bytes, go.importObject);
       }
-    } else {
-      const bytes = await response.arrayBuffer();
-      result = await WebAssembly.instantiate(bytes, go.importObject);
+
+      // go.run never resolves because Go main() blocks on select{}.
+      // If the Go runtime exits/crashes later, broadcast a fatal id:null error.
+      go.run(result.instance).catch((err) => {
+        loadedModule = null;
+        readyPromise = null;
+        self.postMessage({ id: null, ok: false, error: String(err) });
+      });
+
+      await readySignal;
+      return self.libreutilsWasm;
+    } catch (err) {
+      loadedModule = null;
+      readyPromise = null;
+      throw err;
     }
-
-    // go.run never resolves because the Go main() blocks on select{}.
-    go.run(result.instance).catch((err) => {
-      self.postMessage({ id: null, ok: false, error: String(err) });
-    });
-
-    await readySignal;
-    return self.libreutilsWasm;
   })();
 
   return readyPromise;

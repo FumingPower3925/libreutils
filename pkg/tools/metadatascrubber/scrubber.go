@@ -29,6 +29,7 @@ type Report struct {
 	BytesRemoved         int      `json:"bytesRemoved"`
 	MetadataBytesCleared int      `json:"metadataBytesCleared"`
 	FieldsRemoved        []string `json:"fieldsRemoved"`
+	Notes                []string `json:"notes,omitempty"`
 }
 
 var (
@@ -138,11 +139,11 @@ func scrubJPEG(data []byte) ([]byte, Report, error) {
 			continue
 		}
 
-		if pos+2 > len(data) {
+		if len(data)-pos < 2 {
 			return nil, Report{Format: FormatJPEG}, fmt.Errorf("%w: truncated JPEG segment length", ErrMalformedFile)
 		}
 		segLen := int(binary.BigEndian.Uint16(data[pos : pos+2]))
-		if segLen < 2 || pos+segLen > len(data) {
+		if segLen < 2 || segLen > len(data)-pos {
 			return nil, Report{Format: FormatJPEG}, fmt.Errorf("%w: invalid JPEG segment length %d", ErrMalformedFile, segLen)
 		}
 		payload := data[pos+2 : pos+segLen]
@@ -157,7 +158,7 @@ func scrubJPEG(data []byte) ([]byte, Report, error) {
 			scanStart := pos
 			for pos < len(data) {
 				if data[pos] == 0xFF {
-					if pos+1 >= len(data) {
+					if len(data)-pos < 2 {
 						pos++
 						break
 					}
@@ -246,24 +247,26 @@ func scrubPNG(data []byte) ([]byte, Report, error) {
 
 	var removed []string
 	var cleared int
-	pos := 8
+	pos := uint64(8)
+	total := uint64(len(data))
 	seenIEND := false
 
-	for pos < len(data) {
-		if pos+12 > len(data) {
+	for pos < total {
+		if total-pos < 12 {
 			return nil, Report{Format: FormatPNG}, fmt.Errorf("%w: truncated PNG chunk header", ErrMalformedFile)
 		}
-		length := int(binary.BigEndian.Uint32(data[pos : pos+4]))
+		length := uint64(binary.BigEndian.Uint32(data[pos : pos+4]))
 		chunkType := string(data[pos+4 : pos+8])
-		totalChunkSize := 12 + length
-		if length < 0 || pos+totalChunkSize > len(data) {
+		// Overflow-safe check: 12 header+crc bytes already guaranteed available above.
+		if length > total-pos-12 {
 			return nil, Report{Format: FormatPNG}, fmt.Errorf("%w: truncated PNG chunk %q", ErrMalformedFile, chunkType)
 		}
+		totalChunkSize := 12 + length
 
 		chunkData := data[pos+8 : pos+8+length]
 		switch chunkType {
 		case "tEXt", "zTXt", "iTXt", "eXIf", "tIME":
-			cleared += totalChunkSize
+			cleared += int(totalChunkSize)
 			removed = append(removed, describePNGChunk(chunkType, chunkData))
 		default:
 			out.Write(data[pos : pos+totalChunkSize])
@@ -272,8 +275,8 @@ func scrubPNG(data []byte) ([]byte, Report, error) {
 		pos += totalChunkSize
 		if chunkType == "IEND" {
 			seenIEND = true
-			if pos < len(data) {
-				trailing := len(data) - pos
+			if pos < total {
+				trailing := int(total - pos)
 				cleared += trailing
 				removed = append(removed, fmt.Sprintf("Trailing data after IEND (%d bytes)", trailing))
 			}
@@ -311,8 +314,12 @@ func scrubWebP(data []byte) ([]byte, Report, error) {
 		return nil, Report{Format: FormatWebP}, ErrMalformedFile
 	}
 
-	riffSize := int(binary.LittleEndian.Uint32(data[4:8]))
-	end := min(8+riffSize, len(data))
+	total := uint64(len(data))
+	riffSize := uint64(binary.LittleEndian.Uint32(data[4:8]))
+	end := total
+	if riffSize <= total-8 {
+		end = 8 + riffSize
+	}
 	if end < 12 {
 		return nil, Report{Format: FormatWebP}, ErrMalformedFile
 	}
@@ -323,26 +330,26 @@ func scrubWebP(data []byte) ([]byte, Report, error) {
 
 	var removed []string
 	var cleared int
-	pos := 12
+	pos := uint64(12)
 
 	for pos < end {
-		if pos+8 > end {
+		if end-pos < 8 {
 			return nil, Report{Format: FormatWebP}, fmt.Errorf("%w: truncated WebP chunk header", ErrMalformedFile)
 		}
 		fourCC := string(data[pos : pos+4])
-		chunkSize := int(binary.LittleEndian.Uint32(data[pos+4 : pos+8]))
-		padded := chunkSize + (chunkSize & 1)
-		if chunkSize < 0 || pos+8+chunkSize > len(data) {
+		chunkSize := uint64(binary.LittleEndian.Uint32(data[pos+4 : pos+8]))
+		if chunkSize > total-pos-8 {
 			return nil, Report{Format: FormatWebP}, fmt.Errorf("%w: truncated WebP chunk %q", ErrMalformedFile, fourCC)
 		}
-		nextPos := pos + 8 + padded
-		if nextPos > len(data) {
-			nextPos = pos + 8 + chunkSize
+		pad := chunkSize & 1
+		nextPos := pos + 8 + chunkSize
+		if pad == 1 && total-nextPos >= 1 {
+			nextPos++
 		}
 
 		switch fourCC {
 		case "EXIF", "XMP ":
-			cleared += nextPos - pos
+			cleared += int(nextPos - pos)
 			if fourCC == "XMP " {
 				removed = append(removed, "XMP")
 			} else {

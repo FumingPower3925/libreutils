@@ -3,6 +3,7 @@ package metadatascrubber
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"hash/crc32"
 	"image"
@@ -384,13 +385,15 @@ func TestScrubWAV(t *testing.T) {
 	bextChunk := makeRIFFChunk("bext", []byte("SECRET_BROADCAST_DESC"))
 	ixmlChunk := makeRIFFChunk("iXML", []byte("<BWFXML>SECRET_IXML</BWFXML>"))
 	id3Chunk := makeRIFFChunk("id3 ", []byte("ID3_SECRET_TAG"))
+	pmxChunk := makeRIFFChunk("_PMX", []byte("<x:xmpmeta>SECRET_PMX</x:xmpmeta>"))
+	cartChunk := makeRIFFChunk("cart", []byte("SECRET_CART_RADIO"))
 
-	dirty := wrapRIFF("WAVE", fmtChunk, infoChunk, bextChunk, ixmlChunk, id3Chunk, dataChunk)
+	dirty := wrapRIFF("WAVE", fmtChunk, infoChunk, bextChunk, ixmlChunk, id3Chunk, pmxChunk, cartChunk, dataChunk)
 	cleaned, report, err := Scrub(dirty)
 	if err != nil {
 		t.Fatalf("Scrub WAV failed: %v", err)
 	}
-	if report.Format != FormatWAV || len(report.FieldsRemoved) != 4 {
+	if report.Format != FormatWAV || len(report.FieldsRemoved) != 6 {
 		t.Fatalf("unexpected WAV report: %+v", report)
 	}
 	if bytes.Contains(cleaned, []byte("SECRET_")) {
@@ -486,4 +489,196 @@ func TestScrubUnsupportedFormat(t *testing.T) {
 	if err != ErrUnsupportedFormat {
 		t.Fatalf("got err %v, want ErrUnsupportedFormat", err)
 	}
+}
+
+func TestScrubMP4LargesizeWraparound(t *testing.T) {
+	ftyp := makeMP4Box("ftyp", []byte("isom\x00\x00\x02\x00isommp41"))
+
+	for _, largeSize := range []uint64{0xFFFFFFFFFFFFFFF0, 0xFFFFFFFFFFFFFFFF, 0x8000000000000000} {
+		var badBox [16]byte
+		binary.BigEndian.PutUint32(badBox[0:4], 1) // largesize sentinel
+		copy(badBox[4:8], "mdat")
+		binary.BigEndian.PutUint64(badBox[8:16], largeSize)
+
+		crafted := append(append([]byte{}, ftyp...), badBox[:]...)
+		_, _, err := Scrub(crafted)
+		if !errors.Is(err, ErrMalformedFile) {
+			t.Fatalf("largesize 0x%x: got err %v, want ErrMalformedFile", largeSize, err)
+		}
+	}
+}
+
+func TestScrubMP4UUIDTimestampsAndFragmentedTFRA(t *testing.T) {
+	ftyp := makeMP4Box("ftyp", []byte("isom\x00\x00\x02\x00isommp41"))
+	topUUID := makeMP4Box("uuid", []byte("SECRET_ADOBE_XMP_UUID"))
+
+	// mvhd v0: version(1)+flags(3) + creation(4) + mod(4) + timescale(4) + duration(4)
+	mvhdPayload := make([]byte, 20)
+	binary.BigEndian.PutUint32(mvhdPayload[4:8], 0xDEADBEEF)
+	binary.BigEndian.PutUint32(mvhdPayload[8:12], 0xCAFEBABE)
+	binary.BigEndian.PutUint32(mvhdPayload[12:16], 1000)  // timescale
+	binary.BigEndian.PutUint32(mvhdPayload[16:20], 45000) // duration
+	mvhd := makeMP4Box("mvhd", mvhdPayload)
+
+	// tkhd v1: version=1(1)+flags(3) + creation(8) + mod(8) + trackID(4) + reserved(4) + duration(8)
+	tkhdPayload := make([]byte, 36)
+	tkhdPayload[0] = 1
+	binary.BigEndian.PutUint64(tkhdPayload[4:12], 0x1122334455667788)
+	binary.BigEndian.PutUint64(tkhdPayload[12:20], 0x8877665544332211)
+	binary.BigEndian.PutUint32(tkhdPayload[20:24], 1)     // trackID
+	binary.BigEndian.PutUint64(tkhdPayload[28:36], 45000) // duration
+	tkhd := makeMP4Box("tkhd", tkhdPayload)
+
+	// mdhd v0
+	mdhdPayload := make([]byte, 20)
+	binary.BigEndian.PutUint32(mdhdPayload[4:8], 0x12345678)
+	binary.BigEndian.PutUint32(mdhdPayload[8:12], 0x9ABCDEF0)
+	binary.BigEndian.PutUint32(mdhdPayload[12:16], 48000) // timescale
+	binary.BigEndian.PutUint32(mdhdPayload[16:20], 96000) // duration
+	mdhd := makeMP4Box("mdhd", mdhdPayload)
+
+	moovUUID := makeMP4Box("uuid", []byte("SECRET_MOOV_UUID"))
+	trak := makeMP4Box("trak", append(tkhd, makeMP4Box("mdia", mdhd)...))
+	moov := makeMP4Box("moov", append(append(mvhd, trak...), moovUUID...))
+
+	moof := makeMP4Box("moof", []byte("FRAGMENT_HEADER_DATA"))
+	origMoofOff := uint64(len(ftyp) + len(topUUID) + len(moov))
+
+	// tfra v1 (64-bit time & moof_offset), 1 entry, 1-byte traf/trun/sample numbers.
+	var tfraPayload bytes.Buffer
+	tfraPayload.Write([]byte{1, 0, 0, 0}) // version=1, flags=0
+	tfraPayload.Write([]byte{0, 0, 0, 1}) // track_ID=1
+	tfraPayload.Write([]byte{0, 0, 0, 0}) // length_size_* = 0 => 1 byte each
+	tfraPayload.Write([]byte{0, 0, 0, 1}) // number_of_entry=1
+	var u64 [8]byte
+	binary.BigEndian.PutUint64(u64[:], 1000) // time
+	tfraPayload.Write(u64[:])
+	binary.BigEndian.PutUint64(u64[:], origMoofOff) // moof_offset
+	tfraPayload.Write(u64[:])
+	tfraPayload.Write([]byte{1, 1, 1}) // traf, trun, sample numbers
+	mfra := makeMP4Box("mfra", makeMP4Box("tfra", tfraPayload.Bytes()))
+
+	var dirty bytes.Buffer
+	dirty.Write(ftyp)
+	dirty.Write(topUUID)
+	dirty.Write(moov)
+	dirty.Write(moof)
+	dirty.Write(mfra)
+
+	cleaned, report, err := Scrub(dirty.Bytes())
+	if err != nil {
+		t.Fatalf("Scrub fragmented MP4 failed: %v", err)
+	}
+	if bytes.Contains(cleaned, []byte("SECRET_")) {
+		t.Fatal("scrubbed MP4 still contains uuid metadata")
+	}
+	if len(report.FieldsRemoved) < 5 {
+		t.Fatalf("expected uuid + timestamp fields removed, got %+v", report.FieldsRemoved)
+	}
+
+	// Verify mvhd timestamps zeroed while timescale/duration preserved.
+	mvhdIdx := bytes.Index(cleaned, []byte("mvhd"))
+	if mvhdIdx < 0 {
+		t.Fatal("mvhd missing")
+	}
+	p := cleaned[mvhdIdx+4 : mvhdIdx+24]
+	if binary.BigEndian.Uint32(p[4:8]) != 0 || binary.BigEndian.Uint32(p[8:12]) != 0 {
+		t.Fatal("mvhd timestamps were not zeroed")
+	}
+	if binary.BigEndian.Uint32(p[12:16]) != 1000 || binary.BigEndian.Uint32(p[16:20]) != 45000 {
+		t.Fatal("mvhd timescale/duration corrupted")
+	}
+
+	// Verify tfra moof_offset was remapped to the new moof box offset!
+	tfraIdx := bytes.Index(cleaned, []byte("tfra"))
+	if tfraIdx < 0 {
+		t.Fatal("tfra missing")
+	}
+	// tfra box: type(4) + FullBox(4) + trackID(4) + sizeFields(4) + count(4) + time(8) -> moof_offset at +28..+36
+	newMoofOff := binary.BigEndian.Uint64(cleaned[tfraIdx+28 : tfraIdx+36])
+	if !bytes.Equal(cleaned[newMoofOff+4:newMoofOff+8], []byte("moof")) {
+		t.Fatalf("remapped tfra moof_offset %d does not point to moof box", newMoofOff)
+	}
+}
+
+func TestScrubPDFPreservesOutlineBookmarkTitle(t *testing.T) {
+	var buf bytes.Buffer
+	buf.WriteString("%PDF-1.7\n")
+
+	xmp := `<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta><dc:creator>SECRET_XMP_CREATOR</dc:creator></x:xmpmeta><?xpacket end="w"?>`
+	objs := []string{
+		"1 0 obj\n<< /Type /Catalog /Pages 2 0 R /Outlines 5 0 R /Metadata 4 0 R >>\nendobj\n",
+		"2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n",
+		"3 0 obj\n<< /Title (Secret Internal Draft) /Author (Jane Secret) /Producer (InternalPDF) >>\nendobj\n",
+		fmt.Sprintf("4 0 obj\n<< /Type /Metadata /Subtype /XML /Length %d >>\nstream\n%s\nendstream\nendobj\n", len(xmp), xmp),
+		"5 0 obj\n<< /Type /Outlines /First 6 0 R /Last 6 0 R /Count 1 >>\nendobj\n",
+		"6 0 obj\n<< /Title (Chapter 1: Public Outline) /Parent 5 0 R /Subject (Public Bookmark Note) >>\nendobj\n",
+	}
+
+	offsets := make([]int, len(objs))
+	for i, o := range objs {
+		offsets[i] = buf.Len()
+		buf.WriteString(o)
+	}
+	xrefStart := buf.Len()
+	buf.WriteString(fmt.Sprintf("xref\n0 %d\n0000000000 65535 f \n", len(objs)+1))
+	for _, off := range offsets {
+		buf.WriteString(fmt.Sprintf("%010d 00000 n \n", off))
+	}
+	buf.WriteString(fmt.Sprintf("trailer\n<< /Size %d /Root 1 0 R /Info 3 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objs)+1, xrefStart))
+
+	cleaned, report, err := Scrub(buf.Bytes())
+	if err != nil {
+		t.Fatalf("Scrub PDF failed: %v", err)
+	}
+	for _, secret := range []string{"Secret Internal Draft", "Jane Secret", "InternalPDF", "SECRET_XMP_CREATOR"} {
+		if bytes.Contains(cleaned, []byte(secret)) {
+			t.Errorf("scrubbed PDF still contains /Info or XMP secret %q", secret)
+		}
+	}
+	if !bytes.Contains(cleaned, []byte("/Title (Chapter 1: Public Outline)")) {
+		t.Fatal("outline bookmark /Title outside /Info was mistakenly scrubbed")
+	}
+	if !bytes.Contains(cleaned, []byte("/Subject (Public Bookmark Note)")) {
+		t.Fatal("annotation/bookmark /Subject outside /Info was mistakenly scrubbed")
+	}
+	if len(report.FieldsRemoved) < 4 {
+		t.Fatalf("unexpected report: %+v", report)
+	}
+
+	// Verify /ObjStm note is emitted when compressed object streams are present.
+	objStmPDF := []byte("%PDF-1.5\n1 0 obj\n<< /Type /ObjStm /N 1 /First 5 /Length 4 >>\nstream\n1234\nendstream\nendobj\ntrailer << /Info 9 0 R >>\n%%EOF\n")
+	_, noteRep, err := Scrub(objStmPDF)
+	if err != nil {
+		t.Fatalf("Scrub ObjStm PDF: %v", err)
+	}
+	if len(noteRep.Notes) == 0 {
+		t.Fatal("expected compressed /ObjStm limitation note in report")
+	}
+}
+
+func FuzzScrub(f *testing.F) {
+	// Seed valid inputs across all supported formats plus malformed edge cases.
+	var jpgBuf bytes.Buffer
+	_ = jpeg.Encode(&jpgBuf, makeTestImage(8, 8), &jpeg.Options{Quality: 70})
+	f.Add(jpgBuf.Bytes())
+
+	var pngBuf bytes.Buffer
+	_ = png.Encode(&pngBuf, makeTestImage(8, 8))
+	f.Add(pngBuf.Bytes())
+
+	f.Add(wrapRIFF("WEBP", makeRIFFChunk("VP8X", make([]byte, 10)), makeRIFFChunk("EXIF", []byte("x"))))
+	f.Add(wrapRIFF("WAVE", makeRIFFChunk("fmt ", make([]byte, 16)), makeRIFFChunk("data", []byte{1, 2, 3, 4})))
+	f.Add(buildValidTestPDF())
+	f.Add([]byte("ID3\x03\x00\x00\x00\x00\x00\x04test\xFF\xFB\x90\x64"))
+
+	// Seed crafted MP4 largesize wraparound.
+	ftyp := makeMP4Box("ftyp", []byte("isom\x00\x00\x02\x00isommp41"))
+	bad := []byte{0, 0, 0, 1, 'm', 'd', 'a', 't', 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xF0}
+	f.Add(append(ftyp, bad...))
+
+	f.Fuzz(func(t *testing.T, data []byte) {
+		// Must never panic on any arbitrary byte sequence.
+		_, _, _ = Scrub(data)
+	})
 }

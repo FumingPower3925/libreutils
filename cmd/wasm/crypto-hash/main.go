@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"syscall/js"
 
 	"github.com/FumingPower3925/libreutils/pkg/tools/checksum"
@@ -44,7 +45,12 @@ func errorResult(msg string) js.Value {
 	return obj
 }
 
-func handleHashAll(_ js.Value, args []js.Value) any {
+func handleHashAll(_ js.Value, args []js.Value) (res any) {
+	defer func() {
+		if r := recover(); r != nil {
+			res = errorResult(fmt.Sprintf("internal error: %v", r))
+		}
+	}()
 	if len(args) < 1 {
 		return errorResult("missing input bytes")
 	}
@@ -53,13 +59,18 @@ func handleHashAll(_ js.Value, args []js.Value) any {
 	for k, v := range all {
 		digests.Set(k, v)
 	}
-	res := js.Global().Get("Object").New()
-	res.Set("ok", true)
-	res.Set("digests", digests)
-	return res
+	out := js.Global().Get("Object").New()
+	out.Set("ok", true)
+	out.Set("digests", digests)
+	return out
 }
 
-func handleVerify(_ js.Value, args []js.Value) any {
+func handleVerify(_ js.Value, args []js.Value) (res any) {
+	defer func() {
+		if r := recover(); r != nil {
+			res = errorResult(fmt.Sprintf("internal error: %v", r))
+		}
+	}()
 	if len(args) < 3 {
 		return errorResult("expected algorithm, bytes, and expected digest")
 	}
@@ -67,37 +78,47 @@ func handleVerify(_ js.Value, args []js.Value) any {
 	if err != nil {
 		return errorResult(err.Error())
 	}
-	res := js.Global().Get("Object").New()
-	res.Set("ok", true)
-	res.Set("matched", ok)
-	res.Set("actual", actual)
-	return res
+	out := js.Global().Get("Object").New()
+	out.Set("ok", true)
+	out.Set("matched", ok)
+	out.Set("actual", actual)
+	return out
 }
 
-func handleEncrypt(_ js.Value, args []js.Value) any {
+func handleEncrypt(_ js.Value, args []js.Value) (res any) {
+	defer func() {
+		if r := recover(); r != nil {
+			res = errorResult(fmt.Sprintf("internal error: %v", r))
+		}
+	}()
 	if len(args) < 2 {
 		return errorResult("expected plaintext bytes and password")
 	}
-	out, err := crypto.Encrypt(bytesFromJS(args[0]), args[1].String())
+	outBytes, err := crypto.Encrypt(bytesFromJS(args[0]), args[1].String())
 	if err != nil {
 		return errorResult(err.Error())
 	}
-	res := js.Global().Get("Object").New()
-	res.Set("ok", true)
-	res.Set("data", bytesToJS(out))
-	return res
+	out := js.Global().Get("Object").New()
+	out.Set("ok", true)
+	out.Set("data", bytesToJS(outBytes))
+	return out
 }
 
-func handleDecrypt(_ js.Value, args []js.Value) any {
+func handleDecrypt(_ js.Value, args []js.Value) (res any) {
+	defer func() {
+		if r := recover(); r != nil {
+			res = errorResult(fmt.Sprintf("internal error: %v", r))
+		}
+	}()
 	if len(args) < 2 {
 		return errorResult("expected envelope bytes and password")
 	}
-	out, err := crypto.Decrypt(bytesFromJS(args[0]), args[1].String())
+	outBytes, err := crypto.Decrypt(bytesFromJS(args[0]), args[1].String())
 	if err != nil {
 		return errorResult(err.Error())
 	}
-	res := js.Global().Get("Object").New()
-	res.Set("ok", true)
-	res.Set("data", bytesToJS(out))
-	return res
+	out := js.Global().Get("Object").New()
+	out.Set("ok", true)
+	out.Set("data", bytesToJS(outBytes))
+	return out
 }

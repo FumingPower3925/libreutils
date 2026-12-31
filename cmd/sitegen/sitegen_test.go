@@ -81,4 +81,31 @@ func TestGenerateSiteHTMLAndAccessibility(t *testing.T) {
 			t.Errorf("expected non-empty asset %s (err=%v)", asset, err)
 		}
 	}
+
+	// Verify sw.js has deterministic build hash stamped, precaches wasm_exec.js, and uses waitUntil.
+	swBytes, err := os.ReadFile(filepath.Join(outDir, "sw.js"))
+	if err != nil {
+		t.Fatalf("read sw.js: %v", err)
+	}
+	swText := string(swBytes)
+	if strings.Contains(swText, "__BUILD_HASH__") {
+		t.Error("sw.js still contains unreplaced __BUILD_HASH__ placeholder")
+	}
+	for _, want := range []string{"/assets/wasm_exec.js", "event.waitUntil("} {
+		if !strings.Contains(swText, want) {
+			t.Errorf("sw.js missing %q", want)
+		}
+	}
+
+	// Verify passphrase minimum word count (min="5" value="6") and roving tabindex on tabs.
+	pwPage, err := os.ReadFile(filepath.Join(outDir, "tools/password-generator/index.html"))
+	if err != nil {
+		t.Fatalf("read password-generator page: %v", err)
+	}
+	pwHTML := string(pwPage)
+	for _, want := range []string{`min="5"`, `value="6"`, `tabindex="0"`, `tabindex="-1"`} {
+		if !strings.Contains(pwHTML, want) {
+			t.Errorf("password-generator page missing %q", want)
+		}
+	}
 }
