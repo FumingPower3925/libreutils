@@ -49,8 +49,11 @@ import (
 	"github.com/FumingPower3925/libreutils/pkg/tools/jwttool"
 	"github.com/FumingPower3925/libreutils/pkg/tools/metadatascrubber"
 	"github.com/FumingPower3925/libreutils/pkg/tools/password"
+	"github.com/FumingPower3925/libreutils/pkg/tools/regextool"
 	"github.com/FumingPower3925/libreutils/pkg/tools/textencode"
+	"github.com/FumingPower3925/libreutils/pkg/tools/timestamp"
 	"github.com/FumingPower3925/libreutils/pkg/tools/urltool"
+	"github.com/FumingPower3925/libreutils/pkg/tools/uuidulid"
 )
 
 // repoFile returns the path of a file of this repository.
@@ -137,7 +140,17 @@ func (p *page) press(key string) {
 func TestTextEncoder(t *testing.T) {
 	p := newPage(t)
 	p.open(baseURL + "/tools/text-encoder/")
-	const text = `Grüße, 世界! <a href="x">1 & 2</a> 🌍 100%`
+	p.run(nil, `() => {
+		window.__copied = [];
+		Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { window.__copied.push(text); } }, configurable: true });
+	}`)
+	copied := func() []string {
+		var list []string
+		p.run(&list, `() => window.__copied`)
+		return list
+	}
+
+	const text = `Grüße, 世界! <a href="x">1 & 2</a> 🌍 100% it's (a+b)*\n`
 
 	for _, mode := range textencode.Modes() {
 		want, err := textencode.Encode(mode, text)
@@ -165,6 +178,41 @@ func TestTextEncoder(t *testing.T) {
 		}
 	}
 
+	// Base64URL padding toggle.
+	p.set("#te-mode", textencode.ModeBase64URL)
+	if !p.visible("#te-opt-b64url") {
+		t.Error("Base64URL padding toggle should be visible in base64url mode")
+	}
+	p.fill("#te-input", "Hello, World!")
+	p.click("#te-encode")
+	if got := p.value("#te-output"); got != "SGVsbG8sIFdvcmxkIQ" {
+		t.Errorf("base64url unpadded = %q", got)
+	}
+	p.click("#te-b64url-nopad")
+	p.click("#te-encode")
+	if got := p.value("#te-output"); got != "SGVsbG8sIFdvcmxkIQ==" {
+		t.Errorf("base64url padded = %q", got)
+	}
+	p.click("#te-b64url-nopad")
+
+	// HTML numeric hex and decimal styles.
+	p.set("#te-mode", textencode.ModeHTML)
+	if !p.visible("#te-opt-html") {
+		t.Error("HTML entity style selector should be visible in html mode")
+	}
+	p.fill("#te-input", `<b>— €</b>`)
+	p.set("#te-html-style", textencode.HTMLStyleHex)
+	p.click("#te-encode")
+	if got := p.value("#te-output"); got != `&#x3C;b&#x3E;&#x2014; &#x20AC;&#x3C;/b&#x3E;` {
+		t.Errorf("html hex = %q", got)
+	}
+	p.set("#te-html-style", textencode.HTMLStyleDecimal)
+	p.click("#te-encode")
+	if got := p.value("#te-output"); got != `&#60;b&#62;&#8212; &#8364;&#60;/b&#62;` {
+		t.Errorf("html decimal = %q", got)
+	}
+	p.set("#te-html-style", textencode.HTMLStyleNamed)
+
 	// Named entities come from a data file that is fetched on first use.
 	const entities = "&hearts; &amp; &copy;&nbsp;2026 &#x1F30D; &lt;b&gt; &NotANamedEntity;"
 	want, wantErr := textencode.Decode(textencode.ModeHTML, entities)
@@ -178,18 +226,123 @@ func TestTextEncoder(t *testing.T) {
 		t.Errorf("entities: the browser gives %q (%s), the Go engine %q (%v)", got, kind, want, wantErr)
 	}
 
+	// Compare all encodings expandable preview.
+	p.fill("#te-input", `it's <a+b>`)
+	p.click("#te-compare > summary")
+	p.wait("compare table", `() => document.querySelectorAll('#te-compare-body tr').length === 9`)
+	p.click("#te-compare-body tr:first-child button")
+	if list := copied(); len(list) == 0 || list[len(list)-1] != "aXQncyA8YStiPg==" {
+		t.Errorf("compare copy wrote %q", list)
+	}
+	p.click("#te-compare > summary")
+
 	// Decoding is strict: what is not an encoding is an error, not a guess,
 	// and nothing is left in the output.
-	p.set("#te-mode", textencode.ModeBase64)
-	p.fill("#te-input", "this is not base64!")
-	p.click("#te-decode")
-	if message, kind := p.status("#te-status"); kind != "error" || message == "" || p.value("#te-output") != "" {
-		t.Errorf("bad input: status %q (%s), output %q", message, kind, p.value("#te-output"))
+	for _, tc := range []struct {
+		mode  string
+		input string
+	}{
+		{textencode.ModeBase64, "this is not base64!"},
+		{textencode.ModeJSON, `bad \q escape`},
+		{textencode.ModeShell, `'unterminated`},
+		{textencode.ModeRegex, `\d+`},
+	} {
+		p.set("#te-mode", tc.mode)
+		p.fill("#te-input", tc.input)
+		p.click("#te-decode")
+		if message, kind := p.status("#te-status"); kind != "error" || message == "" || p.value("#te-output") != "" {
+			t.Errorf("%s bad input: status %q (%s), output %q", tc.mode, message, kind, p.value("#te-output"))
+		}
 	}
 	p.click("#te-clear")
 	if message, _ := p.status("#te-status"); message != "" || p.value("#te-input") != "" {
 		t.Errorf("after clearing: status %q, input %q", message, p.value("#te-input"))
 	}
+
+	// Tab 2: File ↔ Base64 / Data URI round-trip with a real PNG.
+	p.click("#te-tab-file-tab")
+	img := image.NewNRGBA(image.Rect(0, 0, 4, 4))
+	img.Set(1, 1, color.NRGBA{R: 200, G: 67, B: 38, A: 255})
+	var pngBuf bytes.Buffer
+	if err := png.Encode(&pngBuf, img); err != nil {
+		t.Fatal(err)
+	}
+	pngBytes := pngBuf.Bytes()
+	wantDataURI := textencode.EncodeDataURI("image/png", pngBytes)
+	wantRawB64 := base64.StdEncoding.EncodeToString(pngBytes)
+
+	p.choose("#te-file-drop", tempFile(t, "swatch.png", pngBytes))
+	p.wait("file data uri", `(want) => document.querySelector('#te-file-output').value === want`, wantDataURI)
+	if !p.visible("#te-file-preview-wrap") {
+		t.Error("image preview should be visible for uploaded PNG")
+	}
+	p.set("#te-file-format", "img")
+	if got := p.value("#te-file-output"); !strings.HasPrefix(got, `<img src="data:image/png;base64,`) {
+		t.Errorf("img snippet = %q", got)
+	}
+	p.set("#te-file-format", "css")
+	if got := p.value("#te-file-output"); got != `url("`+wantDataURI+`")` {
+		t.Errorf("css snippet = %q", got)
+	}
+	p.set("#te-file-format", "base64")
+	if got := p.value("#te-file-output"); got != wantRawB64 {
+		t.Errorf("raw base64 = %q", got)
+	}
+	txtName, txtData := p.download(func() { p.click("#te-file-download-txt") })
+	if txtName != "swatch.png.base64.txt" || string(txtData) != wantRawB64 {
+		t.Errorf("txt download = (%q, %d bytes)", txtName, len(txtData))
+	}
+
+	// Base64 (without header) → File: magic-byte detection finds image/png and downloads exact bytes.
+	p.fill("#te-b64file-input", wantRawB64)
+	p.wait("magic mime", `() => document.querySelector('#te-b64file-mime').textContent === 'image/png'`)
+	if src := p.text("#te-b64file-source"); src != "Magic bytes" {
+		t.Errorf("source = %q, want Magic bytes", src)
+	}
+	if !p.visible("#te-b64file-preview-wrap") {
+		t.Error("decoded PNG preview should be visible")
+	}
+	dlName, dlBytes := p.download(func() { p.click("#te-b64file-download") })
+	if dlName != "decoded.png" || !bytes.Equal(dlBytes, pngBytes) {
+		t.Errorf("decoded download = (%q, %d bytes), want (decoded.png, %d bytes)", dlName, len(dlBytes), len(pngBytes))
+	}
+
+	// Data URI with explicit MIME header.
+	p.fill("#te-b64file-input", "data:application/pdf;base64,"+base64.StdEncoding.EncodeToString([]byte("%PDF-1.7\n")))
+	p.wait("pdf mime", `() => document.querySelector('#te-b64file-mime').textContent === 'application/pdf'`)
+	if src := p.text("#te-b64file-source"); src != "Data URI header" {
+		t.Errorf("source = %q, want Data URI header", src)
+	}
+
+	// Tab 3: HTML Entity Reference search, category filter and 1-click Copy.
+	p.click("#te-tab-entities-tab")
+	p.wait("entity ref loaded", `() => document.querySelectorAll('#te-entity-body tr').length > 150`)
+	p.fill("#te-entity-search", "mdash")
+	p.wait("mdash match", `() => document.querySelectorAll('#te-entity-body tr').length === 1`)
+	p.click(`#te-entity-body tr:first-child td:nth-child(2) button`)
+	if list := copied(); len(list) == 0 || list[len(list)-1] != "&mdash;" {
+		t.Errorf("copy named entity wrote %q", list)
+	}
+	p.click(`#te-entity-body tr:first-child td:nth-child(4) button`)
+	if list := copied(); len(list) == 0 || list[len(list)-1] != "&#x2014;" {
+		t.Errorf("copy hex entity wrote %q", list)
+	}
+	p.click("#te-entity-search-clear")
+	p.wait("entities restored", `() => document.querySelectorAll('#te-entity-body tr').length > 150`)
+	p.click(`#te-entity-cats button[data-entity-cat="arrows"]`)
+	p.wait("arrows filtered", `() => document.querySelectorAll('#te-entity-body tr').length > 10 && document.querySelectorAll('#te-entity-body tr').length < 40`)
+
+	// Mobile layout: zero horizontal overflow across all three tabs.
+	p.viewport(390, 844, true)
+	for _, tab := range []string{"text", "file", "entities"} {
+		p.click("#te-tab-" + tab + "-tab")
+		var overflow float64
+		p.run(&overflow, `() => document.documentElement.scrollWidth - window.innerWidth`)
+		if overflow > 0 {
+			t.Errorf("the %s tab is %.0fpx wider than a phone", tab, overflow)
+		}
+	}
+	p.viewport(1280, 800, false)
 }
 
 // jsonNodes counts the values of a decoded document: the root, and
@@ -3391,5 +3544,796 @@ func TestURLParser(t *testing.T) {
 	p.run(&inline, `() => document.querySelectorAll('[style]').length`)
 	if inline != 0 {
 		t.Errorf("%d elements carry a style attribute", inline)
+	}
+}
+
+func TestRegexTester(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/regex-tester/")
+	p.run(nil, `() => {
+		window.__copied = [];
+		Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { window.__copied.push(text); } }, configurable: true });
+	}`)
+	copied := func() []string {
+		var list []string
+		p.run(&list, `() => window.__copied`)
+		return list
+	}
+	pill := func() (state, label string) {
+		p.run(&state, `() => document.querySelector('#rx-validity').dataset.state`)
+		return state, p.text("#rx-validity")
+	}
+
+	// Starts empty and clean.
+	if state, label := pill(); state != "empty" || label != "Empty" {
+		t.Errorf("initial pill = %q (%s), want Empty (empty)", label, state)
+	}
+	if p.visible("#rx-snippet") {
+		t.Error("error snippet should be hidden on empty page")
+	}
+
+	// Load sample (Email address preset by default) and verify matches, groups, highlights, replace, and explain.
+	p.click("#rx-sample")
+	p.wait("email sample loaded", `() => document.querySelector('#rx-validity').dataset.state === 'valid' && document.querySelector('#rx-stat-matches').textContent === '4'`)
+
+	sample := regextool.Samples()[0]
+	wantMatch, err := regextool.Test(sample.Pattern, sample.Flags, sample.Input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRep, err := regextool.Replace(sample.Pattern, sample.Flags, sample.Input, sample.Replacement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.text("#rx-stat-groups"); got != fmt.Sprint(wantMatch.GroupCount) {
+		t.Errorf("groups stat = %q, want %d", got, wantMatch.GroupCount)
+	}
+	// Highlighted preview preserves test text verbatim and alternates match classes + capture groups.
+	var hl struct {
+		Text   string
+		MarkA  int
+		MarkB  int
+		Groups int
+	}
+	p.run(&hl, `() => ({
+		text: document.querySelector('#rx-highlight').textContent,
+		markA: document.querySelectorAll('#rx-highlight mark.rx-hl-a').length,
+		markB: document.querySelectorAll('#rx-highlight mark.rx-hl-b').length,
+		groups: document.querySelectorAll('#rx-highlight .rx-grp-1, #rx-highlight .rx-grp-2').length,
+	})`)
+	if hl.Text != sample.Input {
+		t.Errorf("highlight text differs from input")
+	}
+	if hl.MarkA != 2 || hl.MarkB != 2 || hl.Groups < 8 {
+		t.Errorf("unexpected highlight marks: %+v", hl)
+	}
+
+	// Matches panel lists all 4 matches with named groups and 1-click Copy.
+	var matchCards int
+	p.run(&matchCards, `() => document.querySelectorAll('#rx-matches .rx-match-card').length`)
+	if matchCards != 4 {
+		t.Errorf("match cards = %d, want 4", matchCards)
+	}
+	p.click(`#rx-matches button[aria-label="Copy match 1"]`)
+	if got := copied(); len(got) != 1 || got[0] != "support@libreutils.org" {
+		t.Errorf("copy match 1 wrote %q", got)
+	}
+	p.click(`#rx-matches button[aria-label="Copy group 2 (domain) of match 1"]`)
+	if got := copied(); got[len(got)-1] != "libreutils.org" {
+		t.Errorf("copy group 2 wrote %q", got[len(got)-1])
+	}
+
+	// Copy pattern button copies /pattern/flags.
+	p.click("#rx-copy-pattern")
+	if got := copied(); got[len(got)-1] != "/"+sample.Pattern+"/"+sample.Flags {
+		t.Errorf("copy pattern wrote %q", got[len(got)-1])
+	}
+
+	// Switch to Replace tab and verify replacement output matches Go engine.
+	p.click("#rx-tab-replace-tab")
+	if got := p.value("#rx-replace-output"); got != wantRep.Output {
+		t.Errorf("replace output = %q, want %q", got, wantRep.Output)
+	}
+	if got := p.text("#rx-replace-count"); got != "4 replacements" {
+		t.Errorf("replace count = %q, want 4 replacements", got)
+	}
+	p.click(`[data-copy-target="rx-replace-output"]`)
+	if got := copied(); got[len(got)-1] != wantRep.Output {
+		t.Errorf("copy replaced wrote %q", got[len(got)-1])
+	}
+
+	// Switch to Explain tab and verify structured AST tree & flag notes.
+	p.click("#rx-tab-explain-tab")
+	var expView struct {
+		Flags int
+		Nodes int
+		Text  string
+	}
+	p.run(&expView, `() => ({
+		flags: document.querySelectorAll('#rx-explain-flags .rx-flag-item').length,
+		nodes: document.querySelectorAll('#rx-explain .rx-node').length,
+		text: document.querySelector('#rx-explain').textContent,
+	})`)
+	if expView.Flags != 1 || expView.Nodes < 5 || !strings.Contains(expView.Text, `Named capturing group #1 "user"`) {
+		t.Errorf("unexpected explain tree: %+v", expView)
+	}
+
+	// Toggle flags (turn off g -> only 1 match; switch preset to log-line -> gm flags).
+	p.click("#rx-tab-matches-tab")
+	p.click("#rx-flag-g")
+	p.wait("non-global 1 match", `() => document.querySelector('#rx-stat-matches').textContent === '1'`)
+	p.set("#rx-preset", "log-line")
+	p.wait("log-line sample", `() => document.querySelector('#rx-stat-matches').textContent === '3' && document.querySelector('#rx-stat-flags').textContent === '/gm'`)
+
+	// Invalid pattern shows error callout and caret snippet cleanly.
+	p.fill("#rx-pattern", "(?<bad>[z-a]+")
+	p.wait("invalid state", `() => document.querySelector('#rx-validity').dataset.state === 'invalid'`)
+	msg, kind := p.status("#rx-status")
+	if kind != "error" || !strings.Contains(msg, "range out of order") {
+		t.Errorf("invalid regex status = %q (%s)", msg, kind)
+	}
+	if !p.visible("#rx-snippet") {
+		t.Error("expected caret error snippet for invalid regex")
+	}
+
+	// Zero-width match safety: pattern matching empty strings must terminate cleanly.
+	p.fill("#rx-pattern", "a*")
+	p.fill("#rx-input", "bb")
+	p.wait("zero-width valid", `() => document.querySelector('#rx-validity').dataset.state === 'valid' && document.querySelector('#rx-stat-matches').textContent === '3'`)
+
+	// Mobile layout has zero horizontal overflow across all three tabs.
+	p.set("#rx-preset", "iso-date")
+	p.wait("iso-date loaded", `() => document.querySelector('#rx-stat-matches').textContent === '3'`)
+	p.viewport(390, 844, true)
+	for _, tab := range []string{"matches", "replace", "explain"} {
+		p.click("#rx-tab-" + tab + "-tab")
+		var overflow float64
+		p.run(&overflow, `() => document.documentElement.scrollWidth - window.innerWidth`)
+		if overflow > 0 {
+			t.Errorf("mobile %s tab overflows by %.0fpx", tab, overflow)
+		}
+	}
+	p.viewport(1280, 800, false)
+
+	// Clear resets pattern, input, replace, and state.
+	p.click("#rx-clear")
+	if state, _ := pill(); state != "empty" || p.value("#rx-pattern") != "" || p.value("#rx-input") != "" || p.value("#rx-replace") != "" {
+		t.Errorf("clear did not reset: state=%q pattern=%q input=%q", state, p.value("#rx-pattern"), p.value("#rx-input"))
+	}
+}
+
+func TestUUIDULID(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/uuid-ulid/")
+
+	// Record clipboard writes in headless Chromium.
+	p.run(nil, `() => {
+		window.__copied = [];
+		Object.defineProperty(navigator, 'clipboard', {
+			value: { writeText: async (text) => { window.__copied.push(text); } },
+			configurable: true,
+		});
+	}`)
+
+	// 1. Default view generates a valid RFC 9562 UUID v7 in single-item mode.
+	first := p.value("#uu-output")
+	info, err := uuidulid.Inspect(first)
+	if err != nil || info.Type != "UUID v7" || info.Variant != "RFC 9562 / RFC 4122" {
+		t.Fatalf("initial output = %q (info=%+v, err=%v), want valid UUID v7", first, info, err)
+	}
+	if !p.visible("#uu-single-wrap") || p.visible("#uu-bulk-wrap") {
+		t.Error("expected single-item view on load")
+	}
+
+	// Regenerating produces a strictly monotonic UUID v7.
+	p.click("#uu-regenerate")
+	second := p.value("#uu-output")
+	if second <= first {
+		t.Errorf("regenerated UUID v7 %q is not strictly greater than %q", second, first)
+	}
+
+	// Style and casing options reformat the same UUID without regenerating.
+	p.set("#uu-style", "compact")
+	if got := p.value("#uu-output"); got != strings.ReplaceAll(second, "-", "") {
+		t.Errorf("compact format = %q, want %q", got, strings.ReplaceAll(second, "-", ""))
+	}
+	p.set("#uu-style", "urn")
+	p.click("#uu-upper")
+	if got, want := p.value("#uu-output"), "urn:uuid:"+strings.ToUpper(second); got != want {
+		t.Errorf("uppercase URN = %q, want %q", got, want)
+	}
+	p.set("#uu-style", "braces")
+	if got, want := p.value("#uu-output"), "{"+strings.ToUpper(second)+"}"; got != want {
+		t.Errorf("uppercase braces = %q, want %q", got, want)
+	}
+	p.click("#uu-upper")
+	p.set("#uu-style", "plain")
+
+	// 2. UUID v4 generation.
+	p.set("#uu-kind", "uuidv4")
+	v4Str := p.value("#uu-output")
+	if v4Info, err := uuidulid.Inspect(v4Str); err != nil || v4Info.Type != "UUID v4" {
+		t.Errorf("UUID v4 output = %q (%+v, %v)", v4Str, v4Info, err)
+	}
+
+	// 3. ULID generation (hides UUID formatting controls).
+	p.set("#uu-kind", "ulid")
+	ulidStr := p.value("#uu-output")
+	if uInfo, err := uuidulid.Inspect(ulidStr); err != nil || uInfo.Type != "ULID" || len(ulidStr) != 26 {
+		t.Errorf("ULID output = %q (%+v, %v)", ulidStr, uInfo, err)
+	}
+	if p.visible("#uu-format-fields") {
+		t.Error("UUID formatting fields should be hidden for ULID")
+	}
+
+	// 4. Deterministic UUID v5 generation (RFC 9562 Appendix A.4 vector + custom namespace).
+	p.set("#uu-kind", "uuidv5")
+	if got, want := p.value("#uu-output"), "2ed6657d-e927-568b-95e1-2665a8aea6a2"; got != want {
+		t.Errorf("UUID v5 DNS www.example.com = %q, want %q", got, want)
+	}
+	p.set("#uu-ns", "url")
+	p.fill("#uu-name", "https://libreutils.org")
+	wantURLV5 := uuidulid.GenerateV5(uuidulid.NamespaceURL, "https://libreutils.org").String()
+	if got := p.value("#uu-output"); got != wantURLV5 {
+		t.Errorf("UUID v5 URL = %q, want %q", got, wantURLV5)
+	}
+	p.set("#uu-ns", "custom")
+	p.fill("#uu-ns-custom", "not-a-uuid")
+	if message, kind := p.status("#uu-gen-status"); kind != "error" || message == "" {
+		t.Errorf("invalid custom namespace status = (%q, %q), want error", message, kind)
+	}
+	p.fill("#uu-ns-custom", uuidulid.NamespaceOID.String())
+	wantCustomV5 := uuidulid.GenerateV5(uuidulid.NamespaceOID, "https://libreutils.org").String()
+	if got := p.value("#uu-output"); got != wantCustomV5 {
+		t.Errorf("UUID v5 custom namespace = %q, want %q", got, wantCustomV5)
+	}
+
+	// 5. Bulk generation (10 monotonic UUID v7s), Copy all (JSON/CSV/newline) and Download .txt.
+	p.set("#uu-kind", "uuidv7")
+	p.click(`.uu-qty-preset[data-qty="10"]`)
+	if !p.visible("#uu-bulk-wrap") || p.visible("#uu-single-wrap") {
+		t.Fatal("expected bulk list view for quantity 10")
+	}
+	var bulkItems []string
+	p.run(&bulkItems, `() => Array.from(document.querySelectorAll('#uu-bulk-list .uu-bulk-val'), (el) => el.textContent)`)
+	if len(bulkItems) != 10 {
+		t.Fatalf("bulk count = %d, want 10", len(bulkItems))
+	}
+	for i, item := range bulkItems {
+		if info, err := uuidulid.Inspect(item); err != nil || info.Type != "UUID v7" {
+			t.Fatalf("bulk item[%d] %q invalid: %+v, %v", i, item, info, err)
+		}
+		if i > 0 && item <= bulkItems[i-1] {
+			t.Fatalf("bulk UUID v7 not monotonic at %d: %q <= %q", i, item, bulkItems[i-1])
+		}
+	}
+
+	p.set("#uu-export-format", "json")
+	p.click("#uu-copy-all")
+	var copied []string
+	p.run(&copied, `() => window.__copied`)
+	wantJSON, _ := uuidulid.FormatBatch(bulkItems, uuidulid.ExportJSON)
+	if len(copied) == 0 || copied[len(copied)-1] != wantJSON {
+		t.Errorf("Copy all JSON mismatch:\n got: %q\nwant: %q", copied, wantJSON)
+	}
+
+	p.set("#uu-export-format", "csv")
+	dlName, dlData := p.download(func() { p.click("#uu-download-bulk") })
+	wantCSV, _ := uuidulid.FormatBatch(bulkItems, uuidulid.ExportCSV)
+	if dlName != "uuids.txt" || string(dlData) != wantCSV+"\n" {
+		t.Errorf("bulk download = (%q, %q), want (uuids.txt, %q)", dlName, string(dlData), wantCSV+"\n")
+	}
+
+	// 6. Clicking Inspect on a generated row opens Inspect & Convert tab with that ID.
+	p.click(`#uu-bulk-list li:first-child button:last-child`)
+	if !p.visible("#uu-tab-inspect") || p.value("#uu-inspect-input") != bulkItems[0] {
+		t.Fatalf("Inspect button did not open inspector for %q (got %q)", bulkItems[0], p.value("#uu-inspect-input"))
+	}
+	if p.text("#uu-validity") != "Valid" || p.text("#uu-type-label") != "UUID v7" {
+		t.Errorf("inspector header = (%q, %q), want (Valid, UUID v7)", p.text("#uu-validity"), p.text("#uu-type-label"))
+	}
+	var byteCount int
+	p.run(&byteCount, `() => document.querySelectorAll('#uu-byte-grid .uu-byte').length`)
+	if byteCount != 16 {
+		t.Errorf("hex byte grid has %d cells, want 16", byteCount)
+	}
+
+	// 7. Inspect UUID v1 (Gregorian timestamp + clock_seq + node), ULID -> UUID conversion, and invalid input.
+	p.fill("#uu-inspect-input", "C232AB00-9414-11EC-B3C8-9F6BDECED846")
+	if p.text("#uu-validity") != "Valid" || p.text("#uu-type-label") != "UUID v1" {
+		t.Errorf("UUID v1 inspect header = (%q, %q)", p.text("#uu-validity"), p.text("#uu-type-label"))
+	}
+	metaText := p.text("#uu-meta-spec")
+	for _, want := range []string{"2022-02-22T19:22:22.000Z", "1645557742000", "9f:6b:de:ce:d8:46"} {
+		if !strings.Contains(metaText, want) {
+			t.Errorf("UUID v1 metadata lacks %q:\n%s", want, metaText)
+		}
+	}
+
+	p.fill("#uu-inspect-input", "01ARZ3NDEKTSV4RRFFQ69G5FAV")
+	if p.text("#uu-validity") != "Valid" || p.text("#uu-type-label") != "ULID" {
+		t.Errorf("ULID inspect header = (%q, %q)", p.text("#uu-validity"), p.text("#uu-type-label"))
+	}
+	wantConvUUID, _ := uuidulid.ULIDToUUID("01ARZ3NDEKTSV4RRFFQ69G5FAV")
+	if formsText := p.text("#uu-forms-list"); !strings.Contains(formsText, wantConvUUID) {
+		t.Errorf("ULID canonical forms lacks converted UUID %q:\n%s", wantConvUUID, formsText)
+	}
+
+	// Invalid ULID (overflow) shows Invalid pill and error status.
+	p.fill("#uu-inspect-input", "80000000000000000000000000")
+	if p.text("#uu-validity") != "Invalid" || p.visible("#uu-inspect-result") {
+		t.Errorf("invalid ULID state: pill=%q resultVisible=%v", p.text("#uu-validity"), p.visible("#uu-inspect-result"))
+	}
+	if message, kind := p.status("#uu-inspect-status"); kind != "error" || message == "" {
+		t.Errorf("invalid ULID status = (%q, %q), want error", message, kind)
+	}
+
+	// Clear resets inspector cleanly.
+	p.click("#uu-inspect-clear")
+	if p.value("#uu-inspect-input") != "" || p.text("#uu-validity") != "Empty" {
+		t.Errorf("clear did not reset inspector: value=%q pill=%q", p.value("#uu-inspect-input"), p.text("#uu-validity"))
+	}
+
+	// 8. Narrow 320px viewport has zero horizontal overflow on both tabs.
+	p.viewport(320, 640, true)
+	p.click("#uu-inspect-sample")
+	if wide := overflow(p); wide != "" {
+		t.Errorf("Inspect tab at 320px: %s", wide)
+	}
+	p.click("#uu-tab-generate-tab")
+	if wide := overflow(p); wide != "" {
+		t.Errorf("Generate tab (bulk) at 320px: %s", wide)
+	}
+}
+
+func TestTimestampConverter(t *testing.T) {
+	p := newPage(t)
+	// A browser in Madrid, and a clock that starts at 2026-01-01T00:00:00Z
+	// and runs at the speed of the real one.
+	const base = 1767225600
+	p.cmd("Emulation.setTimezoneOverride", map[string]any{"timezoneId": "Europe/Madrid"})
+	p.cmd("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": `(() => {
+		const start = performance.now();
+		Date.now = () => ` + strconv.Itoa(base*1000) + ` + Math.floor(performance.now() - start);
+	})()`})
+	p.open(baseURL + "/tools/timestamp-converter/")
+	p.run(nil, `() => {
+		window.__copied = [];
+		Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { window.__copied.push(text); } }, configurable: true });
+	}`)
+	copied := func() []string {
+		var list []string
+		p.run(&list, `() => window.__copied`)
+		return list
+	}
+	madrid, err := timestamp.ParseZone("Europe/Madrid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resultKeys := []string{"seconds", "milliseconds", "microseconds", "nanoseconds", "iso-utc", "iso-local", "rfc2822", "human-local", "human-utc", "relative", "day-of-year", "iso-week", "leap-year"}
+	results := func() map[string]string {
+		t.Helper()
+		var got map[string]string
+		p.run(&got, `(keys) => Object.fromEntries(keys.map((key) => [key, document.querySelector('#tc-out-' + key).textContent]))`, resultKeys)
+		return got
+	}
+	// wantResults is what the engine says about an instant, in a zone.
+	wantResults := func(at timestamp.Instant, zone timestamp.Zone) map[string]string {
+		d := timestamp.Describe(at, zone, timestamp.Instant{Sec: base})
+		leap := "No"
+		if d.LeapYear {
+			leap = "Yes"
+		}
+		return map[string]string{
+			"seconds": d.Seconds, "milliseconds": d.Milliseconds, "microseconds": d.Microseconds, "nanoseconds": d.Nanoseconds,
+			"iso-utc": d.ISOUTC, "iso-local": d.ISOLocal, "rfc2822": d.RFC2822, "human-local": d.HumanLocal, "human-utc": d.HumanUTC,
+			"day-of-year": strconv.Itoa(d.DayOfYear), "iso-week": d.ISOWeek, "leap-year": leap,
+		}
+	}
+	// checkResults compares every line but the relative time, which depends
+	// on how long the page has been open.
+	checkResults := func(what string, at timestamp.Instant, zone timestamp.Zone) {
+		t.Helper()
+		got := results()
+		for key, want := range wantResults(at, zone) {
+			if got[key] != want {
+				t.Errorf("%s: %s is %q, want %q", what, key, got[key], want)
+			}
+		}
+	}
+	type world struct{ Zone, Date, Time, Offset, Against, Badge, Class string }
+	worldRows := func() []world {
+		t.Helper()
+		var rows []world
+		p.run(&rows, `() => Array.from(document.querySelectorAll('#tc-world tr')).map((tr) => {
+			const cells = tr.querySelectorAll('th, td');
+			const badge = tr.querySelector('.tc-badge');
+			return {
+				Zone: tr.querySelector('.tc-zone-name')?.textContent ?? '',
+				Date: tr.querySelector('.tc-date')?.textContent ?? '',
+				Time: tr.querySelector('.tc-time')?.textContent ?? '',
+				Offset: cells[2]?.textContent ?? '',
+				Against: cells[3]?.textContent ?? '',
+				Badge: badge?.textContent ?? '',
+				Class: badge?.className ?? '',
+			};
+		})`)
+		return rows
+	}
+	zoneOf := func(name string) timestamp.Zone {
+		t.Helper()
+		if name == "Local" {
+			name = "Europe/Madrid"
+		}
+		zone, err := timestamp.ParseZone(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return zone
+	}
+	// checkWorld compares the table with the engine, row by row.
+	checkWorld := func(what string, at timestamp.Instant, names ...string) {
+		t.Helper()
+		rows := worldRows()
+		if len(rows) != len(names) {
+			t.Fatalf("%s: the table has %d rows, want %d: %+v", what, len(rows), len(names), rows)
+		}
+		labels := map[string]string{"business": "Business hours", "off": "Off hours", "weekend": "Weekend"}
+		for i, name := range names {
+			want := timestamp.Row(at, zoneOf(name), madrid)
+			against := want.Difference
+			if name == "Local" {
+				against = "you"
+			}
+			got := rows[i]
+			if got.Zone != name || got.Date != want.Date || got.Time != want.Time || got.Offset != want.Offset || got.Against != against ||
+				got.Badge != want.Weekday+" · "+labels[want.Daypart] || !strings.Contains(got.Class, "tc-"+map[string]string{"business": "business", "off": "off", "weekend": "weekend"}[want.Daypart]) {
+				t.Errorf("%s: row %d is %+v, want %+v (against %s)", what, i, got, want, against)
+			}
+		}
+	}
+	defaultZones := timestamp.DefaultZones()
+	setDateTime := func(value string) {
+		t.Helper()
+		p.run(nil, `(value) => {
+			const node = document.querySelector('#tc-datetime');
+			node.value = value;
+			node.dispatchEvent(new Event('input', { bubbles: true }));
+		}`, value)
+	}
+	status := func() (string, string) { return p.status("#tc-status") }
+
+	// The clock at the top ticks, pauses and resumes, and copies what it shows.
+	p.wait("the clock", `(base) => Number(document.querySelector('#tc-now-sec').textContent) >= base`, base)
+	if got := p.text("#tc-now-iso"); !strings.HasPrefix(got, "2026-01-01T00:0") || !strings.HasSuffix(got, "Z") {
+		t.Errorf("the clock reads %q in ISO 8601", got)
+	}
+	if got := p.text("#tc-now-state"); got != "Live" {
+		t.Errorf("the clock is %q", got)
+	}
+	first := p.text("#tc-now-ms")
+	p.wait("the milliseconds to move", `(first) => document.querySelector('#tc-now-ms').textContent !== first`, first)
+	p.click("#tc-pause")
+	if p.text("#tc-pause") != "Resume" || p.text("#tc-now-state") != "Paused" {
+		t.Errorf("after Pause: %q, %q", p.text("#tc-pause"), p.text("#tc-now-state"))
+	}
+	frozen, frozenISO := p.text("#tc-now-ms"), p.text("#tc-now-iso")
+	time.Sleep(400 * time.Millisecond)
+	if p.text("#tc-now-ms") != frozen || p.text("#tc-now-iso") != frozenISO {
+		t.Error("the clock moved while paused")
+	}
+	p.click(`[data-copy-target="tc-now-sec"]`)
+	p.click(`[data-copy-target="tc-now-iso"]`)
+	if got := copied(); len(got) != 2 || got[0] != p.text("#tc-now-sec") || got[1] != frozenISO {
+		t.Errorf("Copy seconds and Copy ISO wrote %q", got)
+	}
+	p.click("#tc-pause")
+	p.wait("the clock to run again", `(frozen) => document.querySelector('#tc-now-ms').textContent !== frozen`, frozen)
+	if p.text("#tc-pause") != "Pause" || p.text("#tc-now-state") != "Live" {
+		t.Errorf("after Resume: %q, %q", p.text("#tc-pause"), p.text("#tc-now-state"))
+	}
+
+	// The page starts on the current moment, in the browser's own zone.
+	if got := p.value("#tc-zone"); got != "Local" {
+		t.Errorf("the zone starts as %q", got)
+	}
+	startedAt, err := strconv.ParseInt(p.value("#tc-input"), 10, 64)
+	if err != nil || startedAt < base || startedAt > base+120 {
+		t.Fatalf("the page starts on %q", p.value("#tc-input"))
+	}
+	checkResults("the start", timestamp.Instant{Sec: startedAt}, madrid)
+	if text, kind := status(); kind != "ok" || text != "Read as Unix seconds (detected from its length)." {
+		t.Errorf("the status says %q (%s)", text, kind)
+	}
+	checkWorld("the start", timestamp.Instant{Sec: startedAt}, defaultZones...)
+	if got := p.text("#tc-world tr:first-child .tc-zone-sub"); got != "Europe/Madrid" {
+		t.Errorf("the local row names the zone %q", got)
+	}
+	if want := p.text("#tc-input"); want != p.text("#tc-out-seconds") {
+		t.Errorf("the text is %q and the seconds %q", want, p.text("#tc-out-seconds"))
+	}
+	var datetime string
+	p.run(&datetime, `() => document.querySelector('#tc-datetime').value`)
+	if !strings.HasPrefix(datetime, "2026-01-01T01:00") {
+		t.Errorf("the date field shows %q for a browser in Madrid", datetime)
+	}
+
+	// Numbers: each unit, a fraction, a negative, and a unit chosen by hand.
+	for _, c := range []struct {
+		text, note string
+		at         timestamp.Instant
+	}{
+		{"1767225600", "seconds", timestamp.Instant{Sec: 1767225600}},
+		{"1767225600123", "milliseconds", timestamp.Instant{Sec: 1767225600, Nsec: 123_000_000}},
+		{"1767225600123456", "microseconds", timestamp.Instant{Sec: 1767225600, Nsec: 123_456_000}},
+		{"1767225600123456789", "nanoseconds", timestamp.Instant{Sec: 1767225600, Nsec: 123_456_789}},
+		{"1767225600.5", "seconds", timestamp.Instant{Sec: 1767225600, Nsec: 500_000_000}},
+		{"-1.5", "seconds", timestamp.Instant{Sec: -2, Nsec: 500_000_000}},
+		{"1782864000", "seconds", timestamp.Instant{Sec: 1782864000}},
+	} {
+		p.fill("#tc-input", c.text)
+		p.wait("the results for "+c.text, `(want) => document.querySelector('#tc-out-seconds').textContent === want`, wantResults(c.at, madrid)["seconds"])
+		checkResults(c.text, c.at, madrid)
+		if text, kind := status(); kind != "ok" || !strings.HasPrefix(text, "Read as Unix "+c.note) {
+			t.Errorf("%s: the status says %q (%s)", c.text, text, kind)
+		}
+		checkWorld(c.text, c.at, defaultZones...)
+	}
+	p.fill("#tc-input", "1500")
+	p.set("#tc-unit", "ms")
+	p.wait("a count of milliseconds", `() => document.querySelector('#tc-out-milliseconds').textContent === '1500'`)
+	p.set("#tc-unit", "ns")
+	p.wait("a count of nanoseconds", `() => document.querySelector('#tc-out-nanoseconds').textContent === '1500'`)
+	p.set("#tc-unit", "s")
+	p.fill("#tc-input", "999999999999999")
+	if text, kind := p.waitStatus("#tc-status"); kind != "error" || text != timestamp.MsgRange {
+		t.Errorf("seconds beyond year 9999: %q (%s)", text, kind)
+	}
+	p.set("#tc-unit", "auto")
+
+	// Dates in every spelling: the same moment from each.
+	moment := timestamp.Instant{Sec: 1781517600}
+	for _, spelling := range []string{
+		"2026-06-15T12:00:00+02:00", "2026-06-15T10:00:00Z", "2026-06-15 10:00:00 UTC", "2026-06-15T12:00:00", "20260615T100000Z",
+		"Mon, 15 Jun 2026 12:00:00 +0200", "Mon, 15 Jun 2026 06:00:00 EDT", "Monday, 15 June 2026 10:00 GMT",
+	} {
+		p.fill("#tc-input", spelling)
+		p.wait("the date "+spelling, `(want) => document.querySelector('#tc-out-seconds').textContent === want`, "1781517600")
+		checkResults(spelling, moment, madrid)
+		if text, kind := status(); kind != "ok" || !strings.HasPrefix(text, "Read as ") {
+			t.Errorf("%s: the status says %q (%s)", spelling, text, kind)
+		}
+	}
+	p.fill("#tc-input", "2026-06-15 12:00")
+	if text, _ := status(); !strings.Contains(text, "without an offset, so in your local zone (Europe/Madrid)") {
+		t.Errorf("a date without an offset: %q", text)
+	}
+	p.fill("#tc-input", "Thu, 01 Jan 2026 00:00:00 +0000")
+	if text, _ := status(); text != "Read as an RFC 2822 date at UTC+00:00." {
+		t.Errorf("an RFC 2822 date: %q", text)
+	}
+
+	// The relative time counts from the clock of the page.
+	for _, c := range []struct{ text, want string }{
+		{"1577836800", "6 years ago"}, {"1767225000", "just now|seconds ago|minutes ago"}, {"1767312000", "in 23 hours|in 1 day"},
+		{"1830297600", "in 1 year"}, {"1771000000", "in 1 month"},
+	} {
+		p.fill("#tc-input", c.text)
+		p.wait("the relative time of "+c.text, `(text) => document.querySelector('#tc-input').value === text && document.querySelector('#tc-out-seconds').textContent !== ''`, c.text)
+		got := p.text("#tc-out-relative")
+		ok := false
+		for want := range strings.SplitSeq(c.want, "|") {
+			ok = ok || strings.Contains(got, want)
+		}
+		if !ok {
+			t.Errorf("%s is %q relative to now, want %s", c.text, got, c.want)
+		}
+	}
+
+	// Things that cannot be read say so, and clear what was there.
+	for _, c := range []struct{ text, want string }{
+		{"banana", timestamp.MsgUnreadable}, {"2026-02-30", timestamp.MsgNoSuchDate}, {"253402300800", ""}, {"1.2.3", timestamp.MsgUnreadable},
+	} {
+		p.fill("#tc-input", "1767225600")
+		p.wait("a good timestamp", `() => document.querySelector('#tc-out-seconds').textContent === '1767225600'`)
+		p.fill("#tc-input", c.text)
+		if c.want == "" {
+			continue
+		}
+		if text, kind := p.waitStatus("#tc-status"); kind != "error" || text != c.want {
+			t.Errorf("%q: the status says %q (%s), want %q", c.text, text, kind, c.want)
+		}
+		if got := p.text("#tc-out-seconds"); got != "–" {
+			t.Errorf("%q: the results still show %q", c.text, got)
+		}
+		var disabled int
+		p.run(&disabled, `() => document.querySelectorAll('.tc-quick:disabled').length`)
+		if disabled != 7 {
+			t.Errorf("%q: %d quick buttons are disabled, want 7", c.text, disabled)
+		}
+		if rows := worldRows(); len(rows) != 1 || rows[0].Zone != "" {
+			t.Errorf("%q: the world table shows %+v", c.text, rows)
+		}
+	}
+	p.fill("#tc-input", "")
+	if text, kind := status(); text != "" || kind == "error" || p.text("#tc-out-seconds") != "–" {
+		t.Errorf("an empty field: %q (%s), %q", text, kind, p.text("#tc-out-seconds"))
+	}
+
+	// The time zone: a preset, a name typed in, an offset, a name that does not exist.
+	p.fill("#tc-input", "1767225600")
+	tokyo, _ := timestamp.ParseZone("Asia/Tokyo")
+	p.click(`[data-zone="Asia/Tokyo"]`)
+	p.wait("Tokyo", `() => document.querySelector('#tc-out-iso-local').textContent.endsWith('+09:00')`)
+	checkResults("Tokyo", timestamp.Instant{Sec: 1767225600}, tokyo)
+	if got := p.value("#tc-zone"); got != "Asia/Tokyo" {
+		t.Errorf("the preset left %q in the field", got)
+	}
+	var pressed []string
+	p.run(&pressed, `() => Array.from(document.querySelectorAll('.tc-preset[aria-pressed="true"]')).map((b) => b.dataset.zone)`)
+	if len(pressed) != 1 || pressed[0] != "Asia/Tokyo" {
+		t.Errorf("the pressed presets are %v", pressed)
+	}
+	p.fill("#tc-input", "2026-01-01 09:00:00")
+	p.wait("a date read in Tokyo", `() => document.querySelector('#tc-out-seconds').textContent === '1767225600'`)
+	if text, _ := status(); !strings.Contains(text, "so in Asia/Tokyo") {
+		t.Errorf("a date in Tokyo: %q", text)
+	}
+	cairo, _ := timestamp.ParseZone("Africa/Cairo")
+	p.set("#tc-zone", "africa/cairo")
+	p.wait("Cairo", `() => document.querySelector('#tc-out-iso-local').textContent.endsWith('+02:00')`)
+	// The text "2026-01-01 09:00:00" now reads as Cairo time.
+	checkResults("Cairo", timestamp.Instant{Sec: 1767250800}, cairo)
+	p.set("#tc-zone", "UTC+05:30")
+	p.wait("an offset", `() => document.querySelector('#tc-out-iso-local').textContent.endsWith('+05:30')`)
+	p.set("#tc-zone", "Mars/Olympus")
+	if text, kind := p.waitStatus("#tc-zone-status"); kind != "error" || !strings.Contains(text, `"Mars/Olympus"`) {
+		t.Errorf("an unknown zone: %q (%s)", text, kind)
+	}
+	if !strings.HasSuffix(p.text("#tc-out-iso-local"), "+05:30") {
+		t.Error("an unknown zone changed the results")
+	}
+	p.click(`[data-zone="Local"]`)
+	p.wait("the local zone", `() => document.querySelector('#tc-out-iso-local').textContent.endsWith('+01:00')`)
+	if text, _ := p.status("#tc-zone-status"); text != "" {
+		t.Errorf("the zone status says %q", text)
+	}
+
+	// From a date to a timestamp, including the two hours a change of clocks
+	// makes ambiguous: the one that happens twice and the one that does not happen.
+	for _, c := range []struct {
+		value string
+		zone  string
+		wall  timestamp.Wall
+	}{
+		{"2026-01-01T01:00:00.000", "Europe/Madrid", timestamp.Wall{Year: 2026, Month: 1, Day: 1, Hour: 1}},
+		{"2026-03-29T02:30:00.000", "Europe/Madrid", timestamp.Wall{Year: 2026, Month: 3, Day: 29, Hour: 2, Minute: 30}},
+		{"2026-10-25T02:30:15.250", "Europe/Madrid", timestamp.Wall{Year: 2026, Month: 10, Day: 25, Hour: 2, Minute: 30, Second: 15, Nsec: 250_000_000}},
+		{"2026-11-01T01:30:00.000", "America/New_York", timestamp.Wall{Year: 2026, Month: 11, Day: 1, Hour: 1, Minute: 30}},
+		{"1999-12-31T23:59:59.999", "Australia/Lord_Howe", timestamp.Wall{Year: 1999, Month: 12, Day: 31, Hour: 23, Minute: 59, Second: 59, Nsec: 999_000_000}},
+	} {
+		p.set("#tc-zone", c.zone)
+		zone := zoneOf(c.zone)
+		want, err := zone.FromLocal(c.wall)
+		if err != nil {
+			t.Fatal(err)
+		}
+		setDateTime(c.value)
+		p.wait("the date "+c.value, `(want) => document.querySelector('#tc-out-nanoseconds').textContent === want`, wantResults(want, zone)["nanoseconds"])
+		checkResults(c.value+" in "+c.zone, want, zone)
+		if got, wantText := p.value("#tc-input"), timestamp.FormatEpoch(want, timestamp.Seconds); got != wantText {
+			t.Errorf("%s in %s: the text field shows %q, want %q", c.value, c.zone, got, wantText)
+		}
+	}
+	p.set("#tc-zone", "Europe/Madrid")
+	setDateTime("2026-03-28T12:00:00.000")
+	start, _ := madrid.FromLocal(timestamp.Wall{Year: 2026, Month: 3, Day: 28, Hour: 12})
+	p.wait("noon in Madrid", `(want) => document.querySelector('#tc-out-seconds').textContent === want`, strconv.FormatInt(start.Sec, 10))
+
+	// The quick buttons move the moment: by exact hours, by days on the calendar of the zone.
+	plus1d, _ := madrid.AddDays(start, 1)
+	steps := []struct {
+		shift string
+		want  timestamp.Instant
+	}{
+		{"+1h", timestamp.Instant{Sec: start.Sec + 3600}},
+		{"-1h", start},
+		{"+1d", plus1d}, // across the change of clocks: 23 hours later, noon again
+	}
+	for _, step := range steps {
+		p.click(`[data-shift="` + step.shift + `"]`)
+		p.wait("the shift "+step.shift, `(want) => document.querySelector('#tc-out-seconds').textContent === want`, strconv.FormatInt(step.want.Sec, 10))
+		checkResults(step.shift, step.want, madrid)
+	}
+	if got := p.text("#tc-out-iso-local"); got != "2026-03-29T12:00:00+02:00" {
+		t.Errorf("a day after noon on the 28th is %s", got)
+	}
+	var wall string
+	p.run(&wall, `() => document.querySelector('#tc-datetime').value`)
+	if wall != "2026-03-29T12:00" {
+		t.Errorf("the date field shows %q after +1d", wall)
+	}
+	cursor := plus1d
+	for _, step := range []struct {
+		shift string
+		move  func(timestamp.Instant) (timestamp.Instant, error)
+	}{
+		{"-1d", func(at timestamp.Instant) (timestamp.Instant, error) { return madrid.AddDays(at, -1) }},
+		{"+7d", func(at timestamp.Instant) (timestamp.Instant, error) { return madrid.AddDays(at, 7) }},
+		{"day", madrid.StartOfDay},
+		{"month", madrid.StartOfMonth},
+	} {
+		next, err := step.move(cursor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.click(`[data-shift="` + step.shift + `"]`)
+		p.wait("the shift "+step.shift, `(want) => document.querySelector('#tc-out-seconds').textContent === want`, strconv.FormatInt(next.Sec, 10))
+		checkResults(step.shift, next, madrid)
+		cursor = next
+	}
+	if got := p.text("#tc-out-iso-local"); got != "2026-04-01T00:00:00+02:00" {
+		t.Errorf("the start of the month is %s", got)
+	}
+	checkWorld("the start of April", cursor, defaultZones...)
+
+	// Use now goes back to the clock.
+	p.click("#tc-use-now")
+	p.wait("the clock", `(base) => Number(document.querySelector('#tc-input').value) >= base && Number(document.querySelector('#tc-input').value) < base + 3600`, base)
+
+	// The world table: add, refuse a repeat and a stranger, remove, reset.
+	p.fill("#tc-input", "1767225600")
+	p.wait("the results", `() => document.querySelector('#tc-out-seconds').textContent === '1767225600'`)
+	at := timestamp.Instant{Sec: 1767225600}
+	checkWorld("the table", at, defaultZones...)
+	p.fill("#tc-add-zone", "Asia/Dubai")
+	p.click("#tc-add")
+	checkWorld("after Add", at, append(append([]string{}, defaultZones...), "Asia/Dubai")...)
+	if text, kind := p.status("#tc-world-status"); kind != "ok" || text != "Added Asia/Dubai." {
+		t.Errorf("after Add: %q (%s)", text, kind)
+	}
+	if got := p.value("#tc-add-zone"); got != "" {
+		t.Errorf("the add field still holds %q", got)
+	}
+	p.fill("#tc-add-zone", "asia/dubai")
+	p.press("Enter")
+	if text, kind := p.waitStatus("#tc-world-status"); kind != "warn" || text != "Asia/Dubai is already in the list." {
+		t.Errorf("after a repeat: %q (%s)", text, kind)
+	}
+	p.fill("#tc-add-zone", "Mars/Olympus")
+	p.click("#tc-add")
+	if text, kind := p.waitStatus("#tc-world-status"); kind != "error" || !strings.Contains(text, `"Mars/Olympus"`) {
+		t.Errorf("after a stranger: %q (%s)", text, kind)
+	}
+	if len(worldRows()) != len(defaultZones)+1 {
+		t.Error("a repeat or a stranger was added")
+	}
+	p.click(`[data-remove="UTC"]`)
+	withoutUTC := slices.DeleteFunc(append(append([]string{}, defaultZones...), "Asia/Dubai"), func(s string) bool { return s == "UTC" })
+	checkWorld("after Remove", at, withoutUTC...)
+	p.click("#tc-reset-zones")
+	checkWorld("after Reset", at, defaultZones...)
+	for _, name := range []string{"Local", "UTC", "America/New_York", "America/Los_Angeles", "Europe/London", "Europe/Madrid", "Asia/Tokyo", "Australia/Sydney"} {
+		p.click(`[data-remove="` + name + `"]`)
+	}
+	if rows := worldRows(); len(rows) != 1 || !strings.Contains(p.text("#tc-world"), "No time zones") {
+		t.Errorf("an empty table shows %+v", rows)
+	}
+	p.click("#tc-reset-zones")
+	p.click(`[data-copy-target="tc-out-iso-utc"]`)
+	if got := copied(); got[len(got)-1] != "2026-01-01T00:00:00Z" {
+		t.Errorf("Copy on a result line wrote %q", got[len(got)-1])
+	}
+
+	// The datalist offers the zones the browser knows, and no element carries a style.
+	var offered int
+	p.run(&offered, `() => document.querySelectorAll('#tc-zone-list option').length`)
+	if offered < 100 {
+		t.Errorf("the zone list has %d entries", offered)
+	}
+	var styled int
+	p.run(&styled, `() => document.querySelectorAll('[style]').length`)
+	if styled != 0 {
+		t.Errorf("%d elements carry a style attribute", styled)
 	}
 }

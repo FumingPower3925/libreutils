@@ -48,6 +48,10 @@ var colorTokens = []colorToken{
 	// preserving full body-text contrast in both themes.
 	{"diff-add-mark", "#bce0c2", "#1e462d"},
 	{"diff-del-mark", "#f0bfb7", "#572320"},
+	// Alternating regex match highlight washes: distinct for adjacent matches
+	// while preserving full body-text contrast in both themes.
+	{"rx-match-a", "#f5d4c5", "#5a2a1a"},
+	{"rx-match-b", "#c5ddf2", "#1c3b57"},
 	// Transparent overlays: the update notice's shadow and modal dialog backdrop.
 	{"shadow", "#1415171a", "#00000080"},
 	{"backdrop", "#14151773", "#000000b8"},
@@ -67,6 +71,7 @@ var textPairs = [][2]string{
 	{"text", "ok-bg"}, {"text-muted", "ok-bg"}, {"warn-text", "ok-bg"}, {"ok-text", "ok-bg"}, {"warn-text", "warn-bg"}, {"error-text", "error-bg"},
 	{"text", "error-bg"}, {"text-muted", "error-bg"},
 	{"text", "diff-add-mark"}, {"text", "diff-del-mark"},
+	{"text", "rx-match-a"}, {"text", "rx-match-b"},
 	{"ok-text", "bg-card"}, {"warn-text", "bg-card"}, {"error-text", "bg-card"},
 }
 
