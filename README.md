@@ -10,7 +10,7 @@ Published at <https://libreutils.org>.
 
 ## Tools
 
-Every tool does its work on your device. The **Engine** column says what does that work, and it is the same claim each tool page makes on its badge.
+Every tool does its work on your device. The **Engine** column says what does that work, matching the table on the About page.
 
 | Tool | Address | Engine | What it does |
 |------|---------|--------|--------------|

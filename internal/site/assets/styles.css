@@ -350,7 +350,6 @@ h1, h2, h3 {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
   gap: 0.5rem;
 }
 
@@ -374,12 +373,6 @@ h1, h2, h3 {
   color: var(--lu-badge-text);
   font-size: 0.75rem;
   font-weight: 600;
-}
-
-.badge-engine {
-  border: 1px solid var(--lu-border);
-  background: var(--lu-bg-subtle);
-  color: var(--lu-text-muted);
 }
 
 .empty-state {

@@ -336,7 +336,7 @@ func TestPagesNameTheirAssets(t *testing.T) {
 			t.Errorf("%s: the page may load %v, the tool declares %v", tool.Slug, got, modules)
 		}
 		// A page loads the worker scripts only if its tool uses WebAssembly:
-		// the engine badge is a promise.
+		// the engine declaration is a promise.
 		if uses := len(tool.Modules) > 0; (assets.Worker != "") != uses || (assets.WASMExec != "") != uses {
 			t.Errorf("%s: worker %q and wasm_exec %q do not fit a tool with %d modules", tool.Slug, assets.Worker, assets.WASMExec, len(tool.Modules))
 		} else if uses && (!bytes.Equal(content(assets.WASMExec), opts.WASMExec) || len(content(assets.Worker)) == 0) {
@@ -352,9 +352,14 @@ func TestPagesNameTheirAssets(t *testing.T) {
 			}
 		}
 
-		for _, want := range []string{"<h1>" + tool.Name + "</h1>", tool.Category.Label(), "Runs on: " + tool.Engine.Label(), `aria-label="Breadcrumb"`} {
+		for _, want := range []string{"<h1>" + tool.Name + "</h1>", `<span class="badge">` + tool.Category.Label() + `</span>`, `aria-label="Breadcrumb"`} {
 			if !strings.Contains(html, want) {
 				t.Errorf("%s: the page lacks %q", tool.Slug, want)
+			}
+		}
+		for _, unwanted := range []string{"badge-engine", "Runs on: ", ">" + tool.Engine.Label() + "<"} {
+			if strings.Contains(html, unwanted) {
+				t.Errorf("%s: the page must not contain %q", tool.Slug, unwanted)
 			}
 		}
 	}
@@ -376,6 +381,15 @@ func TestHomeListsEveryTool(t *testing.T) {
 		if !strings.Contains(home, `<a class="tool-card" href="`+tool.Path()+`">`) {
 			t.Errorf("the home page has no card for %s", tool.Slug)
 		}
+		if !strings.Contains(home, `<span class="badge">`+tool.Category.Label()+`</span>`) {
+			t.Errorf("the home page lacks the category badge for %s", tool.Slug)
+		}
+		if strings.Contains(home, ">"+tool.Engine.Label()+"<") {
+			t.Errorf("the home page must not display engine pill %q", tool.Engine.Label())
+		}
+	}
+	if strings.Contains(home, "badge-engine") {
+		t.Error("the home page must not contain engine badges")
 	}
 	if got := strings.Count(home, `<li data-category="`); got != len(tools.All) {
 		t.Errorf("%d cards for %d tools", got, len(tools.All))
