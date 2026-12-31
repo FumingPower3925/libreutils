@@ -229,6 +229,7 @@ func TestPagesAreCompleteAndSafe(t *testing.T) {
 		"https://github.com/hashicorp/golang-lru",
 		"https://github.com/spf13/afero",
 		"https://go4.org/",
+		"https://pkg.go.dev/golang.org/x/image",
 		"https://pkg.go.dev/golang.org/x/text",
 		"https://pkg.go.dev/golang.org/x/crypto",
 		"https://github.com/lukechampine/blake3",
@@ -484,7 +485,7 @@ func TestLegalAndAboutPages(t *testing.T) {
 		}
 	}
 	about := all["/about/"]
-	for _, want := range []string{"TinyGo v0.45.0", "crypto-hash and metadata-scrubber", "standard Go 1.27.5", "archive-manager"} {
+	for _, want := range []string{"TinyGo v0.45.0", "crypto-hash, image-compressor and metadata-scrubber", "standard Go 1.27.5", "archive-manager"} {
 		if !strings.Contains(about, want) {
 			t.Errorf("the about page lacks %q", want)
 		}

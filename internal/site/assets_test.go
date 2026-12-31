@@ -893,6 +893,13 @@ func TestLicenseTextsAreCurrent(t *testing.T) {
 		}
 	}
 
+	// golang.org/x/image has the same text as golang.org/x/crypto, and one file serves it too.
+	if want, err := os.ReadFile(filepath.Join(output("list", "-m", "-f", "{{.Dir}}", "golang.org/x/image"), "LICENSE")); err == nil {
+		if !bytes.Equal(mustRead("licenses/golang-x.txt"), want) {
+			t.Error("licenses/golang-x.txt differs from the license of golang.org/x/image")
+		}
+	}
+
 	// If TinyGo 0.45.0 is cached locally, check LLVM compiler-rt license matches.
 	if cacheDir, err := os.UserCacheDir(); err == nil {
 		rtLicense := filepath.Join(cacheDir, "libreutils", "tinygo-0.45.0", "lib", "compiler-rt-builtins", "LICENSE.TXT")

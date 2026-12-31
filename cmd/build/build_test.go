@@ -398,7 +398,7 @@ func TestBudgets(t *testing.T) {
 	if gotBudgets["archive-manager"] != goWasmBudget {
 		t.Errorf("archive-manager budget = %+v, want Go budget %+v", gotBudgets["archive-manager"], goWasmBudget)
 	}
-	for _, name := range []string{"crypto-hash", "metadata-scrubber"} {
+	for _, name := range []string{"crypto-hash", "image-compressor", "metadata-scrubber"} {
 		if gotBudgets[name] != tinyGoWasmBudget {
 			t.Errorf("%s budget = %+v, want TinyGo budget %+v", name, gotBudgets[name], tinyGoWasmBudget)
 		}
@@ -775,10 +775,17 @@ func TestModulesLeaveOutLargePackages(t *testing.T) {
 				}
 			}
 		}
+		if module != "image-compressor" {
+			for pkg := range packages {
+				if pkg == "golang.org/x/image" || strings.HasPrefix(pkg, "golang.org/x/image/") {
+					t.Errorf("non-image module %s must not depend on %s", module, pkg)
+				}
+			}
+		}
 	}
 
 	// Enforce that cmd/build, internal/site and all tool page packages never
-	// compile any archive codec module either.
+	// compile any archive or image codec module either.
 	isolated := []string{
 		modulePath + "/cmd/build",
 		modulePath + "/internal/site",
@@ -805,6 +812,9 @@ func TestModulesLeaveOutLargePackages(t *testing.T) {
 			}
 			if isHashPackage(pkg) {
 				t.Errorf("%s must not depend on hash package %s", target, pkg)
+			}
+			if pkg == "golang.org/x/image" || strings.HasPrefix(pkg, "golang.org/x/image/") {
+				t.Errorf("%s must not depend on image codec %s", target, pkg)
 			}
 		}
 	}
@@ -1022,7 +1032,7 @@ func TestBuild(t *testing.T) {
 	if !bytes.Contains(sitemap, []byte("https://example.org/tools/")) || bytes.Contains(sitemap, []byte("libreutils.org")) {
 		t.Errorf("the sitemap does not use the address given with -site-url:\n%s", sitemap)
 	}
-	for _, want := range []string{"Compiling 3 WebAssembly modules", "sw.js", "files", "The site is in " + target} {
+	for _, want := range []string{"Compiling 4 WebAssembly modules", "sw.js", "files", "The site is in " + target} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("the build did not report %q:\n%s", want, stdout.String())
 		}
