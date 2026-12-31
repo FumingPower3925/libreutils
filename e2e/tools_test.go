@@ -9,7 +9,7 @@ import (
 	"compress/bzip2"
 	"compress/gzip"
 	"encoding/base64"
-	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,6 +32,7 @@ import (
 
 	"github.com/FumingPower3925/libreutils/pkg/tools/archive"
 	"github.com/FumingPower3925/libreutils/pkg/tools/envelope"
+	envelopev2 "github.com/FumingPower3925/libreutils/pkg/tools/envelope/v2"
 	"github.com/FumingPower3925/libreutils/pkg/tools/imagecompress"
 	"github.com/FumingPower3925/libreutils/pkg/tools/metadatascrubber"
 	"github.com/FumingPower3925/libreutils/pkg/tools/password"
@@ -373,8 +374,8 @@ func TestEncryption(t *testing.T) {
 		t.Errorf("no password: %q (%s)", message, kind)
 	}
 
-	// The browser encrypts; the Go engine reads it. While the key is being
-	// derived, nothing else can be started.
+	// The browser encrypts (default: LUE2, AES-256-GCM + Argon2id); the Go engine reads it.
+	// While the key is being derived, nothing else can be started.
 	p.fill("#enc-password", passphrase)
 	p.click("#enc-text-encrypt")
 	var busy bool
@@ -391,33 +392,31 @@ func TestEncryption(t *testing.T) {
 		t.Error("the controls stay disabled after the work is done")
 	}
 	sealed := p.value("#enc-result")
-	if opened, err := envelope.DecryptText(sealed, passphrase); err != nil || opened != secret {
-		t.Errorf("the Go engine reads %q, %v from what the browser wrote", opened, err)
+	if opened, err := envelopev2.DecryptAuto([]byte(sealed), envelopev2.DecryptV2Options{Password: passphrase}); err != nil || string(opened.Plaintext) != secret || opened.Meta.Format != envelope.MagicV2 || opened.Meta.KDF != "Argon2id" {
+		t.Errorf("the Go engine reads %+v, %v from what the browser wrote", opened, err)
 	}
 	raw, err := base64.StdEncoding.DecodeString(sealed)
-	if err != nil || len(raw) < envelope.HeaderSize || string(raw[:4]) != envelope.Magic {
-		t.Fatalf("the result is not an envelope: %v", err)
-	}
-	if iterations := binary.BigEndian.Uint32(raw[6:10]); iterations != 600_000 {
-		t.Errorf("the key was stretched %d times, want 600000", iterations)
-	}
-	if calls := p.wasmCalls(); len(calls) != 0 {
-		t.Errorf("the browser's own cryptography was passed over for the module: %v", calls)
+	if err != nil || !envelopev2.IsEnvelopeV2(raw) {
+		t.Fatalf("the result is not a LUE2 envelope: %v", err)
 	}
 
-	// The Go engine encrypts; the browser reads it.
+	// The Go engine encrypts LUE1; the browser reads it via Web Crypto fast path.
 	const reply = "Written by the Go engine: grüße, 世界 🌍"
 	fromGo, err := envelope.EncryptText(reply, passphrase)
 	if err != nil {
 		t.Fatal(err)
 	}
+	p.wasmCalls()
 	p.fill("#enc-text", fromGo)
 	p.click("#enc-text-decrypt")
-	if message, kind := p.waitStatus("#enc-status"); message != "Decrypted." || kind != "ok" {
-		t.Fatalf("decrypting: %q (%s)", message, kind)
+	if message, kind := p.waitStatus("#enc-status"); kind != "ok" || !strings.Contains(message, "Decrypted") || !strings.Contains(message, "LUE1") {
+		t.Fatalf("decrypting LUE1: %q (%s)", message, kind)
 	}
 	if got := p.value("#enc-result"); got != reply {
 		t.Errorf("the browser reads %q from what the Go engine wrote", got)
+	}
+	if calls := p.wasmCalls(); len(calls) != 0 {
+		t.Errorf("LUE1 Web Crypto fast path was passed over: %v", calls)
 	}
 
 	// The wrong password is an error, and the previous result is not left
@@ -476,7 +475,7 @@ func TestEncryption(t *testing.T) {
 		}
 	}
 
-	// Files. Encrypting saves name.lue; opening that gives the name back.
+	// Files. Encrypting saves name.lue (LUE2); opening that gives the name back.
 	original := noise(1<<20 + 17)
 	p.fill("#enc-password", passphrase)
 	p.click("#enc-tab-file-tab")
@@ -484,7 +483,7 @@ func TestEncryption(t *testing.T) {
 	if message, kind := p.waitStatus("#enc-status"); kind != "ok" || !strings.Contains(message, "report.pdf.lue") {
 		t.Errorf("encrypting a file: %q (%s)", message, kind)
 	}
-	if opened, err := envelope.Decrypt(sealedFile, passphrase); name != "report.pdf.lue" || err != nil || !bytes.Equal(opened, original) {
+	if opened, err := envelopev2.DecryptAuto(sealedFile, envelopev2.DecryptV2Options{Password: passphrase}); name != "report.pdf.lue" || err != nil || !bytes.Equal(opened.Plaintext, original) {
 		t.Errorf("the browser saved %q, which the Go engine opens with %v", name, err)
 	}
 	p.click("#enc-tab-open-tab")
@@ -494,19 +493,19 @@ func TestEncryption(t *testing.T) {
 	}
 	p.waitStatus("#enc-status")
 
-	// A file from the Go engine, and an envelope kept as text in a file.
+	// A LUE1 file from the Go engine, and an envelope kept as text in a file.
 	fromGoFile, err := envelope.Encrypt(original[:4096], passphrase)
 	if err != nil {
 		t.Fatal(err)
 	}
 	name, opened = p.download(func() { p.choose("#enc-open-drop", tempFile(t, "backup.bin", fromGoFile)) })
 	if name != "decrypted-backup.bin" || !bytes.Equal(opened, original[:4096]) {
-		t.Errorf("opening a file of the Go engine saved %d bytes as %q", len(opened), name)
+		t.Errorf("opening a LUE1 file of the Go engine saved %d bytes as %q", len(opened), name)
 	}
 	p.waitStatus("#enc-status")
 	name, opened = p.download(func() { p.choose("#enc-open-drop", tempFile(t, "message.txt", []byte(sealed+"\n"))) })
 	if name != "decrypted-message.txt" || string(opened) != secret {
-		t.Errorf("opening an envelope saved as text gave %q as %q", opened, name)
+		t.Errorf("opening a LUE2 envelope saved as text gave %q as %q", opened, name)
 	}
 	p.waitStatus("#enc-status")
 
@@ -589,6 +588,183 @@ func makeE2EDOCX(t *testing.T) []byte {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
+}
+
+func TestEncryptionV2Features(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/encryption-decryption/")
+
+	// 1. XChaCha20-Poly1305 + Argon2id + ASCII Armor.
+	p.set("#enc-cipher", "xchacha20-poly1305")
+	p.set("#enc-key-mode", "password")
+	p.set("#enc-kdf", "argon2id")
+	p.set("#enc-output-format", "armor")
+	p.fill("#enc-password", "argon2-xchacha-passphrase")
+	const armorPlain = "XChaCha20 + Argon2id ASCII Armor payload — こんにちは 🔐"
+	p.fill("#enc-text", armorPlain)
+	tArgon := time.Now()
+	p.click("#enc-text-encrypt")
+	if msg, kind := p.waitStatus("#enc-status"); kind != "ok" {
+		t.Fatalf("XChaCha20+Argon2id+Armor encrypt: %q (%s)", msg, kind)
+	}
+	t.Logf("Argon2id (t=3, 32 MiB, p=1) + XChaCha20-Poly1305 encrypt in TinyGo WASM: %v", time.Since(tArgon).Round(time.Millisecond))
+	armored := p.value("#enc-result")
+	if !strings.HasPrefix(armored, envelope.ArmorHeader+"\n") || !strings.HasSuffix(armored, "\n"+envelope.ArmorFooter) {
+		t.Fatalf("output is not ASCII armor:\n%s", armored)
+	}
+	if res, err := envelopev2.DecryptAuto([]byte(armored), envelopev2.DecryptV2Options{Password: "argon2-xchacha-passphrase"}); err != nil || string(res.Plaintext) != armorPlain {
+		t.Fatalf("Go engine decrypt of armored XChaCha20+Argon2id: %+v, %v", res, err)
+	}
+	p.fill("#enc-text", armored)
+	p.click("#enc-text-decrypt")
+	if msg, kind := p.waitStatus("#enc-status"); kind != "ok" || !strings.Contains(msg, "XChaCha20-Poly1305") || !strings.Contains(msg, "Argon2id") {
+		t.Fatalf("XChaCha20+Argon2id+Armor decrypt: %q (%s)", msg, kind)
+	}
+	if got := p.value("#enc-result"); got != armorPlain {
+		t.Errorf("armored decrypt got %q, want %q", got, armorPlain)
+	}
+	if badge := p.text("#enc-detected"); !strings.Contains(badge, "XChaCha20-Poly1305") || !strings.Contains(badge, "Argon2id") {
+		t.Errorf("detected badge = %q", badge)
+	}
+
+	// 2. AES-256-GCM + Raw Hex Key (Generate Random Key + Download .key) + AAD.
+	p.set("#enc-cipher", "aes-256-gcm")
+	p.set("#enc-key-mode", "raw")
+	p.set("#enc-raw-key-format", "hex")
+	p.set("#enc-output-format", "base64url")
+	p.click("#enc-raw-key-generate")
+	genKeyHex := p.value("#enc-raw-key")
+	genKeyBytes, err := hex.DecodeString(genKeyHex)
+	if err != nil || len(genKeyBytes) != 32 {
+		t.Fatalf("generated raw hex key invalid: %q (%v)", genKeyHex, err)
+	}
+	keyFileName, keyFileBytes := p.download(func() { p.click("#enc-raw-key-download") })
+	if keyFileName != "libreutils-aes-256-gcm.key" || !bytes.Equal(keyFileBytes, genKeyBytes) {
+		t.Errorf("downloaded key file = %q (%d bytes), want 32 matching bytes", keyFileName, len(keyFileBytes))
+	}
+
+	// Open collapsible AAD panel and supply context AAD.
+	p.click("#enc-aad-details > summary")
+	p.fill("#enc-aad", "invoice-2026-Q4")
+	const rawPlain = "AES-256-GCM with raw key and AAD"
+	p.fill("#enc-text", rawPlain)
+	p.click("#enc-text-encrypt")
+	if msg, kind := p.waitStatus("#enc-status"); kind != "ok" {
+		t.Fatalf("Raw key + AAD encrypt: %q (%s)", msg, kind)
+	}
+	b64url := p.value("#enc-result")
+	p.fill("#enc-text", b64url)
+	p.click("#enc-text-decrypt")
+	if msg, kind := p.waitStatus("#enc-status"); kind != "ok" || !strings.Contains(msg, "Raw key") || !strings.Contains(msg, "AAD") {
+		t.Fatalf("Raw key + AAD decrypt: %q (%s)", msg, kind)
+	}
+	if got := p.value("#enc-result"); got != rawPlain {
+		t.Errorf("Raw key + AAD decrypt got %q, want %q", got, rawPlain)
+	}
+	// Wrong AAD must be rejected.
+	p.fill("#enc-aad", "tampered-aad")
+	p.click("#enc-text-decrypt")
+	if msg, kind := p.waitStatus("#enc-status"); kind != "error" {
+		t.Errorf("wrong AAD was accepted: %q (%s)", msg, kind)
+	}
+
+	// Raw + IV detached mode with AAD.
+	p.fill("#enc-aad", "detached-aad")
+	p.set("#enc-output-format", "raw")
+	p.set("#enc-raw-nonce-format", "hex")
+	p.fill("#enc-raw-nonce", "")
+	p.fill("#enc-text", "detached interop payload")
+	p.click("#enc-text-encrypt")
+	if msg, kind := p.waitStatus("#enc-status"); kind != "ok" {
+		t.Fatalf("Raw+IV encrypt: %q (%s)", msg, kind)
+	}
+	ivHex := p.value("#enc-raw-nonce")
+	ctHex := p.value("#enc-result")
+	ivBytes, err1 := hex.DecodeString(ivHex)
+	ctBytes, err2 := hex.DecodeString(ctHex)
+	if err1 != nil || err2 != nil || len(ivBytes) != 12 {
+		t.Fatalf("Raw+IV outputs invalid: iv=%q ct=%q", ivHex, ctHex)
+	}
+	if plainGo, err := envelopev2.DecryptRaw(ctBytes, genKeyBytes, ivBytes, []byte("detached-aad"), envelopev2.CipherAES256GCM); err != nil || string(plainGo) != "detached interop payload" {
+		t.Fatalf("Go DecryptRaw mismatch: %q, %v", plainGo, err)
+	}
+	p.fill("#enc-text", ctHex)
+	p.click("#enc-text-decrypt")
+	if msg, kind := p.waitStatus("#enc-status"); kind != "ok" {
+		t.Fatalf("Raw+IV decrypt: %q (%s)", msg, kind)
+	}
+	if got := p.value("#enc-result"); got != "detached interop payload" {
+		t.Errorf("Raw+IV decrypt got %q", got)
+	}
+
+	// 3. scrypt in TinyGo WASM (verify zero OOM / clean round-trip).
+	p.fill("#enc-aad", "")
+	p.set("#enc-cipher", "chacha20-poly1305")
+	p.set("#enc-key-mode", "password")
+	p.set("#enc-kdf", "scrypt")
+	p.set("#enc-output-format", "hex")
+	p.fill("#enc-password", "scrypt-wasm-password")
+	const scryptPlain = "ChaCha20-Poly1305 + scrypt N=32768 in TinyGo WASM"
+	p.fill("#enc-text", scryptPlain)
+	tScrypt := time.Now()
+	p.click("#enc-text-encrypt")
+	if msg, kind := p.waitStatus("#enc-status"); kind != "ok" {
+		t.Fatalf("scrypt encrypt: %q (%s)", msg, kind)
+	}
+	t.Logf("scrypt (N=32768, r=8, p=1) + ChaCha20-Poly1305 encrypt in TinyGo WASM: %v", time.Since(tScrypt).Round(time.Millisecond))
+	hexEnv := p.value("#enc-result")
+	if !strings.HasPrefix(hexEnv, "4c554532") {
+		t.Fatalf("hex envelope prefix wrong: %q", hexEnv[:min(16, len(hexEnv))])
+	}
+	p.fill("#enc-text", hexEnv)
+	p.click("#enc-text-decrypt")
+	if msg, kind := p.waitStatus("#enc-status"); kind != "ok" || !strings.Contains(msg, "ChaCha20-Poly1305") || !strings.Contains(msg, "scrypt") {
+		t.Fatalf("scrypt decrypt: %q (%s)", msg, kind)
+	}
+	if got := p.value("#enc-result"); got != scryptPlain {
+		t.Errorf("scrypt decrypt got %q, want %q", got, scryptPlain)
+	}
+
+	// 4. Keyfile mode (HKDF-SHA256 for arbitrary size, direct for exact 32-byte keyfile).
+	p.set("#enc-cipher", "aes-256-gcm")
+	p.set("#enc-key-mode", "keyfile")
+	p.set("#enc-output-format", "base64")
+	arbKeyfile := tempFile(t, "my-secret-keyfile.bin", bytes.Repeat([]byte("entropy-bytes"), 16))
+	p.choose("#enc-keyfile-drop", arbKeyfile)
+	p.wait("keyfile info", `() => document.getElementById('enc-keyfile-info').textContent.includes('my-secret-keyfile.bin') && document.getElementById('enc-keyfile-info').textContent.includes('HKDF-SHA256')`)
+	p.fill("#enc-text", "keyfile hkdf message")
+	p.click("#enc-text-encrypt")
+	if msg, kind := p.waitStatus("#enc-status"); kind != "ok" {
+		t.Fatalf("keyfile encrypt: %q (%s)", msg, kind)
+	}
+	kfEnv := p.value("#enc-result")
+	p.fill("#enc-text", kfEnv)
+	p.click("#enc-text-decrypt")
+	if msg, kind := p.waitStatus("#enc-status"); kind != "ok" || !strings.Contains(msg, "HKDF-SHA256") {
+		t.Fatalf("keyfile decrypt: %q (%s)", msg, kind)
+	}
+	if got := p.value("#enc-result"); got != "keyfile hkdf message" {
+		t.Errorf("keyfile decrypt got %q", got)
+	}
+
+	// Exact 32-byte .key file downloaded earlier is used directly.
+	exactKeyfile := tempFile(t, "exact.key", genKeyBytes)
+	p.choose("#enc-keyfile-drop", exactKeyfile)
+	p.wait("exact keyfile info", `() => document.getElementById('enc-keyfile-info').textContent.includes('exact.key') && document.getElementById('enc-keyfile-info').textContent.includes('used directly')`)
+	p.fill("#enc-text", "direct keyfile message")
+	p.click("#enc-text-encrypt")
+	if msg, kind := p.waitStatus("#enc-status"); kind != "ok" {
+		t.Fatalf("exact keyfile encrypt: %q (%s)", msg, kind)
+	}
+	exactEnv := p.value("#enc-result")
+	p.fill("#enc-text", exactEnv)
+	p.click("#enc-text-decrypt")
+	if msg, kind := p.waitStatus("#enc-status"); kind != "ok" || !strings.Contains(msg, "Keyfile (direct)") {
+		t.Fatalf("exact keyfile decrypt: %q (%s)", msg, kind)
+	}
+	if got := p.value("#enc-result"); got != "direct keyfile message" {
+		t.Errorf("exact keyfile decrypt got %q", got)
+	}
 }
 
 func TestMetadataScrubber(t *testing.T) {

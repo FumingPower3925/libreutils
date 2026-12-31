@@ -178,10 +178,10 @@ func TestModulesAndActionsAgree(t *testing.T) {
 
 // thirdParty names the engines allowed to import code that is not in the
 // standard library, and which packages each may import: the archive codecs for
-// pkg/tools/archive, and the hash algorithms the standard library lacks for
-// pkg/tools/checksum. cmd/build has tests that check the same from the other
-// side: nothing else may import them either, and no other WebAssembly module
-// may carry them.
+// pkg/tools/archive, the hash algorithms the standard library lacks for
+// pkg/tools/checksum, and the AEAD/KDF packages for pkg/tools/envelope/v2.
+// cmd/build has tests that check the same from the other side: nothing else
+// may import them either, and no other WebAssembly module may carry them.
 var thirdParty = map[string][]string{
 	"pkg/tools/archive": {
 		"github.com/andybalholm/brotli",
@@ -199,12 +199,17 @@ var thirdParty = map[string][]string{
 		"golang.org/x/crypto/ripemd160",
 		"lukechampine.com/blake3",
 	},
+	"pkg/tools/envelope/v2": {
+		"golang.org/x/crypto/argon2",
+		"golang.org/x/crypto/chacha20poly1305",
+		"golang.org/x/crypto/scrypt",
+	},
 }
 
 // The engines must stay free of the browser (no syscall/js) and of third-party
 // code, so that they can be tested natively and reused outside the site; the
-// audited pure-Go codecs and hash modules above are the only exceptions, each
-// scoped to its own engine.
+// audited pure-Go codecs and hash/crypto modules above are the only exceptions,
+// each scoped to its own engine.
 func TestEnginesImportOnlyTheStandardLibrary(t *testing.T) {
 	checked := 0
 	err := filepath.WalkDir(filepath.Join(root, "pkg"), func(path string, entry fs.DirEntry, err error) error {

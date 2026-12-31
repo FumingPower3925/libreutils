@@ -212,7 +212,7 @@ func (gen *generator) aboutPage() page {
 				h.P(g.Text(Name+" is a collection of tools for everyday jobs: inspecting and removing metadata from photos, videos, audio, PDF and Office documents before sharing them, checking a download, packing a few files, generating a password. Many sites offer the same, but ask you to upload your files to do it. Here nothing is uploaded: the page you open contains the whole tool, and your files never leave your browser.")),
 			),
 			docSection("How it works",
-				h.P(g.Text("The site is a set of plain HTML pages, generated ahead of time by a Go program. Each tool loads only its own small script. Where the work is heavy, it is done by Go code compiled to WebAssembly (using TinyGo v0.45.0 for crypto-hash and metadata-scrubber, and standard Go 1.27.5 for archive-manager), which runs in a background worker so the page stays responsive, and which is only downloaded when you first use that tool. Archive Manager and Checksum Generator read files incrementally via File.slice() inside their workers, so large archives (ZIP, 7z, RAR, TAR, ZST, XZ, BZ2, LZ4, BR) are inspected and extracted, and files of any size are hashed, without fixed size caps or whole-file copies in memory. Here is what each tool runs on:")),
+				h.P(g.Text("The site is a set of plain HTML pages, generated ahead of time by a Go program. Each tool loads only its own small script. Where the work is heavy—including AES-GCM, ChaCha20-Poly1305, XChaCha20-Poly1305, Argon2id, PBKDF2, scrypt, 25 checksums, metadata scrubbing, and archive handling—it is done by Go code compiled to WebAssembly (using TinyGo v0.45.0 for crypto-hash and metadata-scrubber, and standard Go 1.27.5 for archive-manager), which runs in a background worker so the page stays responsive, and which is only downloaded when you first use that tool. Archive Manager and Checksum Generator read files incrementally via File.slice() inside their workers, so large archives (ZIP, 7z, RAR, TAR, ZST, XZ, BZ2, LZ4, BR) are inspected and extracted, and files of any size are hashed, without fixed size caps or whole-file copies in memory. Here is what each tool runs on:")),
 				h.Div(h.Class("table-wrap"),
 					h.Table(h.Class("data-table spec-table"),
 						h.Caption(h.Class("sr-only"), g.Text("What each tool runs on")),
@@ -301,9 +301,9 @@ func (gen *generator) legalPage() page {
 								h.Td(g.Text("The 7,776 words the Password Generator draws its passphrases from, with the dice numbers removed.")),
 							),
 							h.Tr(
-								h.Th(h.Scope("row"), h.A(h.Href("https://pkg.go.dev/golang.org/x/crypto"), h.Rel("noopener noreferrer"), g.Text("golang.org/x/crypto (blake2b, blake2s, ripemd160)"))),
+								h.Th(h.Scope("row"), h.A(h.Href("https://pkg.go.dev/golang.org/x/crypto"), h.Rel("noopener noreferrer"), g.Text("golang.org/x/crypto (argon2, blake2b, blake2s, chacha20poly1305, ripemd160, scrypt)"))),
 								h.Td(g.Text("BSD-3-Clause")),
-								h.Td(g.Text("BLAKE2b-256, BLAKE2b-512, BLAKE2s-256 and RIPEMD-160 in the crypto-hash WebAssembly module, which the Checksum Generator uses.")),
+								h.Td(g.Text("Argon2id, scrypt, ChaCha20-Poly1305, XChaCha20-Poly1305, BLAKE2b-256, BLAKE2b-512, BLAKE2s-256 and RIPEMD-160 in the crypto-hash WebAssembly module, used by Encryption / Decryption and Checksum Generator.")),
 							),
 							h.Tr(
 								h.Th(h.Scope("row"), h.A(h.Href("https://github.com/lukechampine/blake3"), h.Rel("noopener noreferrer"), g.Text("BLAKE3 for Go (lukechampine.com/blake3)"))),
