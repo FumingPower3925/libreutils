@@ -38,6 +38,7 @@ import (
 	"github.com/FumingPower3925/libreutils/pkg/tools/envelope"
 	envelopev2 "github.com/FumingPower3925/libreutils/pkg/tools/envelope/v2"
 	"github.com/FumingPower3925/libreutils/pkg/tools/imagecompress"
+	"github.com/FumingPower3925/libreutils/pkg/tools/jsonfmt"
 	"github.com/FumingPower3925/libreutils/pkg/tools/metadatascrubber"
 	"github.com/FumingPower3925/libreutils/pkg/tools/password"
 	"github.com/FumingPower3925/libreutils/pkg/tools/textencode"
@@ -179,6 +180,299 @@ func TestTextEncoder(t *testing.T) {
 	p.click("#te-clear")
 	if message, _ := p.status("#te-status"); message != "" || p.value("#te-input") != "" {
 		t.Errorf("after clearing: status %q, input %q", message, p.value("#te-input"))
+	}
+}
+
+// jsonNodes counts the values of a decoded document: the root, and
+// everything inside it.
+func jsonNodes(value any) int {
+	count := 1
+	switch v := value.(type) {
+	case map[string]any:
+		for _, member := range v {
+			count += jsonNodes(member)
+		}
+	case []any:
+		for _, item := range v {
+			count += jsonNodes(item)
+		}
+	}
+	return count
+}
+
+func TestJSONFormatter(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/json-formatter/")
+	// The clipboard of a headless browser is out of reach: record what is written.
+	p.run(nil, `() => {
+		window.__copied = [];
+		Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { window.__copied.push(text); } }, configurable: true });
+	}`)
+	copied := func() []string {
+		var list []string
+		p.run(&list, `() => window.__copied`)
+		return list
+	}
+	const doc = `{"zeta":1,"alpha":{"nested":[3,2,{"b":true,"a":null}]},"Mid":"\u00e9é😀","odd key":[true],"shop":{"items":[{"name":"Pen","price":3.5,"inStock":true},{"name":"Book","price":12,"inStock":false},{"name":"Cap","price":7.25,"inStock":true}]}}`
+	format := func(opt jsonfmt.Options) jsonfmt.Result {
+		t.Helper()
+		res, err := jsonfmt.Process(doc, opt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	waitOutput := func(want string) {
+		t.Helper()
+		p.wait("the output", `(want) => document.querySelector('#jf-output').value === want`, want)
+	}
+	pill := func() (state, label string) {
+		p.run(&state, `() => document.querySelector('#jf-validity').dataset.state`)
+		return state, p.text("#jf-validity")
+	}
+
+	// Nothing to show yet.
+	if state, label := pill(); state != "empty" || label != "Empty" {
+		t.Errorf("before any input the pill says %q (%s)", label, state)
+	}
+	if p.value("#jf-output") != "" || p.visible("#jf-snippet") {
+		t.Error("an empty page shows output or an error")
+	}
+
+	// Format with 2 spaces, 4 spaces and a tab, then minify.
+	p.fill("#jf-input", doc)
+	two := format(jsonfmt.Options{Indent: "  "})
+	waitOutput(two.Output)
+	if state, label := pill(); state != "valid" || label != "Valid" {
+		t.Errorf("a valid document: the pill says %q (%s)", label, state)
+	}
+	stats := map[string]string{"type": two.Stats.Root, "keys": fmt.Sprint(two.Stats.Keys), "depth": fmt.Sprint(two.Stats.Depth)}
+	for name, want := range stats {
+		if got := p.text("#jf-stat-" + name); got != want {
+			t.Errorf("statistic %s is %q, want %q", name, got, want)
+		}
+	}
+	if got := p.text("#jf-stat-size"); !strings.Contains(got, "→") || !strings.Contains(got, "B") {
+		t.Errorf("the size reads %q", got)
+	}
+	for _, layout := range []struct {
+		id  string
+		opt jsonfmt.Options
+	}{
+		{"4", jsonfmt.Options{Indent: "    "}},
+		{"tab", jsonfmt.Options{Indent: "\t"}},
+		{"min", jsonfmt.Options{}},
+		{"2", jsonfmt.Options{Indent: "  "}},
+	} {
+		p.set("#jf-indent", layout.id)
+		waitOutput(format(layout.opt).Output)
+	}
+
+	// Sorting the keys is recursive, and applies to the minified form too.
+	p.click("#jf-sort")
+	waitOutput(format(jsonfmt.Options{Indent: "  ", SortKeys: true}).Output)
+	p.set("#jf-indent", "min")
+	sorted := format(jsonfmt.Options{SortKeys: true}).Output
+	waitOutput(sorted)
+	if !strings.HasPrefix(sorted, `{"Mid":`) || !strings.Contains(sorted, `{"a":null,"b":true}`) {
+		t.Fatalf("the sorted document is %s", sorted)
+	}
+	name, saved := p.download(func() { p.click("#jf-download") })
+	if name != "data.min.json" || string(saved) != sorted {
+		t.Errorf("the download is %q holding %q", name, saved)
+	}
+	p.click("#jf-sort")
+	p.set("#jf-indent", "2")
+	waitOutput(two.Output)
+	name, saved = p.download(func() { p.click("#jf-download") })
+	if name != "data.formatted.json" || string(saved) != two.Output {
+		t.Errorf("the download is %q holding %q", name, saved)
+	}
+	p.click(`[data-copy-target="jf-output"]`)
+	if got := copied(); len(got) != 1 || got[0] != two.Output {
+		t.Errorf("Copy output wrote %q", got)
+	}
+
+	// Invalid JSON: the line and column, a caret under the mistake, and no
+	// output.
+	const broken = "{\n  \"a\": 1,\n  \"b\": [1, 2,]\n}"
+	_, err := jsonfmt.Process(broken, jsonfmt.Options{})
+	var syntax *jsonfmt.SyntaxError
+	if !errors.As(err, &syntax) {
+		t.Fatal(err)
+	}
+	p.fill("#jf-input", broken)
+	p.wait("the verdict", `() => document.querySelector('#jf-validity').dataset.state === 'invalid'`)
+	message, kind := p.status("#jf-status")
+	if want := fmt.Sprintf("Line %d, column %d: %s", syntax.Line, syntax.Column, syntax.Message); message != want || kind != "error" {
+		t.Errorf("the status says %q (%s), want %q", message, kind, want)
+	}
+	if message != "Line 3, column 13: Trailing comma is not allowed" {
+		t.Errorf("the message is %q", message)
+	}
+	var snippet struct{ Line, Caret string }
+	p.run(&snippet, `() => ({ line: document.querySelector('.jf-snippet-line').textContent, caret: document.querySelector('.jf-snippet-caret').textContent })`)
+	if want := `3 |   "b": [1, 2,]`; snippet.Line != want {
+		t.Errorf("the snippet shows %q, want %q", snippet.Line, want)
+	}
+	if want := strings.Repeat(" ", len("3 | ")+syntax.Caret) + "^"; snippet.Caret != want || strings.Index(snippet.Line, ",]") != strings.Index(snippet.Caret, "^") {
+		t.Errorf("the caret is %q under %q", snippet.Caret, snippet.Line)
+	}
+	if p.value("#jf-output") != "" || !p.visible("#jf-snippet") {
+		t.Error("an invalid document must show the snippet and no output")
+	}
+	var disabled bool
+	p.run(&disabled, `() => document.getElementById('jf-download').disabled`)
+	if !disabled {
+		t.Error("there is nothing to download for an invalid document")
+	}
+	p.click("#jf-tab-tree-tab")
+	if got := p.text("#jf-tree"); !strings.Contains(got, "Fix the error") {
+		t.Errorf("the tree of an invalid document says %q", got)
+	}
+	p.click("#jf-tab-formatted-tab")
+
+	// Fixing it clears the error.
+	p.fill("#jf-input", doc)
+	waitOutput(two.Output)
+	if p.visible("#jf-snippet") {
+		t.Error("the snippet stays after the document is fixed")
+	}
+	if message, _ := p.status("#jf-status"); message != "" {
+		t.Errorf("the status still says %q", message)
+	}
+
+	// The tree: open at the top, collapsible, and each node copies its path.
+	p.click("#jf-tab-tree-tab")
+	rows := func() int {
+		var n int
+		p.run(&n, `() => Array.from(document.querySelectorAll('#jf-tree .jf-row')).filter((row) => row.getClientRects().length > 0).length`)
+		return n
+	}
+	var decoded any
+	if err := json.Unmarshal([]byte(doc), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	total := jsonNodes(decoded)
+	if got := rows(); got < 6 || got >= total {
+		t.Errorf("the tree starts with %d rows of %d", got, total)
+	}
+	p.click("#jf-collapse")
+	if got := rows(); got != 6 {
+		t.Errorf("after Collapse all the tree shows %d rows, want the root and its 5 members", got)
+	}
+	p.click("#jf-expand")
+	if got := rows(); got != total {
+		t.Errorf("after Expand all the tree shows %d rows, want %d", got, total)
+	}
+	p.click("#jf-collapse")
+	toggle := p.find(`() => document.querySelector('#jf-tree button[aria-label="Expand $.shop"]')`)
+	p.click(toggle)
+	var expanded string
+	p.run(&expanded, `() => document.querySelector('#jf-tree button[aria-label="Collapse $.shop"]')?.getAttribute('aria-expanded') ?? ''`)
+	if expanded != "true" || rows() != 7 {
+		t.Errorf("opening shop: aria-expanded %q, %d rows", expanded, rows())
+	}
+	p.click(`#jf-tree button[aria-label="Collapse $.shop"]`)
+	if rows() != 6 {
+		t.Errorf("closing shop leaves %d rows", rows())
+	}
+	p.click("#jf-expand")
+	for _, path := range []string{"$.shop.items[1].price", "$['odd key'][0]", "$.alpha.nested[2].b"} {
+		p.click(`#jf-tree button[data-path="` + path + `"]`)
+		if got := copied(); got[len(got)-1] != path {
+			t.Errorf("Copy path wrote %q, want %q", got[len(got)-1], path)
+		}
+	}
+	var label string
+	p.run(&label, `() => document.querySelector('#jf-tree button[data-path="$.alpha.nested[2].b"]').textContent`)
+	if label != "Copied" {
+		t.Errorf("after copying, the button says %q", label)
+	}
+	// Values are coloured by type through the theme's classes.
+	var kinds []string
+	p.run(&kinds, `() => ['jf-key', 'jf-string', 'jf-number', 'jf-boolean', 'jf-null'].filter((name) => document.querySelector('#jf-tree .' + name))`)
+	if len(kinds) != 5 {
+		t.Errorf("the tree has only the types %v", kinds)
+	}
+
+	// The query tab.
+	p.click("#jf-tab-query-tab")
+	for _, c := range []struct {
+		path  string
+		count string
+	}{
+		{"$.shop.items[?(@.price < 10)].name", "2 matches"},
+		{"$..price", "3 matches"},
+		{"$.shop.items[?(@.inStock == true)]", "2 matches"},
+		{"$.shop.items[0:2].name", "2 matches"},
+		{"$.zeta", "1 match"},
+		{"$.nothing", "0 matches"},
+	} {
+		want, err := jsonfmt.Query(doc, c.path, jsonfmt.Options{Indent: "  "})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.fill("#jf-query", c.path)
+		p.wait("the matches", `(want, count) => document.querySelector('#jf-query-output').value === want && document.querySelector('#jf-query-count').textContent === count`, want.Output, c.count)
+		if message, _ := p.status("#jf-query-status"); message != "" {
+			t.Errorf("%s: the status says %q", c.path, message)
+		}
+	}
+	want, _ := jsonfmt.Query(doc, "$.shop.items[?(@.price < 10)].name", jsonfmt.Options{Indent: "  "})
+	p.fill("#jf-query", "$.shop.items[?(@.price < 10)].name")
+	p.wait("the matches", `(want) => document.querySelector('#jf-query-output').value === want`, want.Output)
+	p.click(`[data-copy-target="jf-query-output"]`)
+	if got := copied(); got[len(got)-1] != want.Output || want.Output != "[\n  \"Pen\",\n  \"Cap\"\n]" {
+		t.Errorf("Copy result wrote %q for %q", got[len(got)-1], want.Output)
+	}
+	_, err = jsonfmt.Query(doc, "$.shop.items[", jsonfmt.Options{})
+	var path *jsonfmt.PathError
+	if !errors.As(err, &path) {
+		t.Fatal(err)
+	}
+	p.fill("#jf-query", "$.shop.items[")
+	p.wait("the path error", `() => document.querySelector('#jf-query-status').textContent !== ''`)
+	if message, kind := p.status("#jf-query-status"); kind != "error" || message != fmt.Sprintf("Position %d: %s", path.Offset+1, path.Message) || p.value("#jf-query-output") != "" {
+		t.Errorf("a bad path: %q (%s), output %q", message, kind, p.value("#jf-query-output"))
+	}
+
+	// Files in, and the sample.
+	p.click("#jf-tab-formatted-tab")
+	p.click("#jf-clear")
+	waitOutput("")
+	p.choose("#jf-upload", tempFile(t, "catalog.json", []byte(doc)))
+	waitOutput(two.Output)
+	name, saved = p.download(func() { p.click("#jf-download") })
+	if name != "catalog.formatted.json" || string(saved) != two.Output {
+		t.Errorf("after uploading, the download is %q holding %q", name, saved)
+	}
+	p.choose("#jf-upload", tempFile(t, "photo.json", []byte("\xff\xfe not text")))
+	p.wait("the refusal", `() => document.querySelector('#jf-status .status-error').textContent !== ''`)
+	if message, kind := p.status("#jf-status"); kind != "error" || !strings.Contains(message, "not UTF-8") {
+		t.Errorf("uploading bytes that are not text: %q (%s)", message, kind)
+	}
+	p.click("#jf-sample")
+	p.wait("the sample", `() => document.querySelector('#jf-validity').dataset.state === 'valid' && document.querySelector('#jf-input').value.startsWith('{"shop"')`)
+	if _, err := jsonfmt.Process(p.value("#jf-input"), jsonfmt.Options{}); err != nil {
+		t.Errorf("the sample is not valid: %v", err)
+	}
+
+	// On a phone nothing sticks out of the page.
+	p.viewport(390, 844, true)
+	for _, tab := range []string{"formatted", "tree", "query"} {
+		p.click("#jf-tab-" + tab + "-tab")
+		var overflow float64
+		p.run(&overflow, `() => document.documentElement.scrollWidth - window.innerWidth`)
+		if overflow > 0 {
+			t.Errorf("the %s tab is %.0fpx wider than a phone", tab, overflow)
+		}
+	}
+	p.viewport(1280, 800, false)
+
+	p.click("#jf-clear")
+	if state, _ := pill(); state != "empty" || p.value("#jf-input") != "" || p.value("#jf-output") != "" {
+		t.Errorf("after clearing: pill %q, input %q, output %q", state, p.value("#jf-input"), p.value("#jf-output"))
 	}
 }
 
