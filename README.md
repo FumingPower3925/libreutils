@@ -49,7 +49,7 @@ Why LibreUtils exists, in claims you can check yourself rather than take on trus
 
 ## Tools
 
-Ten tools at [libreutils.org](https://libreutils.org). The runtime column says what does the work; every tool runs on the user's device.
+Eleven tools at [libreutils.org](https://libreutils.org). The runtime column says what does the work; every tool runs on the user's device.
 
 | Tool | What it does | Runtime |
 |------|--------------|---------|
@@ -62,6 +62,7 @@ Ten tools at [libreutils.org](https://libreutils.org). The runtime column says w
 | [**JWT Inspector & Signer**](https://libreutils.org/tools/jwt-inspector/) | Decodes a JWT into colour-coded header, payload and signature, and explains the registered claims (`iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti`) in local time and UTC with a live valid or expired status. Verifies HS256/384/512, RS256/384/512, PS256/384/512, ES256/384/512 and EdDSA signatures against a secret, a PEM public key or a JWK, and never accepts `alg: none`. Signs new tokens with a random secret or a generated test key pair. | Web Crypto |
 | [**Metadata Scrubber**](https://libreutils.org/tools/metadata-scrubber/) | Inspects and removes location, camera, author and date metadata from 25 photo, video, audio, PDF, Office and OpenDocument formats, with an inspector for every removed value. Files are rewritten without re-encoding, and large media streams in chunks. | TinyGo WASM |
 | [**Password Generator**](https://libreutils.org/tools/password-generator/) | Random passwords and passphrases from the 7,776-word EFF Large Wordlist, drawn with the browser's CSPRNG, with the exact entropy of what was generated. | Web Crypto |
+| [**Regex Tester and Explainer**](https://libreutils.org/tools/regex-tester/) | Live regular expression testing with alternating match and capture group highlights, flag toggles (`g`, `i`, `m`, `s`, `u`), replacement previews (`$1`, `$<name>`, `$&`), and a plain-English AST explainer held to `pkg/tools/regextool` by tests. | JavaScript |
 | [**Text Encoder / Decoder**](https://libreutils.org/tools/text-encoder/) | Base64, Base64URL, URL percent-encoding, HTML entities, Unicode escapes, hexadecimal and binary text, both ways. | JavaScript |
 
 Tools whose runtime is only JavaScript or Web Crypto download no WebAssembly. WebAssembly modules are fetched the first time a tool needs them and run in a Web Worker, so the page stays responsive.
@@ -126,7 +127,7 @@ libreutils/
 │   └── jstest/                # Runs browser scripts under Node.js for Go tests
 ├── pkg/tools/                 # The engines: plain Go, no syscall/js
 │   ├── archive/  checksum/  diffcheck/  envelope/  imagecompress/
-│   └── jsonfmt/  jwttool/  metadatascrubber/  password/  textencode/
+│   └── jsonfmt/  jwttool/  metadatascrubber/  password/  regextool/  textencode/
 ├── e2e/                       # End-to-end tests in headless Chromium, standard library only
 ├── magefiles/                 # Build, test, lint and check targets (own go.mod)
 └── docs/assets/               # README images; not part of the site build

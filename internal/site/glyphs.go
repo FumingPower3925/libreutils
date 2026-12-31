@@ -30,6 +30,8 @@ var toolGlyphs = map[string]glyphPath{
 	"metadata-scrubber": {"M2.5 12S6 6.5 12 6.5s9.5 5.5 9.5 5.5-3.5 5.5-9.5 5.5S2.5 12 2.5 12zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM4.5 19.5l15-15"},
 	// A masked field: three asterisks on a line.
 	"password-generator": {"M5 7.5v6M2.4 9l5.2 3M2.4 12l5.2-3M12 7.5v6M9.4 9l5.2 3M9.4 12l5.2-3M19 7.5v6M16.4 9l5.2 3M16.4 12l5.2-3M3 18h18"},
+	// A regex literal: /.* / — two slashes around a dot and an asterisk.
+	"regex-tester": {"M6.5 4.5l-3.5 15M21 4.5l-3.5 15M8.5 15.25a1 1 0 1 0 0 2 1 1 0 1 0 0-2zM14 7v7M11 8.75l6 3.5M11 12.25l6-3.5"},
 	// Angle brackets around a slash.
 	"text-encoder": {"M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 4.5l-3 15"},
 }
