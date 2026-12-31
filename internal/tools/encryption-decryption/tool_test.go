@@ -27,7 +27,9 @@ func TestPage(t *testing.T) {
 	html := buf.String()
 	for _, want := range []string{
 		`type="password"`, `autocomplete="new-password"`, `accept="` + legacyExtensions + `"`,
-		"600,000 rounds", `id="enc-status"`,
+		"600,000 rounds", `id="enc-status"`, `id="enc-cipher"`, `id="enc-key-mode"`, `id="enc-kdf"`,
+		`id="enc-output-format"`, `id="enc-raw-key-generate"`, `id="enc-raw-key-download"`,
+		`id="enc-keyfile-drop"`, `id="enc-aad"`, "XChaCha20-Poly1305", "Argon2id", "ASCII Armor",
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("the page lacks %s", want)

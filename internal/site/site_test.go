@@ -468,6 +468,7 @@ func TestLegalAndAboutPages(t *testing.T) {
 	for _, want := range []string{
 		"GNU Affero General Public License", `href="` + SourceURL + `"`, "without warranty",
 		"Copyright 2009 The Go Authors.", "BSD-3-Clause", "Redistributions in binary form must reproduce the above",
+		"golang.org/x/crypto", "https://pkg.go.dev/golang.org/x/crypto", "golang.org/x/sys",
 		"Copyright (c) 2018-2026 The TinyGo Authors.", "https://tinygo.org/",
 		"Apache-2.0 WITH LLVM-exception", "LLVM Exceptions to the Apache 2.0 License", "https://llvm.org/",
 		"wasi-libc", "Copyright (c) 2015-2017 Nuxi", "Copyright © 2005-2020 Rich Felker",

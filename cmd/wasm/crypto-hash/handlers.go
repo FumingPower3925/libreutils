@@ -9,6 +9,7 @@ import (
 	"github.com/FumingPower3925/libreutils/internal/wasmrt"
 	"github.com/FumingPower3925/libreutils/pkg/tools/checksum"
 	"github.com/FumingPower3925/libreutils/pkg/tools/envelope"
+	envelopev2 "github.com/FumingPower3925/libreutils/pkg/tools/envelope/v2"
 )
 
 const (
@@ -19,10 +20,16 @@ const (
 	// that never finishes them cannot grow the module without end.
 	maxHashes = 16
 	// maxPayload bounds what is encrypted or decrypted in one call.
-	maxPayload = 256<<20 + envelope.Overhead
+	maxPayload = 256<<20 + 256
 	// maxLegacyPayload bounds a legacy payload, which is Base64 text wrapped
 	// around more Base64 and so roughly 1.8 times the size of its content.
 	maxLegacyPayload = 2 * maxPayload
+	// maxKeyfile bounds a keyfile read into memory.
+	maxKeyfile = 64 << 20
+	// maxAAD bounds optional additional authenticated data.
+	maxAAD = 1 << 20
+	// maxKeyOrNonce bounds raw symmetric keys and nonces.
+	maxKeyOrNonce = 64
 )
 
 // The checksums in progress. Calls arrive one at a time, so no lock is needed.
@@ -136,30 +143,274 @@ func payloadAndPassword(a wasmrt.Args, limit int) ([]byte, string, error) {
 	return data, password, nil
 }
 
-// encrypt(plaintext, password) returns a LUE1 envelope.
+// encrypt seals plaintext into either a LUE1 envelope (2-argument legacy form:
+// plaintext, password) or a LUE2 / Raw+IV payload (11-argument v2 form).
 func encrypt(a wasmrt.Args) (any, error) {
-	plaintext, password, err := payloadAndPassword(a, maxPayload)
-	if err != nil {
-		return nil, err
+	if a.Len() == 2 {
+		plaintext, password, err := payloadAndPassword(a, maxPayload)
+		if err != nil {
+			return nil, err
+		}
+		sealed, err := envelope.Encrypt(plaintext, password)
+		if err != nil {
+			return nil, err
+		}
+		return wasmrt.Object{"data": sealed}, nil
 	}
-	sealed, err := envelope.Encrypt(plaintext, password)
-	if err != nil {
-		return nil, err
-	}
-	return wasmrt.Object{"data": sealed}, nil
+	return encryptV2(a)
 }
 
-// decrypt(envelope, password) opens a LUE1 envelope.
+func encryptV2(a wasmrt.Args) (any, error) {
+	plaintext, err := a.Bytes(0, maxPayload)
+	if err != nil {
+		return nil, err
+	}
+	cipherName, err := a.String(1)
+	if err != nil {
+		return nil, err
+	}
+	keyModeName, err := a.String(2)
+	if err != nil {
+		return nil, err
+	}
+	kdfName, err := a.String(3)
+	if err != nil {
+		return nil, err
+	}
+	password, err := a.String(4)
+	if err != nil {
+		return nil, err
+	}
+	rawKey, err := a.Bytes(5, maxKeyOrNonce)
+	if err != nil {
+		return nil, err
+	}
+	keyfile, err := a.Bytes(6, maxKeyfile)
+	if err != nil {
+		return nil, err
+	}
+	aad, err := a.Bytes(7, maxAAD)
+	if err != nil {
+		return nil, err
+	}
+	isFileInt, err := a.Int(8)
+	if err != nil {
+		return nil, err
+	}
+	outputFormat, err := a.String(9)
+	if err != nil {
+		return nil, err
+	}
+	rawNonce, err := a.Bytes(10, maxKeyOrNonce)
+	if err != nil {
+		return nil, err
+	}
+
+	cipherID, err := envelopev2.ParseCipher(cipherName)
+	if err != nil {
+		return nil, err
+	}
+	keyMode, err := envelopev2.ParseKeyMode(keyModeName)
+	if err != nil {
+		return nil, err
+	}
+
+	if envelopev2.OutputFormat(outputFormat) == envelopev2.OutputRaw {
+		key, resolvedMode, kdfLabel, err := resolveRawOrKeyfileKey(cipherID, keyMode, rawKey, keyfile)
+		if err != nil {
+			return nil, err
+		}
+		defer clear(key)
+		ct, usedNonce, err := envelopev2.EncryptRaw(plaintext, key, rawNonce, aad, cipherID)
+		if err != nil {
+			return nil, err
+		}
+		return wasmrt.Object{
+			"data":    ct,
+			"nonce":   usedNonce,
+			"format":  "Raw",
+			"cipher":  cipherID.Label(),
+			"keyMode": resolvedMode.Slug(),
+			"kdf":     kdfLabel,
+		}, nil
+	}
+
+	var kdfID envelopev2.KDFID
+	if keyMode == envelopev2.KeyModePassword {
+		kdfID, err = envelopev2.ParseKDF(kdfName)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	sealed, meta, err := envelopev2.EncryptV2(plaintext, envelopev2.EncryptV2Options{
+		Cipher:   cipherID,
+		KeyMode:  keyMode,
+		KDF:      kdfID,
+		Password: password,
+		RawKey:   rawKey,
+		Keyfile:  keyfile,
+		AAD:      aad,
+		IsFile:   isFileInt != 0,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	result := wasmrt.Object{
+		"format":    meta.Format,
+		"cipher":    meta.Cipher,
+		"keyMode":   meta.KeyMode,
+		"kdf":       meta.KDF,
+		"kdfDetail": meta.KDFDetail,
+	}
+	if outputFormat != "" {
+		text, err := envelopev2.FormatEnvelope(sealed, envelopev2.OutputFormat(outputFormat))
+		if err != nil {
+			return nil, err
+		}
+		result["text"] = text
+	} else {
+		result["data"] = sealed
+	}
+	return result, nil
+}
+
+// decrypt opens either a LUE1 envelope (2-argument legacy form) or any LUE2 /
+// LUE1 / Legacy v1 / Raw+IV payload (9-argument v2 form).
 func decrypt(a wasmrt.Args) (any, error) {
-	sealed, password, err := payloadAndPassword(a, maxPayload)
+	if a.Len() == 2 {
+		sealed, password, err := payloadAndPassword(a, maxPayload)
+		if err != nil {
+			return nil, err
+		}
+		plaintext, err := envelope.Decrypt(sealed, password)
+		if err != nil {
+			return nil, err
+		}
+		return wasmrt.Object{"data": plaintext}, nil
+	}
+	return decryptV2(a)
+}
+
+func decryptV2(a wasmrt.Args) (any, error) {
+	input, err := a.Bytes(0, maxLegacyPayload)
 	if err != nil {
 		return nil, err
 	}
-	plaintext, err := envelope.Decrypt(sealed, password)
+	cipherName, err := a.String(1)
 	if err != nil {
 		return nil, err
 	}
-	return wasmrt.Object{"data": plaintext}, nil
+	keyModeName, err := a.String(2)
+	if err != nil {
+		return nil, err
+	}
+	password, err := a.String(3)
+	if err != nil {
+		return nil, err
+	}
+	rawKey, err := a.Bytes(4, maxKeyOrNonce)
+	if err != nil {
+		return nil, err
+	}
+	keyfile, err := a.Bytes(5, maxKeyfile)
+	if err != nil {
+		return nil, err
+	}
+	aad, err := a.Bytes(6, maxAAD)
+	if err != nil {
+		return nil, err
+	}
+	rawModeInt, err := a.Int(7)
+	if err != nil {
+		return nil, err
+	}
+	rawNonce, err := a.Bytes(8, maxKeyOrNonce)
+	if err != nil {
+		return nil, err
+	}
+
+	keyMode, err := envelopev2.ParseKeyMode(keyModeName)
+	if err != nil {
+		return nil, err
+	}
+
+	if rawModeInt != 0 {
+		cipherID, err := envelopev2.ParseCipher(cipherName)
+		if err != nil {
+			return nil, err
+		}
+		key, resolvedMode, kdfLabel, err := resolveRawOrKeyfileKey(cipherID, keyMode, rawKey, keyfile)
+		if err != nil {
+			return nil, err
+		}
+		defer clear(key)
+		plain, err := envelopev2.DecryptRaw(input, key, rawNonce, aad, cipherID)
+		if err != nil {
+			return nil, err
+		}
+		return wasmrt.Object{
+			"data":    plain,
+			"format":  "Raw",
+			"cipher":  cipherID.Label(),
+			"keyMode": resolvedMode.Slug(),
+			"kdf":     kdfLabel,
+			"hasAAD":  len(aad) > 0,
+		}, nil
+	}
+
+	opts := envelopev2.DecryptV2Options{AAD: aad}
+	switch keyMode {
+	case envelopev2.KeyModePassword:
+		opts.Password = password
+	case envelopev2.KeyModeRaw:
+		opts.RawKey = rawKey
+	case envelopev2.KeyModeKeyfileHKDF, envelopev2.KeyModeKeyfileDirect:
+		opts.Keyfile = keyfile
+	}
+
+	res, err := envelopev2.DecryptAuto(input, opts)
+	if err != nil {
+		return nil, err
+	}
+	return wasmrt.Object{
+		"data":       res.Plaintext,
+		"format":     res.Meta.Format,
+		"cipher":     res.Meta.Cipher,
+		"keyMode":    res.Meta.KeyMode,
+		"kdf":        res.Meta.KDF,
+		"kdfDetail":  res.Meta.KDFDetail,
+		"isFile":     res.Meta.IsFile,
+		"hasAAD":     res.Meta.HasAAD,
+		"filename":   res.Meta.Filename,
+		"mimeType":   res.Meta.MIMEType,
+		"iterations": res.Meta.Iterations,
+	}, nil
+}
+
+func resolveRawOrKeyfileKey(c envelopev2.CipherID, mode envelopev2.KeyMode, rawKey, keyfile []byte) (key []byte, resolvedMode envelopev2.KeyMode, kdfLabel string, err error) {
+	switch mode {
+	case envelopev2.KeyModeRaw:
+		if len(rawKey) != c.KeySize() {
+			return nil, 0, "", fmt.Errorf("%w: %s requires a %d-byte key, got %d bytes", envelopev2.ErrInvalidKey, c.Label(), c.KeySize(), len(rawKey))
+		}
+		out := make([]byte, len(rawKey))
+		copy(out, rawKey)
+		return out, envelopev2.KeyModeRaw, envelopev2.KDFNone.Label(), nil
+	case envelopev2.KeyModeKeyfileHKDF, envelopev2.KeyModeKeyfileDirect:
+		derived, rm, err := envelopev2.DeriveKeyfileKey(c, keyfile)
+		if err != nil {
+			return nil, 0, "", err
+		}
+		label := envelopev2.KDFNone.Label()
+		if rm == envelopev2.KeyModeKeyfileHKDF {
+			label = envelopev2.KDFHKDFSHA256.Label()
+		}
+		return derived, rm, label, nil
+	default:
+		return nil, 0, "", errors.New("raw + IV mode requires a raw symmetric key or keyfile (no envelope header to store a password salt)")
+	}
 }
 
 // decryptLegacy(payload, password) opens a payload written by the first

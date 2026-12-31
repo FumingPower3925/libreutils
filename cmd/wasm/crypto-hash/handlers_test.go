@@ -224,3 +224,117 @@ func TestDecryptLegacy(t *testing.T) {
 		}
 	}
 }
+
+func TestEncryptDecryptV2(t *testing.T) {
+	empty := []byte{}
+	plaintext := []byte("v2 wasm payload — こんにちは 🔐")
+	aad := []byte("header:context")
+
+	// 1. XChaCha20-Poly1305 + Argon2id + ASCII Armor.
+	enc, err := wasmrt.Invoke(handlers, "encrypt",
+		plaintext, "xchacha20-poly1305", "password", "argon2id",
+		"correct horse battery staple", empty, empty, aad, 0, "armor", empty,
+	)
+	if err != nil {
+		t.Fatalf("encrypt xchacha20+argon2id: %v", err)
+	}
+	armor := enc.Get("text").String()
+	if !strings.HasPrefix(armor, envelope.ArmorHeader) {
+		t.Fatalf("expected ASCII armor, got %q", armor)
+	}
+	if enc.Get("cipher").String() != "XChaCha20-Poly1305" || enc.Get("kdf").String() != "Argon2id" {
+		t.Fatalf("unexpected encrypt metadata: cipher=%s kdf=%s", enc.Get("cipher").String(), enc.Get("kdf").String())
+	}
+	dec, err := wasmrt.Invoke(handlers, "decrypt",
+		[]byte(armor), "", "password", "correct horse battery staple", empty, empty, aad, 0, empty,
+	)
+	if err != nil {
+		t.Fatalf("decrypt xchacha20+argon2id: %v", err)
+	}
+	if !bytes.Equal(wasmrt.GoBytes(dec.Get("data")), plaintext) {
+		t.Fatalf("decrypted plaintext mismatch")
+	}
+	if dec.Get("format").String() != "LUE2" || dec.Get("cipher").String() != "XChaCha20-Poly1305" || dec.Get("kdf").String() != "Argon2id" || !dec.Get("hasAAD").Bool() {
+		t.Errorf("unexpected decrypt metadata")
+	}
+	// Missing AAD must fail.
+	if _, err := wasmrt.Invoke(handlers, "decrypt",
+		[]byte(armor), "", "password", "correct horse battery staple", empty, empty, empty, 0, empty,
+	); err == nil {
+		t.Error("decrypt accepted missing AAD")
+	}
+
+	// 2. AES-256-GCM + Raw Key + Base64URL + AAD.
+	rawKey := bytes.Repeat([]byte{0x42}, 32)
+	encRawEnv, err := wasmrt.Invoke(handlers, "encrypt",
+		plaintext, "aes-256-gcm", "raw", "", "", rawKey, empty, aad, 0, "base64url", empty,
+	)
+	if err != nil {
+		t.Fatalf("encrypt raw key: %v", err)
+	}
+	decRawEnv, err := wasmrt.Invoke(handlers, "decrypt",
+		[]byte(encRawEnv.Get("text").String()), "", "raw", "", rawKey, empty, aad, 0, empty,
+	)
+	if err != nil || !bytes.Equal(wasmrt.GoBytes(decRawEnv.Get("data")), plaintext) {
+		t.Fatalf("decrypt raw key: %v", err)
+	}
+
+	// 3. Keyfile (arbitrary length -> HKDF-SHA256) + ChaCha20-Poly1305 + binary file.
+	keyfile := bytes.Repeat([]byte("my-local-keyfile-secret"), 8)
+	encKF, err := wasmrt.Invoke(handlers, "encrypt",
+		plaintext, "chacha20-poly1305", "keyfile", "", "", empty, keyfile, empty, 1, "", empty,
+	)
+	if err != nil {
+		t.Fatalf("encrypt keyfile: %v", err)
+	}
+	if encKF.Get("keyMode").String() != "keyfile-hkdf" || encKF.Get("kdf").String() != "HKDF-SHA256" {
+		t.Errorf("keyfile meta = (%s, %s)", encKF.Get("keyMode").String(), encKF.Get("kdf").String())
+	}
+	decKF, err := wasmrt.Invoke(handlers, "decrypt",
+		wasmrt.GoBytes(encKF.Get("data")), "", "keyfile", "", empty, keyfile, empty, 0, empty,
+	)
+	if err != nil || !bytes.Equal(wasmrt.GoBytes(decKF.Get("data")), plaintext) || !decKF.Get("isFile").Bool() {
+		t.Fatalf("decrypt keyfile: %v", err)
+	}
+
+	// 4. Raw + IV detached mode (auto nonce + AAD) with AES-192-GCM.
+	key192 := bytes.Repeat([]byte{0x19}, 24)
+	encDet, err := wasmrt.Invoke(handlers, "encrypt",
+		plaintext, "aes-192-gcm", "raw", "", "", key192, empty, aad, 0, "raw", empty,
+	)
+	if err != nil {
+		t.Fatalf("encrypt raw+iv: %v", err)
+	}
+	ct := wasmrt.GoBytes(encDet.Get("data"))
+	nonce := wasmrt.GoBytes(encDet.Get("nonce"))
+	if len(nonce) != 12 {
+		t.Fatalf("nonce len = %d, want 12", len(nonce))
+	}
+	decDet, err := wasmrt.Invoke(handlers, "decrypt",
+		ct, "aes-192-gcm", "raw", "", key192, empty, aad, 1, nonce,
+	)
+	if err != nil || !bytes.Equal(wasmrt.GoBytes(decDet.Get("data")), plaintext) {
+		t.Fatalf("decrypt raw+iv: %v", err)
+	}
+
+	// Raw + IV with password mode must be refused.
+	if _, err := wasmrt.Invoke(handlers, "encrypt",
+		plaintext, "aes-256-gcm", "password", "argon2id", "pw", empty, empty, empty, 0, "raw", empty,
+	); err == nil {
+		t.Error("raw+iv accepted password mode")
+	}
+
+	// 5. scrypt + AES-128-GCM + Hex.
+	encScrypt, err := wasmrt.Invoke(handlers, "encrypt",
+		plaintext, "aes-128-gcm", "password", "scrypt", "pw-scrypt", empty, empty, empty, 0, "hex", empty,
+	)
+	if err != nil {
+		t.Fatalf("encrypt scrypt: %v", err)
+	}
+	decScrypt, err := wasmrt.Invoke(handlers, "decrypt",
+		[]byte(encScrypt.Get("text").String()), "", "password", "pw-scrypt", empty, empty, empty, 0, empty,
+	)
+	if err != nil || !bytes.Equal(wasmrt.GoBytes(decScrypt.Get("data")), plaintext) || decScrypt.Get("kdf").String() != "scrypt" {
+		t.Fatalf("decrypt scrypt: %v", err)
+	}
+}
