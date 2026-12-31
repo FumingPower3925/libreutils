@@ -18,6 +18,7 @@ import (
 	metadatascrubber "github.com/FumingPower3925/libreutils/internal/tools/metadata-scrubber"
 	passwordgenerator "github.com/FumingPower3925/libreutils/internal/tools/password-generator"
 	textencoder "github.com/FumingPower3925/libreutils/internal/tools/text-encoder"
+	uuidulidtool "github.com/FumingPower3925/libreutils/internal/tools/uuid-ulid"
 )
 
 // All is every tool, sorted by slug.
@@ -32,4 +33,5 @@ var All = []registry.Tool{
 	metadatascrubber.Tool,
 	passwordgenerator.Tool,
 	textencoder.Tool,
+	uuidulidtool.Tool,
 }

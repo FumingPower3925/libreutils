@@ -32,6 +32,8 @@ var toolGlyphs = map[string]glyphPath{
 	"password-generator": {"M5 7.5v6M2.4 9l5.2 3M2.4 12l5.2-3M12 7.5v6M9.4 9l5.2 3M9.4 12l5.2-3M19 7.5v6M16.4 9l5.2 3M16.4 12l5.2-3M3 18h18"},
 	// Angle brackets around a slash.
 	"text-encoder": {"M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 4.5l-3 15"},
+	// An identifier card with segmented hexadecimal groups.
+	"uuid-ulid": {"M3 5.5h18v13H3zM6 10h4.5M12.5 10h2M16.5 10h1.5M6 14h2M10 14h4.5M16.5 14h1.5"},
 }
 
 // glyphPath is the d attribute of an SVG path.
