@@ -105,8 +105,8 @@ func (gen *generator) homePage() page {
 func (gen *generator) toolPage(tool registry.Tool) page {
 	assets := pageAssets{Module: gen.scripts[tool.Slug], Data: gen.data[tool.Slug]}
 	if len(tool.Modules) > 0 {
-		assets.Worker, assets.WASMExec = gen.shared.worker, gen.shared.wasmExec
-		assets.WASM = map[string]string{}
+		assets.Worker = gen.shared.worker
+		assets.WASM = map[string]wasmAsset{}
 		for _, module := range tool.Modules {
 			assets.WASM[module.Name] = gen.wasm[module.Name]
 		}
@@ -227,7 +227,22 @@ func (gen *generator) legalPage() page {
 							h.Tr(
 								h.Th(h.Scope("row"), h.A(h.Href("https://go.dev/"), h.Rel("noopener noreferrer"), g.Text("Go standard library and runtime"))),
 								h.Td(g.Text("BSD-3-Clause")),
-								h.Td(g.Text("Compiled into the WebAssembly modules, together with the script that starts them (wasm_exec.js).")),
+								h.Td(g.Text("Compiled into the WebAssembly modules, together with the Go script that starts archive-manager (wasm_exec.js).")),
+							),
+							h.Tr(
+								h.Th(h.Scope("row"), h.A(h.Href("https://tinygo.org/"), h.Rel("noopener noreferrer"), g.Text("TinyGo runtime and wasm_exec.js"))),
+								h.Td(g.Text("BSD-3-Clause")),
+								h.Td(g.Text("Compiles crypto-hash and metadata-scrubber to WebAssembly, together with its runtime and wasm_exec.js.")),
+							),
+							h.Tr(
+								h.Th(h.Scope("row"), h.A(h.Href("https://llvm.org/"), h.Rel("noopener noreferrer"), g.Text("LLVM compiler-rt"))),
+								h.Td(g.Text("Apache-2.0 WITH LLVM-exception")),
+								h.Td(g.Text("Low-level compiler runtime routines linked into the TinyGo WebAssembly modules.")),
+							),
+							h.Tr(
+								h.Th(h.Scope("row"), h.A(h.Href("https://github.com/WebAssembly/wasi-libc"), h.Rel("noopener noreferrer"), g.Text("wasi-libc (including cloudlibc and musl)"))),
+								h.Td(g.Text("Apache-2.0 WITH LLVM-exception, BSD-2-Clause, MIT")),
+								h.Td(g.Text("Minimal C runtime routines linked into the TinyGo WebAssembly modules.")),
 							),
 							h.Tr(
 								h.Th(h.Scope("row"), h.A(h.Href("https://www.gomponents.com/"), h.Rel("noopener noreferrer"), g.Text("gomponents"))),
@@ -238,6 +253,9 @@ func (gen *generator) legalPage() page {
 					),
 				),
 				license("License of the Go standard library and runtime", "go.txt"),
+				license("License of TinyGo", "tinygo.txt"),
+				license("License of LLVM compiler-rt", "llvm-compiler-rt.txt"),
+				license("License of wasi-libc, cloudlibc and musl", "wasi-libc.txt"),
 				license("License of gomponents", "gomponents.txt"),
 			),
 		),

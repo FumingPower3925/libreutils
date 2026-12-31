@@ -24,17 +24,23 @@ type page struct {
 	Body   g.Node
 }
 
+// wasmAsset names the WebAssembly binary and matching wasm_exec.js runtime
+// script for one module.
+type wasmAsset struct {
+	URL  string `json:"url"`
+	Exec string `json:"exec"`
+}
+
 // pageAssets is handed to the scripts of a page as a JSON data block. It is
 // the only place the content-hashed names of scripts, modules and data files
 // appear, so no script has to be rewritten when another file changes.
 type pageAssets struct {
 	// Module is the script of the page itself. It exports init(lu).
 	Module string `json:"module,omitempty"`
-	// Worker and WASMExec are the scripts a WebAssembly worker runs.
-	Worker   string `json:"worker,omitempty"`
-	WASMExec string `json:"wasmExec,omitempty"`
-	// WASM maps the modules the page may load to their addresses.
-	WASM map[string]string `json:"wasm,omitempty"`
+	// Worker is the script a WebAssembly worker runs.
+	Worker string `json:"worker,omitempty"`
+	// WASM maps the modules the page may load to their binary and exec script addresses.
+	WASM map[string]wasmAsset `json:"wasm,omitempty"`
 	// Data maps the data files of the page's tool to their addresses.
 	Data map[string]string `json:"data,omitempty"`
 }

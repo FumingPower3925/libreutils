@@ -790,6 +790,71 @@ func TestServiceWorkerBehaviour(t *testing.T) {
 	}
 }
 
+func TestWasmWorkerCrashReporting(t *testing.T) {
+	scenarios := []struct {
+		Kind    string `json:"kind"`
+		Runtime string `json:"runtime"`
+		Module  string `json:"module"`
+		Exec    string `json:"exec"`
+		want    string
+	}{
+		{
+			Kind: "go-oom-tail-truncation", Runtime: "go", Module: "archive-manager",
+			Exec: "/assets/wasm_exec-go.11111111.js",
+			want: "more memory than this browser allows",
+		},
+		{
+			Kind: "tinygo-exit-code", Runtime: "tinygo", Module: "crypto-hash",
+			Exec: "/assets/wasm_exec-tinygo.22222222.js",
+			want: "panic: runtime error: index out of range",
+		},
+		{
+			Kind: "tinygo-silent-exit", Runtime: "tinygo", Module: "metadata-scrubber",
+			Exec: "/assets/wasm_exec-tinygo.22222222.js",
+			want: "exit code 7",
+		},
+		{
+			Kind: "tinygo-console-error", Runtime: "tinygo", Module: "crypto-hash",
+			Exec: "/assets/wasm_exec-tinygo.22222222.js",
+			want: "fatal error: stack overflow",
+		},
+		{
+			Kind: "tinygo-oom", Runtime: "tinygo", Module: "metadata-scrubber",
+			Exec: "/assets/wasm_exec-tinygo.22222222.js",
+			want: "more memory than this browser allows",
+		},
+	}
+
+	var results []struct {
+		Posted []struct {
+			ID    *int   `json:"id"`
+			OK    bool   `json:"ok"`
+			Fatal bool   `json:"fatal"`
+			Error string `json:"error"`
+		} `json:"posted"`
+		Closed       bool   `json:"closed"`
+		ImportedExec string `json:"importedExec"`
+	}
+	jstest.Run(t, "testdata/wasm-worker.mjs", scenarios, &results)
+	if len(results) != len(scenarios) {
+		t.Fatalf("got %d results, want %d", len(results), len(scenarios))
+	}
+	for i, sc := range scenarios {
+		got := results[i]
+		if got.ImportedExec != sc.Exec {
+			t.Errorf("%s: imported %q, want %q", sc.Kind, got.ImportedExec, sc.Exec)
+		}
+		if len(got.Posted) == 0 {
+			t.Errorf("%s: no message posted", sc.Kind)
+			continue
+		}
+		msg := got.Posted[0]
+		if msg.OK || !strings.Contains(msg.Error, sc.want) {
+			t.Errorf("%s: message = %+v, want error containing %q", sc.Kind, msg, sc.want)
+		}
+	}
+}
+
 // The notices on the legal page must be the ones that ship with the software
 // they are about.
 func TestLicenseTextsAreCurrent(t *testing.T) {
@@ -814,6 +879,16 @@ func TestLicenseTextsAreCurrent(t *testing.T) {
 		}
 		if !bytes.Equal(mustRead(file), want) {
 			t.Errorf("%s differs from %s; copy the current text", file, source)
+		}
+	}
+
+	// If TinyGo 0.45.0 is cached locally, check LLVM compiler-rt license matches.
+	if cacheDir, err := os.UserCacheDir(); err == nil {
+		rtLicense := filepath.Join(cacheDir, "libreutils", "tinygo-0.45.0", "lib", "compiler-rt-builtins", "LICENSE.TXT")
+		if want, err := os.ReadFile(rtLicense); err == nil {
+			if !bytes.Equal(mustRead("licenses/llvm-compiler-rt.txt"), want) {
+				t.Errorf("licenses/llvm-compiler-rt.txt differs from %s", rtLicense)
+			}
 		}
 	}
 }

@@ -117,20 +117,20 @@ func build(ctx context.Context, opts options, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	tc, err := findToolchain(ctx)
+	modules := registry.Modules(tools.All)
+	tc, err := findToolchain(ctx, modules, stdout)
 	if err != nil {
 		return err
 	}
 
-	modules := registry.Modules(tools.All)
-	fmt.Fprintf(stdout, "Compiling %d WebAssembly modules with %s: %s\n", len(modules), tc.version, strings.Join(modules, ", "))
+	fmt.Fprintf(stdout, "Compiling %d WebAssembly modules (%s)\n", len(modules), describeCompilers(tc, modules))
 	wasm, err := compileModules(ctx, tc, modules)
 	if err != nil {
 		return err
 	}
-	wasmExec, err := os.ReadFile(tc.wasmExec)
+	wasmExec, err := readWASMExecs(tc, wasm)
 	if err != nil {
-		return fmt.Errorf("the Go distribution has no script to start WebAssembly modules: %w", err)
+		return err
 	}
 
 	files, err := site.Generate(site.Options{
@@ -144,7 +144,11 @@ func build(ctx context.Context, opts options, stdout io.Writer) error {
 	}
 	sizes := measure(files)
 	// A module that is too large must not replace a site that works.
-	if err := checkBudgets(files, sizes, wasmBudget); err != nil {
+	budgets, err := moduleBudgets(modules)
+	if err != nil {
+		return err
+	}
+	if err := checkBudgets(files, sizes, budgets); err != nil {
 		return err
 	}
 	if err := replaceOutput(opts.out, opts.force, files); err != nil {
@@ -153,6 +157,27 @@ func build(ctx context.Context, opts options, stdout io.Writer) error {
 	printReport(stdout, files, sizes)
 	fmt.Fprintf(stdout, "\nThe site is in %s\n", target)
 	return nil
+}
+
+func describeCompilers(tc toolchain, modules []string) string {
+	var goMods, tinyGoMods []string
+	for _, name := range modules {
+		c, _ := compilerFor(name)
+		switch c {
+		case compilerGo:
+			goMods = append(goMods, name)
+		case compilerTinyGo:
+			tinyGoMods = append(tinyGoMods, name)
+		}
+	}
+	var parts []string
+	if len(goMods) > 0 {
+		parts = append(parts, fmt.Sprintf("%s: %s", tc.goVersion, strings.Join(goMods, ", ")))
+	}
+	if len(tinyGoMods) > 0 {
+		parts = append(parts, fmt.Sprintf("tinygo %s: %s", tc.tinyGoVersion, strings.Join(tinyGoMods, ", ")))
+	}
+	return strings.Join(parts, "; ")
 }
 
 // serve publishes a directory on this machine until the context ends.

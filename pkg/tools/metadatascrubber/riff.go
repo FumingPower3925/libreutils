@@ -83,7 +83,7 @@ func (w *riffWriter) chunk(id string, payload []byte, unpadded bool) {
 }
 
 func (w *riffWriter) bytes() ([]byte, error) {
-	if w.body.Len() > math.MaxUint32 {
+	if uint64(w.body.Len()) > math.MaxUint32 {
 		return nil, fmt.Errorf("%w: RIFF data exceeds 4 GiB", ErrMalformedFile)
 	}
 	out := make([]byte, 8, 8+w.body.Len())
