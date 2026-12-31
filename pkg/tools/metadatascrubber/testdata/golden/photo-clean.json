@@ -5,8 +5,16 @@
   "bytesRemoved": 0,
   "metadataBytesCleared": 0,
   "fieldsRemoved": [],
+  "entries": [],
   "kept": [
     "ICC colour profile"
+  ],
+  "keptEntries": [
+    {
+      "category": "Color",
+      "tag": "ICC Profile",
+      "value": "Embedded colour profile (470 B)"
+    }
   ],
   "warnings": [],
   "complete": true

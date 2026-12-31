@@ -178,25 +178,33 @@ func scrubWebP(data []byte, rep *Report) ([]byte, error) {
 		case "ICCP":
 			w.chunk(c.id, payload, c.unpadded)
 			rep.kept(keptICCLabel)
+			rep.addKeptEntry("Color", "ICC Profile", formatByteSummary("Embedded colour profile", len(payload)))
 		case "EXIF":
+			tiff := bytes.TrimPrefix(payload, []byte(exifHeader))
 			if minimalEXIF == nil {
 				rep.removed("EXIF")
+				extractEXIF(tiff, rep, false)
 				continue
 			}
 			if exifChunks != 1 || !bytes.Equal(payload, minimalEXIF) {
 				rep.removed("EXIF")
+				extractEXIF(tiff, rep, true)
 			}
 			w.chunk(c.id, minimalEXIF, false)
 			rep.kept(keptOrientationLabel)
+			rep.addKeptEntry("Camera", "Orientation", orientationDesc(orientation))
 			minimalEXIF = nil
 		case "XMP ":
 			rep.removed("XMP")
+			extractXMP(payload, rep)
 		default:
 			rep.removed("Unknown chunk %q", c.id)
+			rep.addEntry("Container", "Chunk "+strings.TrimSpace(c.id), formatByteSummary("Removed chunk", len(payload)))
 		}
 	}
 	if tail < len(data) {
 		rep.removed("Trailing data after end of image (%d bytes)", len(data)-tail)
+		rep.addEntry("Container", "Trailing Data", formatByteSummary("Data after RIFF", len(data)-tail))
 	}
 
 	res, err := w.bytes()
@@ -234,12 +242,18 @@ func scrubWAV(data []byte, rep *Report) ([]byte, error) {
 			continue
 		}
 		rep.removed("%s", describeWAVChunk(c.id, payload))
+		before := len(rep.Entries)
+		extractWAVChunkMeta(c.id, payload, rep)
+		if len(rep.Entries) == before {
+			rep.addEntry("Audio", describeWAVChunk(c.id, payload), formatByteSummary("Removed chunk", len(payload)))
+		}
 	}
 	if !seen["fmt "] || !seen["data"] {
 		return nil, fmt.Errorf("%w: WAV file has no audio format or no audio data", ErrMalformedFile)
 	}
 	if tail < len(data) {
 		rep.removed("Trailing data after end of audio (%d bytes)", len(data)-tail)
+		rep.addEntry("Container", "Trailing Data", formatByteSummary("Data after RIFF", len(data)-tail))
 	}
 
 	res, err := w.bytes()

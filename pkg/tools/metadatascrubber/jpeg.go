@@ -178,6 +178,7 @@ func scrubJPEG(data []byte, rep *Report) ([]byte, error) {
 		if pendingEXIF && (i > 0 || !isJFIF) {
 			writeSegment(jpegAPP1, minimalEXIF)
 			rep.kept(keptOrientationLabel)
+			rep.addKeptEntry("Camera", "Orientation", orientationDesc(orientation))
 			pendingEXIF = false
 		}
 
@@ -193,29 +194,35 @@ func scrubJPEG(data []byte, rep *Report) ([]byte, error) {
 			header[12], header[13] = 0, 0
 			if !bytes.Equal(header, payload) {
 				rep.removed("JFIF thumbnail")
+				rep.addEntry("Camera", "JFIF Thumbnail", formatByteSummary("Embedded JFIF thumbnail", len(payload)-jfifLength))
 			}
 			writeSegment(jpegAPP0, header)
 		case seg.marker == jpegAPP1 && bytes.HasPrefix(payload, []byte(exifHeader)):
 			// Dropped here; the orientation, if any, was written above.
 			if exifSegments != 1 || !bytes.Equal(payload, minimalEXIF) {
 				rep.removed("%s", describeJPEGSegment(seg.marker, payload))
+				extractEXIF(payload[len(exifHeader):], rep, true)
 			}
 		case seg.marker == jpegAPP2 && bytes.HasPrefix(payload, []byte(iccHeader)):
 			writeSegment(jpegAPP2, payload)
 			rep.kept(keptICCLabel)
+			rep.addKeptEntry("Color", "ICC Profile", formatByteSummary("Embedded colour profile", len(payload)))
 		case seg.marker == jpegAPP14 && len(payload) >= adobeLength && bytes.HasPrefix(payload, []byte(adobeHeader)):
 			// The colour transform flag decoders need for CMYK and RGB JPEGs.
 			if len(payload) > adobeLength {
 				rep.removed("APP14 (Adobe) extra data")
+				rep.addEntry("Container", "APP14 (Adobe)", formatByteSummary("Extra trailing data", len(payload)-adobeLength))
 			}
 			writeSegment(jpegAPP14, payload[:adobeLength])
 		default:
 			rep.removed("%s", describeJPEGSegment(seg.marker, payload))
+			extractJPEGSegmentMeta(seg.marker, payload, rep)
 		}
 	}
 
 	if tail < len(data) {
 		rep.removed("Trailing data after end of image (%d bytes)", len(data)-tail)
+		rep.addEntry("Container", "Trailing Data", formatByteSummary("Data after EOI", len(data)-tail))
 	}
 
 	res := out.Bytes()
@@ -224,6 +231,21 @@ func scrubJPEG(data []byte, rep *Report) ([]byte, error) {
 	}
 	rep.MetadataBytesCleared = len(data) - len(res)
 	return res, nil
+}
+
+func extractJPEGSegmentMeta(marker byte, payload []byte, rep *Report) {
+	const xmpPrefix = "http://ns.adobe.com/xap/1.0/\x00"
+	switch {
+	case marker == jpegAPP1 && bytes.HasPrefix(payload, []byte(xmpPrefix)):
+		extractXMP(payload[len(xmpPrefix):], rep)
+	case marker == jpegAPP13:
+		extractIPTC(payload, rep)
+	case marker == jpegCOM:
+		rep.addEntry("Comment", "JPEG Comment", decodeEXIFASCII(payload))
+	default:
+		label := describeJPEGSegment(marker, payload)
+		rep.addEntry("Container", label, formatByteSummary("Removed segment", len(payload)))
+	}
 }
 
 func describeJPEGSegment(marker byte, payload []byte) string {

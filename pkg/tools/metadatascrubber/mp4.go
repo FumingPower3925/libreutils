@@ -20,7 +20,9 @@ type isoClass int
 const (
 	isoNone  isoClass = iota // not an ISO base media file
 	isoVideo                 // MP4, MOV, M4A, 3GP and relatives
-	isoImage                 // HEIC, AVIF, CR3: image containers
+	isoHEIC                  // HEIC, HEIF image containers
+	isoAVIF                  // AVIF image containers
+	isoRaw                   // CR3 and similar proprietary raw containers
 	isoOther                 // an ISO base media file of a kind not handled
 )
 
@@ -33,12 +35,13 @@ var mp4Brands = map[string]bool{
 	"dash": true, "msdh": true, "f4v ": true, "mmp4": true,
 }
 
-// isoImageBrands are the ftyp brands of image containers. They store the
-// picture as items described by a top-level meta box, so treating one as a
-// movie and blanking that box would destroy the image.
-var isoImageBrands = map[string]bool{
+var heicBrands = map[string]bool{
 	"heic": true, "heix": true, "hevc": true, "hevx": true, "heim": true, "heis": true, "hevm": true, "hevs": true,
-	"mif1": true, "msf1": true, "avif": true, "avis": true, "crx ": true,
+	"mif1": true, "msf1": true,
+}
+
+var avifBrands = map[string]bool{
+	"avif": true, "avis": true,
 }
 
 // classifyISOBMFF reads the major and compatible brands of a leading ftyp box.
@@ -51,17 +54,27 @@ func classifyISOBMFF(data []byte) isoClass {
 		return isoNone
 	}
 	class := isoOther
+	hasMif := false
 	for pos := 8; pos+4 <= int(size); pos += 4 {
 		if pos == 12 {
 			continue // minor_version, not a brand
 		}
 		brand := string(data[pos : pos+4])
 		switch {
-		case isoImageBrands[brand]:
-			return isoImage
+		case brand == "crx ":
+			return isoRaw
+		case avifBrands[brand]:
+			return isoAVIF
+		case brand == "mif1" || brand == "msf1":
+			hasMif = true
+		case heicBrands[brand]:
+			return isoHEIC
 		case mp4Brands[brand], strings.HasPrefix(brand, "3gp"), strings.HasPrefix(brand, "3g2"):
 			class = isoVideo
 		}
+	}
+	if hasMif {
+		return isoHEIC
 	}
 	return class
 }
@@ -203,6 +216,11 @@ func (s *mp4Scrubber) walk(parent mp4Box, path string, depth int, hasMoov bool) 
 				s.media = append(s.media, body)
 			}
 		case "udta":
+			before := len(s.rep.Entries)
+			extractMP4MetaContainer(s.data, body, 0, s.rep)
+			if len(s.rep.Entries) == before && body.len() > 0 {
+				s.rep.addEntry("Container", name, formatByteSummary("User data box", body.len()))
+			}
 			s.strip(b, name)
 		case "meta":
 			if depth == 0 && !hasMoov {
@@ -210,12 +228,24 @@ func (s *mp4Scrubber) walk(parent mp4Box, path string, depth int, hasMoov bool) 
 				s.rep.warn("This file has no movie header, so its meta box may describe the content itself. It was kept and may hold metadata.")
 				continue
 			}
+			before := len(s.rep.Entries)
+			if body.len() >= 12 {
+				if _, err := readMP4Box(s.data, body.start+4, body.end); err == nil {
+					extractMP4MetaContainer(s.data, span{body.start + 4, body.end}, 0, s.rep)
+				} else {
+					extractMP4MetaContainer(s.data, body, 0, s.rep)
+				}
+			}
+			if len(s.rep.Entries) == before && body.len() > 0 {
+				s.rep.addEntry("Container", name, formatByteSummary("Metadata box", body.len()))
+			}
 			s.strip(b, name)
 		case "free", "skip":
 			// Padding often holds the remains of metadata that an editor
 			// "deleted" by renaming its box.
 			if n := s.edit.fill(body.start, body.end, 0); n > 0 {
 				s.rep.removed("%s (leftover data in padding)", name)
+				s.rep.addEntry("Container", name+" padding", formatByteSummary("Non-zero padding cleared", n))
 			}
 		case "uuid":
 			s.uuid(b, name)
@@ -257,12 +287,24 @@ func (s *mp4Scrubber) uuid(b mp4Box, name string) {
 	}
 	id := hex.EncodeToString(s.data[b.start+b.header : b.start+b.header+16])
 	if label, ok := mp4MetadataUUIDs[id]; ok {
+		payload := s.data[b.start+b.header+16 : b.end]
+		switch label {
+		case "XMP":
+			extractXMP(payload, s.rep)
+		case "EXIF":
+			extractEXIF(payload, s.rep, false)
+		case "IPTC":
+			extractIPTC(payload, s.rep)
+		default:
+			s.rep.addEntry("Container", label, formatByteSummary("Removed UUID metadata", len(payload)))
+		}
 		s.strip(b, fmt.Sprintf("%s (%s)", name, label))
 		return
 	}
 	if label, ok := mp4PlaybackUUIDs[id]; ok {
 		if label != "" {
 			s.rep.kept(label)
+			s.rep.addKeptEntry("Container", label, "Preserved for playback")
 		}
 		return
 	}
@@ -278,11 +320,20 @@ func (s *mp4Scrubber) zeroTimes(b mp4Box, name string) error {
 		return fmt.Errorf("%w: truncated %s box", ErrMalformedFile, b.kind)
 	}
 	var width int
+	var createSecs, modSecs uint64
 	switch s.data[body.start] { // version
 	case 0:
 		width = 8 // two 32-bit times
+		if body.len() >= 12 {
+			createSecs = uint64(binary.BigEndian.Uint32(s.data[body.start+4 : body.start+8]))
+			modSecs = uint64(binary.BigEndian.Uint32(s.data[body.start+8 : body.start+12]))
+		}
 	case 1:
 		width = 16 // two 64-bit times
+		if body.len() >= 20 {
+			createSecs = binary.BigEndian.Uint64(s.data[body.start+4 : body.start+12])
+			modSecs = binary.BigEndian.Uint64(s.data[body.start+12 : body.start+20])
+		}
 	default:
 		return nil // an unknown layout is left alone rather than guessed at
 	}
@@ -291,6 +342,16 @@ func (s *mp4Scrubber) zeroTimes(b mp4Box, name string) error {
 	}
 	if s.edit.fill(body.start+4, body.start+4+width, 0) > 0 {
 		s.rep.removed("%s (creation and modification time)", name)
+		if ts := formatMP4Timestamp(createSecs); ts != "" {
+			s.rep.addEntry("Dates", b.kind+" Creation Time", ts)
+		} else if createSecs != 0 {
+			s.rep.addEntry("Dates", b.kind+" Creation Time", fmt.Sprintf("timestamp %d", createSecs))
+		}
+		if ts := formatMP4Timestamp(modSecs); ts != "" {
+			s.rep.addEntry("Dates", b.kind+" Modification Time", ts)
+		} else if modSecs != 0 {
+			s.rep.addEntry("Dates", b.kind+" Modification Time", fmt.Sprintf("timestamp %d", modSecs))
+		}
 	}
 	return nil
 }

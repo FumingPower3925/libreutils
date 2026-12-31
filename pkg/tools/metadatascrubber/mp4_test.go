@@ -283,25 +283,42 @@ func TestScrubMP4Fragments(t *testing.T) {
 	}
 }
 
-// HEIC, AVIF and CR3 look like MP4 but keep the image in the meta box.
-func TestISOImageContainersAreRefused(t *testing.T) {
+// HEIC and AVIF route to their dedicated in-place scrubbers (refusing
+// malformed meta boxes cleanly), while CR3 camera raw stays unsupported.
+func TestISOImageContainersRouting(t *testing.T) {
 	picture := isoBox("meta", []byte("item locations and the coded image"))
-	for _, brands := range [][]string{
-		{"heic", "mif1", "heic"}, {"heix", "mif1"}, {"mif1", "mif1", "heic"}, {"msf1", "hevc"}, {"avif", "avif", "mif1", "miaf"},
-		{"avis", "avis", "msf1"}, {"crx ", "crx ", "isom"}, {"hevx"}, {"heim"}, {"heis"}, {"hevm"}, {"hevs"},
-		{"isom", "isom", "heic"}, // an image brand anywhere decides
+	for _, tc := range []struct {
+		brands []string
+		want   Format
+	}{
+		{[]string{"heic", "mif1", "heic"}, FormatHEIC},
+		{[]string{"heix", "mif1"}, FormatHEIC},
+		{[]string{"mif1", "mif1", "heic"}, FormatHEIC},
+		{[]string{"msf1", "hevc"}, FormatHEIC},
+		{[]string{"avif", "avif", "mif1", "miaf"}, FormatAVIF},
+		{[]string{"avis", "avis", "msf1"}, FormatAVIF},
+		{[]string{"hevx"}, FormatHEIC},
+		{[]string{"heim"}, FormatHEIC},
+		{[]string{"heis"}, FormatHEIC},
+		{[]string{"hevm"}, FormatHEIC},
+		{[]string{"hevs"}, FormatHEIC},
+		{[]string{"isom", "isom", "heic"}, FormatHEIC},
 	} {
-		in := bytes.Join([][]byte{mp4FileType(brands[0], brands[1:]...), picture}, nil)
-		if DetectFormat(in) != FormatUnknown {
-			t.Errorf("brands %v detected as %q", brands, DetectFormat(in))
+		in := bytes.Join([][]byte{mp4FileType(tc.brands[0], tc.brands[1:]...), picture}, nil)
+		if got := DetectFormat(in); got != tc.want {
+			t.Errorf("brands %v detected as %q, want %q", tc.brands, got, tc.want)
 		}
-		out, _, err := Scrub(in)
-		if !errors.Is(err, ErrUnsupportedFormat) || out != nil {
-			t.Fatalf("brands %v: err = %v, want ErrUnsupportedFormat", brands, err)
+		if out, _, err := Scrub(in); !errors.Is(err, ErrMalformedFile) || out != nil {
+			t.Fatalf("brands %v with invalid meta: err = %v, want ErrMalformedFile", tc.brands, err)
 		}
-		if !strings.Contains(err.Error(), "HEIC/AVIF/CR3 image containers are not supported yet") {
-			t.Errorf("brands %v: unhelpful error %q", brands, err)
-		}
+	}
+
+	cr3 := bytes.Join([][]byte{mp4FileType("crx ", "crx ", "isom"), picture}, nil)
+	if got := DetectFormat(cr3); got != FormatUnknown {
+		t.Errorf("CR3 detected as %q, want unknown", got)
+	}
+	if out, _, err := Scrub(cr3); !errors.Is(err, ErrUnsupportedFormat) || out != nil || !strings.Contains(err.Error(), "camera raw") {
+		t.Fatalf("CR3: err = %v, want ErrUnsupportedFormat mentioning camera raw", err)
 	}
 }
 

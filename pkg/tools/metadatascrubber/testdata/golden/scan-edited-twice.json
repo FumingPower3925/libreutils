@@ -17,7 +17,115 @@
     "Embedded image APP13 (IPTC / Photoshop)",
     "Embedded image COM (Comment)"
   ],
+  "entries": [
+    {
+      "category": "Document",
+      "tag": "/Title",
+      "value": "Scan of a signed contract"
+    },
+    {
+      "category": "Author",
+      "tag": "/Author",
+      "value": "Jane Example"
+    },
+    {
+      "category": "Software",
+      "tag": "/Producer",
+      "value": "ExampleScan 5.0"
+    },
+    {
+      "category": "Dates",
+      "tag": "/CreationDate",
+      "value": "2024-06-01 12:34:56 +01:00"
+    },
+    {
+      "category": "Document",
+      "tag": "/Title",
+      "value": "Contract"
+    },
+    {
+      "category": "Author",
+      "tag": "/Author",
+      "value": "J. Example"
+    },
+    {
+      "category": "Software",
+      "tag": "/Producer",
+      "value": "ExampleEdit 1.0"
+    },
+    {
+      "category": "Dates",
+      "tag": "/ModDate",
+      "value": "2024-06-02 09:00:00 UTC"
+    },
+    {
+      "category": "Software",
+      "tag": "xmp:CreatorTool",
+      "value": "ExamplePhoto 3.1"
+    },
+    {
+      "category": "Dates",
+      "tag": "xmp:CreateDate",
+      "value": "2024-06-01T12:34:56+01:00"
+    },
+    {
+      "category": "Author",
+      "tag": "dc:creator",
+      "value": "Jane Example"
+    },
+    {
+      "category": "Camera",
+      "tag": "Make",
+      "value": "ExampleCam"
+    },
+    {
+      "category": "Camera",
+      "tag": "Model",
+      "value": "X100 Mark II"
+    },
+    {
+      "category": "Camera",
+      "tag": "Orientation",
+      "value": "6 (Rotate 90° CW)"
+    },
+    {
+      "category": "Software",
+      "tag": "Software",
+      "value": "ExamplePhoto 3.1"
+    },
+    {
+      "category": "Dates",
+      "tag": "DateTime",
+      "value": "2024:06:01 12:34:56"
+    },
+    {
+      "category": "Author",
+      "tag": "Artist",
+      "value": "Jane Example"
+    },
+    {
+      "category": "GPS",
+      "tag": "GPS Coordinates",
+      "value": "51.500700° N, 0.124600° W"
+    },
+    {
+      "category": "Author",
+      "tag": "IPTC By-line",
+      "value": "Jane Example"
+    },
+    {
+      "category": "Author",
+      "tag": "IPTC Copyright",
+      "value": "(c) Example"
+    },
+    {
+      "category": "Comment",
+      "tag": "JPEG Comment",
+      "value": "Edited with ExamplePhoto 3.1 by Jane Example"
+    }
+  ],
   "kept": [],
+  "keptEntries": [],
   "warnings": [
     "This PDF was saved 2 times incrementally. Earlier versions of its content are still inside the file."
   ],

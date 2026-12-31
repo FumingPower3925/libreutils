@@ -108,10 +108,16 @@ func id3v2Size(b []byte) int {
 	return size
 }
 
+type mp3TagSpan struct {
+	name string
+	span span
+}
+
 // mp3Layout locates the audio between the tags that surround it.
 type mp3Layout struct {
 	audio  span
 	fields []string // what lies outside the audio, in file order
+	tags   []mp3TagSpan
 }
 
 // locateMP3 finds the audio of an MP3 file: after any leading ID3v2 tags and
@@ -124,18 +130,20 @@ func locateMP3(data []byte) (layout mp3Layout, ok bool) {
 		if size == 0 {
 			break
 		}
-		layout.fields = append(layout.fields, fmt.Sprintf("ID3v2.%d tag", data[start+3]))
+		name := fmt.Sprintf("ID3v2.%d tag", data[start+3])
+		layout.fields = append(layout.fields, name)
+		layout.tags = append(layout.tags, mp3TagSpan{name: name, span: span{start, start + size}})
 		start += size
 	}
 	tagged := start > 0
 
-	var trailing []string
+	var trailing []mp3TagSpan
 	for {
 		n, name := trailingMP3Tag(data[start:end])
 		if n == 0 {
 			break
 		}
-		trailing = append(trailing, name)
+		trailing = append(trailing, mp3TagSpan{name: name, span: span{end - n, end}})
 		end -= n
 	}
 
@@ -153,7 +161,8 @@ func locateMP3(data []byte) (layout mp3Layout, ok bool) {
 			}
 			layout.audio = span{start + skip, end}
 			for _, t := range slices.Backward(trailing) {
-				layout.fields = append(layout.fields, t)
+				layout.fields = append(layout.fields, t.name)
+				layout.tags = append(layout.tags, t)
 			}
 			return layout, true
 		}
@@ -233,6 +242,19 @@ func scrubMP3(data []byte, rep *Report) ([]byte, error) {
 	}
 	for _, field := range layout.fields {
 		rep.removed("%s", field)
+	}
+	for _, tag := range layout.tags {
+		raw := data[tag.span.start:tag.span.end]
+		before := len(rep.Entries)
+		switch {
+		case bytes.HasPrefix(raw, []byte("ID3")):
+			extractID3v2(raw, rep)
+		case len(raw) == 128 && string(raw[:3]) == "TAG":
+			extractID3v1(raw, rep)
+		}
+		if len(rep.Entries) == before {
+			rep.addEntry("Audio", tag.name, formatByteSummary("Removed tag", len(raw)))
+		}
 	}
 	// The audio is one untouched run of the input, so there is nothing to
 	// re-verify: what is returned is the original bytes.

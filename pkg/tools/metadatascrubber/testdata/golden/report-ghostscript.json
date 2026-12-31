@@ -16,7 +16,100 @@
     "XMP metadata stream",
     "/Metadata reference"
   ],
+  "entries": [
+    {
+      "category": "Software",
+      "tag": "/Producer",
+      "value": "GPL Ghostscript 10.05.1"
+    },
+    {
+      "category": "Dates",
+      "tag": "/CreationDate",
+      "value": "2026-12-31 02:42:02 UTC"
+    },
+    {
+      "category": "Dates",
+      "tag": "/ModDate",
+      "value": "2026-12-31 02:42:02 UTC"
+    },
+    {
+      "category": "Document",
+      "tag": "/Title",
+      "value": "Salary review 2024 (confidential)"
+    },
+    {
+      "category": "Author",
+      "tag": "/Author",
+      "value": "Jane Example"
+    },
+    {
+      "category": "Document",
+      "tag": "/Subject",
+      "value": "Human resources"
+    },
+    {
+      "category": "Document",
+      "tag": "/Keywords",
+      "value": "salary, confidential, draft"
+    },
+    {
+      "category": "Software",
+      "tag": "/Creator",
+      "value": "ExampleWriter 7.4"
+    },
+    {
+      "category": "Software",
+      "tag": "pdf:Producer",
+      "value": "GPL Ghostscript 10.05.1"
+    },
+    {
+      "category": "Document",
+      "tag": "pdf:Keywords",
+      "value": "salary, confidential, draft"
+    },
+    {
+      "category": "Dates",
+      "tag": "xmp:ModifyDate",
+      "value": "2026-12-31T02:42:02Z"
+    },
+    {
+      "category": "Dates",
+      "tag": "xmp:CreateDate",
+      "value": "2026-12-31T02:42:02Z"
+    },
+    {
+      "category": "Dates",
+      "tag": "xmp:MetadataDate",
+      "value": "2026-12-31T02:42:02Z"
+    },
+    {
+      "category": "Software",
+      "tag": "xmp:CreatorTool",
+      "value": "ExampleWriter 7.4"
+    },
+    {
+      "category": "XMP",
+      "tag": "xmpMM:DocumentID",
+      "value": "uuid:4ecaee21-3ce0-11fd-0000-27e23a7aae2e"
+    },
+    {
+      "category": "Document",
+      "tag": "dc:title",
+      "value": "Salary review 2024 (confidential)"
+    },
+    {
+      "category": "Author",
+      "tag": "dc:creator",
+      "value": "Jane Example"
+    },
+    {
+      "category": "Comment",
+      "tag": "dc:description",
+      "value": "Human resources"
+    }
+  ],
   "kept": [],
+  "keptEntries": [],
   "warnings": [],
   "complete": true
 }

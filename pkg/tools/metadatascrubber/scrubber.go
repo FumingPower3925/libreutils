@@ -32,10 +32,25 @@ const (
 	FormatJPEG    Format = "jpeg"
 	FormatPNG     Format = "png"
 	FormatWebP    Format = "webp"
+	FormatGIF     Format = "gif"
+	FormatSVG     Format = "svg"
+	FormatTIFF    Format = "tiff"
+	FormatHEIC    Format = "heic"
+	FormatAVIF    Format = "avif"
 	FormatMP4     Format = "mp4"
+	FormatMKV     Format = "mkv"
+	FormatWebM    Format = "webm"
 	FormatMP3     Format = "mp3"
 	FormatWAV     Format = "wav"
+	FormatFLAC    Format = "flac"
+	FormatOGG     Format = "ogg"
 	FormatPDF     Format = "pdf"
+	FormatDOCX    Format = "docx"
+	FormatXLSX    Format = "xlsx"
+	FormatPPTX    Format = "pptx"
+	FormatODT     Format = "odt"
+	FormatODS     Format = "ods"
+	FormatODP     Format = "odp"
 )
 
 // Report describes the result of scrubbing metadata from a file.
@@ -51,9 +66,13 @@ type Report struct {
 	// FieldsRemoved names what was removed. It is empty when the file held
 	// nothing this package removes.
 	FieldsRemoved []string `json:"fieldsRemoved"`
+	// Entries lists the exact decoded metadata values that were removed.
+	Entries []MetadataEntry `json:"entries"`
 	// Kept names metadata that was preserved on purpose because the file
 	// would display wrongly without it, such as the EXIF orientation.
 	Kept []string `json:"kept"`
+	// KeptEntries lists structured details for metadata preserved on purpose.
+	KeptEntries []MetadataEntry `json:"keptEntries"`
 	// Warnings explains, in plain words, what could not be removed.
 	Warnings []string `json:"warnings"`
 	// Complete is true when everything recognised as metadata was removed.
@@ -76,10 +95,9 @@ var (
 	errVerification = errors.New("metadata scrubber self-check failed; the file was left unchanged")
 )
 
-// errImageContainer is returned for ISO-BMFF image formats. They look like
-// MP4 from the outside, but keep the image itself in the box an MP4 cleaner
-// would remove.
-var errImageContainer = fmt.Errorf("%w: HEIC/AVIF/CR3 image containers are not supported yet", ErrUnsupportedFormat)
+// errRawContainer is returned for camera raw ISO-BMFF containers (such as CR3)
+// whose proprietary item structure is not scrubbed.
+var errRawContainer = fmt.Errorf("%w: camera raw containers (such as CR3) are not supported yet", ErrUnsupportedFormat)
 
 var pngSignature = []byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}
 
@@ -94,11 +112,33 @@ func DetectFormat(data []byte) Format {
 		return FormatWebP
 	case isRIFF(data, "WAVE"):
 		return FormatWAV
+	case isGIF(data):
+		return FormatGIF
+	case isTIFF(data):
+		return FormatTIFF
 	case bytes.HasPrefix(data, []byte("%PDF-")):
 		return FormatPDF
-	case classifyISOBMFF(data) == isoVideo:
+	case bytes.HasPrefix(data, []byte("fLaC")):
+		return FormatFLAC
+	case bytes.HasPrefix(data, []byte("OggS")):
+		return FormatOGG
+	case len(data) >= 4 && data[0] == 0x1A && data[1] == 0x45 && data[2] == 0xDF && data[3] == 0xA3:
+		return detectEBMLFormat(data)
+	case len(data) >= 4 && data[0] == 'P' && data[1] == 'K' && data[2] == 0x03 && data[3] == 0x04:
+		return detectZIPDocumentFormat(data)
+	}
+	switch classifyISOBMFF(data) {
+	case isoVideo:
 		return FormatMP4
-	case isMP3(data):
+	case isoHEIC:
+		return FormatHEIC
+	case isoAVIF:
+		return FormatAVIF
+	}
+	if isSVG(data) {
+		return FormatSVG
+	}
+	if isMP3(data) {
 		return FormatMP3
 	}
 	return FormatUnknown
@@ -121,22 +161,49 @@ func Scrub(data []byte) ([]byte, Report, error) {
 		out, err = scrubPNG(data, rep)
 	case FormatWebP:
 		out, err = scrubWebP(data, rep)
+	case FormatGIF:
+		out, err = scrubGIF(data, rep)
+	case FormatSVG:
+		out, err = scrubSVG(data, rep)
+	case FormatTIFF:
+		out, err = scrubTIFF(data, rep)
+	case FormatHEIC, FormatAVIF:
+		out, err = scrubHEIF(data, rep)
 	case FormatMP4:
 		out, err = scrubMP4(data, rep)
+	case FormatMKV, FormatWebM:
+		out, err = scrubMKV(data, rep)
 	case FormatMP3:
 		out, err = scrubMP3(data, rep)
 	case FormatWAV:
 		out, err = scrubWAV(data, rep)
+	case FormatFLAC:
+		out, err = scrubFLAC(data, rep)
+	case FormatOGG:
+		out, err = scrubOGG(data, rep)
 	case FormatPDF:
 		out, err = scrubPDF(data, rep)
+	case FormatDOCX, FormatXLSX, FormatPPTX:
+		out, err = scrubOOXML(data, rep)
+	case FormatODT, FormatODS, FormatODP:
+		out, err = scrubODF(data, rep)
 	default:
 		err = ErrUnsupportedFormat
-		if classifyISOBMFF(data) == isoImage {
-			err = errImageContainer
+		if classifyISOBMFF(data) == isoRaw {
+			err = errRawContainer
 		}
 	}
 	if err != nil {
-		return nil, Report{Format: format, OriginalSize: len(data), ScrubbedSize: len(data), FieldsRemoved: []string{}, Kept: []string{}, Warnings: []string{}}, err
+		return nil, Report{
+			Format:        format,
+			OriginalSize:  len(data),
+			ScrubbedSize:  len(data),
+			FieldsRemoved: []string{},
+			Entries:       []MetadataEntry{},
+			Kept:          []string{},
+			KeptEntries:   []MetadataEntry{},
+			Warnings:      []string{},
+		}, err
 	}
 
 	// Rewriting can normalise details that are not metadata, such as padding
@@ -148,7 +215,9 @@ func Scrub(data []byte) ([]byte, Report, error) {
 	rep.ScrubbedSize = len(out)
 	rep.BytesRemoved = len(data) - len(out)
 	rep.FieldsRemoved = countRepeats(rep.FieldsRemoved)
+	rep.Entries = uniqueEntries(rep.Entries)
 	rep.Kept = unique(rep.Kept)
+	rep.KeptEntries = uniqueEntries(rep.KeptEntries)
 	rep.Warnings = unique(rep.Warnings)
 	rep.Complete = len(rep.Warnings) == 0
 	return out, *rep, nil
@@ -165,16 +234,44 @@ func (r *Report) removed(format string, args ...any) {
 	}
 }
 
+func (r *Report) addEntry(category, tag, value string) {
+	v := cleanMetaValue(value)
+	if v == "" || len(r.Entries) >= maxReportEntries {
+		return
+	}
+	r.Entries = append(r.Entries, MetadataEntry{Category: category, Tag: tag, Value: v})
+}
+
 func (r *Report) kept(name string) {
 	if len(r.Kept) < maxReportEntries {
 		r.Kept = append(r.Kept, name)
 	}
 }
 
+func (r *Report) addKeptEntry(category, tag, value string) {
+	v := cleanMetaValue(value)
+	if v == "" || len(r.KeptEntries) >= maxReportEntries {
+		return
+	}
+	r.KeptEntries = append(r.KeptEntries, MetadataEntry{Category: category, Tag: tag, Value: v})
+}
+
 func (r *Report) warn(format string, args ...any) {
 	if len(r.Warnings) < maxReportEntries {
 		r.Warnings = append(r.Warnings, fmt.Sprintf(format, args...))
 	}
+}
+
+func uniqueEntries(items []MetadataEntry) []MetadataEntry {
+	out := make([]MetadataEntry, 0, len(items))
+	seen := make(map[MetadataEntry]bool, len(items))
+	for _, item := range items {
+		if !seen[item] {
+			seen[item] = true
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 // unique drops repeated entries, keeping first-seen order. It never returns

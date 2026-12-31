@@ -18,7 +18,7 @@ Every tool does its work on your device. The **Engine** column says what does th
 | Password Generator | `/tools/password-generator/` | Web Crypto | Random passwords, and passphrases drawn from the 7,776-word EFF Large Wordlist, with the exact entropy of what was generated |
 | Encryption / Decryption | `/tools/encryption-decryption/` | Web Crypto + Go WebAssembly | AES-256-GCM with a key derived by PBKDF2-SHA256 (600,000 iterations), for text and files, in the versioned `LUE1` format |
 | Checksum Generator | `/tools/checksum-generator/` | Go WebAssembly | MD5, SHA-1, SHA-256, SHA-384, SHA-512, SHA3-256 and SHA3-512 of text and of files of any size, and verification against a known checksum |
-| Metadata Scrubber | `/tools/metadata-scrubber/` | Go WebAssembly | Removes location, camera, author and dates from JPEG, PNG, WebP, MP4/MOV/M4A, MP3, WAV and PDF without re-encoding them, and says so when something had to be left behind |
+| Metadata Scrubber | `/tools/metadata-scrubber/` | Go WebAssembly | Inspects and removes location, camera, author and dates from JPEG, PNG, WebP, GIF, SVG, TIFF, HEIC, AVIF, MP4/MOV/M4A, MKV/WebM, MP3, WAV, FLAC, OGG/Opus, PDF, Office (DOCX/XLSX/PPTX) and OpenDocument (ODT/ODS/ODP) without re-encoding, streaming large media containers in chunks |
 | Image Compressor | `/tools/image-compressor/` | Browser Canvas | Re-encodes and resizes images as JPEG, PNG or WebP with the codecs built into the browser |
 | Archive Manager | `/tools/archive-manager/` | Go WebAssembly | Streams, searches, previews and extracts ZIP, 7z, RAR, TAR, TAR.GZ, TAR.ZST, TAR.XZ, TAR.BZ2, TAR.LZ4, GZ, ZST, XZ, BZ2, LZ4 and BR without fixed size or file-count caps, and packs ZIP, TAR, TAR.GZ, TAR.ZST, TAR.XZ, TAR.BZ2, GZ, ZST, XZ and BZ2 |
 

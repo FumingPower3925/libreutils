@@ -209,7 +209,7 @@ func (gen *generator) aboutPage() page {
 		Body: h.Div(h.Class("container doc"),
 			docHeader("About", "About "+Name, "Small, free tools that do their work on your device and nowhere else."),
 			docSection("What it is",
-				h.P(g.Text(Name+" is a collection of tools for everyday jobs: cleaning metadata from a photo before sharing it, checking a download, packing a few files, generating a password. Many sites offer the same, but ask you to upload your files to do it. Here nothing is uploaded: the page you open contains the whole tool, and your files never leave your browser.")),
+				h.P(g.Text(Name+" is a collection of tools for everyday jobs: inspecting and removing metadata from photos, videos, audio, PDF and Office documents before sharing them, checking a download, packing a few files, generating a password. Many sites offer the same, but ask you to upload your files to do it. Here nothing is uploaded: the page you open contains the whole tool, and your files never leave your browser.")),
 			),
 			docSection("How it works",
 				h.P(g.Text("The site is a set of plain HTML pages, generated ahead of time by a Go program. Each tool loads only its own small script. Where the work is heavy, it is done by Go code compiled to WebAssembly (using TinyGo v0.45.0 for crypto-hash and metadata-scrubber, and standard Go 1.27.5 for archive-manager), which runs in a background worker so the page stays responsive, and which is only downloaded when you first use that tool. Archive Manager reads files incrementally via File.slice() inside its worker, so large archives (ZIP, 7z, RAR, TAR, ZST, XZ, BZ2, LZ4, BR) are inspected and extracted without fixed size or file-count caps. Here is what each tool runs on:")),

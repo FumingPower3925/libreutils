@@ -9,7 +9,40 @@
     "moov/trak/tkhd (creation and modification time)",
     "moov/trak/mdia/mdhd (creation and modification time)"
   ],
+  "entries": [
+    {
+      "category": "Dates",
+      "tag": "mvhd Creation Time",
+      "value": "2026-12-31 02:39:52 UTC"
+    },
+    {
+      "category": "Dates",
+      "tag": "mvhd Modification Time",
+      "value": "2026-12-31 02:39:52 UTC"
+    },
+    {
+      "category": "Dates",
+      "tag": "tkhd Creation Time",
+      "value": "2026-12-31 02:39:52 UTC"
+    },
+    {
+      "category": "Dates",
+      "tag": "tkhd Modification Time",
+      "value": "2026-12-31 02:39:52 UTC"
+    },
+    {
+      "category": "Dates",
+      "tag": "mdhd Creation Time",
+      "value": "2026-12-31 02:39:52 UTC"
+    },
+    {
+      "category": "Dates",
+      "tag": "mdhd Modification Time",
+      "value": "2026-12-31 02:39:52 UTC"
+    }
+  ],
   "kept": [],
+  "keptEntries": [],
   "warnings": [],
   "complete": true
 }
