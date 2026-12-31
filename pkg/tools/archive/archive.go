@@ -1,16 +1,18 @@
-// Package archive inspects, extracts and creates archives entirely in memory.
+// Package archive inspects, extracts and creates archives from memory or
+// streaming io.ReaderAt sources.
 //
-// It reads ZIP, TAR, gzip and bzip2 (alone or wrapping a TAR) and writes ZIP,
-// TAR, TAR+gzip and gzip. Every read path is bounded by Limits so that a
-// hostile archive cannot exhaust memory or CPU, and every entry name is
-// validated against directory traversal before it is returned.
+// It reads ZIP, 7z, RAR (v4 and v5), TAR, gzip, bzip2, xz, zstd, lz4 and
+// brotli (including compressed tarballs) and writes ZIP, TAR, TAR.GZ,
+// TAR.ZST, TAR.XZ, TAR.BZ2, GZ, ZST, XZ and BZ2. Every read path is bounded
+// by Limits so that a hostile archive cannot exhaust memory or CPU, and every
+// entry name is validated against directory traversal before it is returned.
 //
-// The package is pure Go on top of the standard library: no syscall/js and no
-// external modules.
+// The package is pure Go with no syscall/js.
 package archive
 
 import (
 	"archive/tar"
+	"bufio"
 	"bytes"
 	"compress/bzip2"
 	"compress/gzip"
@@ -20,6 +22,11 @@ import (
 	"math"
 	"path"
 	"strings"
+
+	"github.com/andybalholm/brotli"
+	"github.com/klauspost/compress/zstd"
+	"github.com/pierrec/lz4/v4"
+	"github.com/ulikunitz/xz"
 )
 
 // Format identifies a supported archive or compression format.
@@ -28,11 +35,20 @@ type Format string
 const (
 	FormatUnknown Format = "unknown"
 	FormatZIP     Format = "zip"
+	Format7z      Format = "7z"
+	FormatRAR     Format = "rar"
 	FormatTAR     Format = "tar"
 	FormatTarGz   Format = "tar.gz"
 	FormatTarBz2  Format = "tar.bz2"
+	FormatTarXz   Format = "tar.xz"
+	FormatTarZst  Format = "tar.zst"
+	FormatTarLz4  Format = "tar.lz4"
 	FormatGzip    Format = "gz"
 	FormatBzip2   Format = "bz2"
+	FormatXz      Format = "xz"
+	FormatZstd    Format = "zst"
+	FormatLz4     Format = "lz4"
+	FormatBrotli  Format = "br"
 )
 
 // Default limits applied when a Limits field is zero or negative.
@@ -43,9 +59,21 @@ const (
 	DefaultMaxFileSize int64 = 128 << 20 // 128 MiB
 	// DefaultMaxTotalSize caps the combined size of all extracted files.
 	DefaultMaxTotalSize int64 = 256 << 20 // 256 MiB
-	// DefaultMaxInflatedBytes caps how much a gzip or bzip2 stream may
+	// DefaultMaxInflatedBytes caps how much a compressed stream may
 	// decompress to, counting bytes that are skipped rather than kept.
 	DefaultMaxInflatedBytes int64 = 512 << 20 // 512 MiB
+
+	// streamBufSize is the chunk size used when reading sequential formats
+	// from an io.ReaderAt source.
+	streamBufSize = 256 << 10 // 256 KiB
+
+	// detectHeaderBytes is the prefix read from an io.ReaderAt during format
+	// detection.
+	detectHeaderBytes = 64 << 10 // 64 KiB
+
+	// maxCodecWindow caps decoder window/dictionary memory for streaming
+	// formats (zstd, rar) so malformed headers cannot exhaust WebAssembly RAM.
+	maxCodecWindow = 128 << 20 // 128 MiB
 )
 
 var (
@@ -57,8 +85,10 @@ var (
 	ErrSizeLimitExceeded = errors.New("archive size limit exceeded")
 	// ErrFileLimitExceeded is returned when an archive holds more entries than Limits.MaxFiles.
 	ErrFileLimitExceeded = errors.New("archive file count limit exceeded")
-	// ErrEncrypted is returned when extraction meets a password-protected entry.
-	ErrEncrypted = errors.New("encrypted archive entries are not supported")
+	// ErrEncrypted is returned when reading or extraction meets a password-protected archive or entry.
+	ErrEncrypted = errors.New("encrypted archives and entries are not supported")
+	// ErrEntryNotFound is returned by ExtractOne when the requested path is not in the archive.
+	ErrEntryNotFound = errors.New("archive entry not found")
 )
 
 // Limits bounds the work done by List and Extract. A zero or negative field
@@ -72,14 +102,40 @@ type Limits struct {
 	MaxFileSize int64
 	// MaxTotalSize is the largest combined size of all extracted files.
 	MaxTotalSize int64
-	// MaxInflatedBytes is the most a gzip or bzip2 stream may decompress to
-	// in total, which also bounds the cost of entries that are only skipped.
+	// MaxInflatedBytes is the most a compressed stream may decompress to in
+	// total, which also bounds the cost of entries that are only skipped.
 	MaxInflatedBytes int64
 }
 
 // DefaultLimits returns the limits used when a Limits value is left zero.
 func DefaultLimits() Limits {
 	return Limits{}.normalized()
+}
+
+// StreamingLimits returns generous limits suited to browser File.slice()
+// streaming of large archives while still capping decompression bombs.
+func StreamingLimits(archiveSize int64) Limits {
+	// Allow up to 200x expansion of the compressed archive (with a 1 GiB
+	// floor and 16 GiB ceiling) so legitimate multi-GB archives work while
+	// tiny decompression bombs still fail cleanly.
+	const (
+		minInflate int64 = 1 << 30
+		maxInflate int64 = 16 << 30
+	)
+	inflated := minInflate
+	if archiveSize > 0 {
+		if archiveSize > maxInflate/200 {
+			inflated = maxInflate
+		} else if expanded := archiveSize * 200; expanded > inflated {
+			inflated = expanded
+		}
+	}
+	return Limits{
+		MaxFiles:         500_000,
+		MaxFileSize:      4 << 30,
+		MaxTotalSize:     16 << 30,
+		MaxInflatedBytes: inflated,
+	}
 }
 
 func (l Limits) normalized() Limits {
@@ -98,21 +154,50 @@ func (l Limits) normalized() Limits {
 	return l
 }
 
-// Source is an archive held in memory.
+// Source is an archive held either in memory (Data) or behind a random-access
+// reader (Reader + Size). When Reader is non-nil it takes precedence over Data.
 type Source struct {
 	// Name is the archive's own file name. It helps detect the format and
-	// names the output of gzip and bzip2 streams, which carry no file name.
+	// names the output of single-file compressed streams, which carry no name.
 	Name string
-	// Data is the complete archive.
+	// Data holds the complete archive when reading from memory.
 	Data []byte
+	// Reader provides random-access reads when streaming from disk or File.slice().
+	Reader io.ReaderAt
+	// Size is the total byte length of Reader.
+	Size int64
 	// Format overrides detection when set to anything but the zero value or
 	// FormatUnknown.
 	Format Format
 }
 
+func (s Source) readerAt() (io.ReaderAt, int64) {
+	if s.Reader != nil {
+		return s.Reader, max(s.Size, 0)
+	}
+	return bytes.NewReader(s.Data), int64(len(s.Data))
+}
+
+func (s Source) streamReader() io.Reader {
+	if s.Reader != nil {
+		return bufio.NewReaderSize(io.NewSectionReader(s.Reader, 0, max(s.Size, 0)), streamBufSize)
+	}
+	return bytes.NewReader(s.Data)
+}
+
+func (s Source) totalSize() int64 {
+	if s.Reader != nil {
+		return max(s.Size, 0)
+	}
+	return int64(len(s.Data))
+}
+
 func (s Source) format() Format {
 	if s.Format != "" && s.Format != FormatUnknown {
 		return s.Format
+	}
+	if s.Reader != nil {
+		return DetectFormatFromReader(s.Name, s.Reader, s.Size)
 	}
 	return DetectFormat(s.Name, s.Data)
 }
@@ -123,7 +208,7 @@ type Entry struct {
 	Name string `json:"name"`
 	// Size is the uncompressed size in bytes as declared by the archive.
 	Size int64 `json:"size"`
-	// CompressedSize is the stored size in bytes.
+	// CompressedSize is the stored size in bytes (0 when unknown, e.g. solid streams).
 	CompressedSize int64 `json:"compressedSize"`
 	IsDir          bool  `json:"isDir"`
 	// ModTime is the modification time in RFC 3339 UTC, or empty.
@@ -151,13 +236,20 @@ type ListResult struct {
 	Encrypted bool `json:"encrypted"`
 }
 
-// InputFile is a file supplied to Create.
+// InputFile is a file supplied in memory to Create.
 type InputFile struct {
 	Name string
 	Data []byte
 }
 
-// ExtractedFile is a file or directory returned by Extract.
+// InputStream is a file supplied as a streaming reader to CreateTo.
+type InputStream struct {
+	Name   string
+	Size   int64
+	Reader io.Reader
+}
+
+// ExtractedFile is a file or directory returned by Extract or ExtractOne.
 type ExtractedFile struct {
 	// Name is the validated entry path, relative and slash-separated.
 	Name  string
@@ -172,6 +264,14 @@ type ExtractResult struct {
 	Skipped []SkippedEntry
 }
 
+// PreviewResult is the outcome of ExtractOneBounded.
+type PreviewResult struct {
+	Name      string
+	Data      []byte
+	Size      int64
+	Truncated bool
+}
+
 // Reasons recorded in SkippedEntry.Reason.
 const (
 	reasonSymlink   = "symbolic link"
@@ -183,6 +283,18 @@ const (
 	reasonUnsafe    = "unsafe path"
 )
 
+// DetectFormatFromReader reads only a small header prefix from r to determine
+// the archive format without loading the whole archive into memory.
+func DetectFormatFromReader(filename string, r io.ReaderAt, size int64) Format {
+	if r == nil || size <= 0 {
+		return DetectFormat(filename, nil)
+	}
+	n := min(size, detectHeaderBytes)
+	head := make([]byte, n)
+	readN, _ := r.ReadAt(head, 0)
+	return DetectFormat(filename, head[:readN])
+}
+
 // DetectFormat inspects magic bytes and then the file name to determine the
 // archive format.
 func DetectFormat(filename string, data []byte) Format {
@@ -193,12 +305,24 @@ func DetectFormat(filename string, data []byte) Format {
 		return FormatZIP
 	}
 
+	if is7z(data) {
+		return Format7z
+	}
+
+	if isRAR(data) {
+		return FormatRAR
+	}
+
 	if len(data) >= 2 && data[0] == 0x1F && data[1] == 0x8B {
 		if hasAnySuffix(lower, ".tar.gz", ".tgz") {
 			return FormatTarGz
 		}
-		if gr, err := gzip.NewReader(bytes.NewReader(data)); err == nil && streamLooksLikeTar(gr) {
-			return FormatTarGz
+		if gr, err := gzip.NewReader(bytes.NewReader(data)); err == nil {
+			isTar := streamLooksLikeTar(gr)
+			_ = gr.Close()
+			if isTar {
+				return FormatTarGz
+			}
 		}
 		return FormatGzip
 	}
@@ -213,6 +337,40 @@ func DetectFormat(filename string, data []byte) Format {
 		return FormatBzip2
 	}
 
+	if isXZ(data) {
+		if hasAnySuffix(lower, ".tar.xz", ".txz") {
+			return FormatTarXz
+		}
+		if xr, err := xz.NewReader(bytes.NewReader(data)); err == nil && streamLooksLikeTar(xr) {
+			return FormatTarXz
+		}
+		return FormatXz
+	}
+
+	if isZstd(data) {
+		if hasAnySuffix(lower, ".tar.zst", ".tzst", ".tar.zstd") {
+			return FormatTarZst
+		}
+		if zr, err := zstd.NewReader(bytes.NewReader(data), zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxWindow(maxCodecWindow)); err == nil {
+			isTar := streamLooksLikeTar(zr)
+			zr.Close()
+			if isTar {
+				return FormatTarZst
+			}
+		}
+		return FormatZstd
+	}
+
+	if isLZ4(data) {
+		if hasAnySuffix(lower, ".tar.lz4", ".tlz4") {
+			return FormatTarLz4
+		}
+		if streamLooksLikeTar(lz4.NewReader(bytes.NewReader(data))) {
+			return FormatTarLz4
+		}
+		return FormatLz4
+	}
+
 	if looksLikeTar(data) {
 		return FormatTAR
 	}
@@ -220,16 +378,34 @@ func DetectFormat(filename string, data []byte) Format {
 	switch {
 	case strings.HasSuffix(lower, ".zip"):
 		return FormatZIP
+	case strings.HasSuffix(lower, ".7z"):
+		return Format7z
+	case strings.HasSuffix(lower, ".rar"):
+		return FormatRAR
 	case hasAnySuffix(lower, ".tar.gz", ".tgz"):
 		return FormatTarGz
 	case hasAnySuffix(lower, ".tar.bz2", ".tbz2", ".tbz", ".tb2"):
 		return FormatTarBz2
+	case hasAnySuffix(lower, ".tar.xz", ".txz"):
+		return FormatTarXz
+	case hasAnySuffix(lower, ".tar.zst", ".tzst", ".tar.zstd"):
+		return FormatTarZst
+	case hasAnySuffix(lower, ".tar.lz4", ".tlz4"):
+		return FormatTarLz4
 	case strings.HasSuffix(lower, ".tar"):
 		return FormatTAR
 	case strings.HasSuffix(lower, ".gz"):
 		return FormatGzip
 	case hasAnySuffix(lower, ".bz2", ".bz"):
 		return FormatBzip2
+	case strings.HasSuffix(lower, ".xz"):
+		return FormatXz
+	case hasAnySuffix(lower, ".zst", ".zstd"):
+		return FormatZstd
+	case strings.HasSuffix(lower, ".lz4"):
+		return FormatLz4
+	case strings.HasSuffix(lower, ".br"):
+		return FormatBrotli
 	default:
 		return FormatUnknown
 	}
@@ -247,6 +423,42 @@ func hasAnySuffix(s string, suffixes ...string) bool {
 // isBzip2 matches the "BZh" signature followed by a block size digit.
 func isBzip2(data []byte) bool {
 	return len(data) >= 4 && data[0] == 'B' && data[1] == 'Z' && data[2] == 'h' && data[3] >= '1' && data[3] <= '9'
+}
+
+// isXZ matches the 6-byte XZ magic header (\xfd7zXZ\x00).
+func isXZ(data []byte) bool {
+	return len(data) >= 6 &&
+		data[0] == 0xFD && data[1] == '7' && data[2] == 'z' && data[3] == 'X' && data[4] == 'Z' && data[5] == 0x00
+}
+
+// isZstd matches the 4-byte Zstandard frame magic number (0xFD2FB528 little-endian).
+func isZstd(data []byte) bool {
+	return len(data) >= 4 && data[0] == 0x28 && data[1] == 0xB5 && data[2] == 0x2F && data[3] == 0xFD
+}
+
+// isLZ4 matches the 4-byte LZ4 frame magic number (0x184D2204 little-endian).
+func isLZ4(data []byte) bool {
+	return len(data) >= 4 && data[0] == 0x04 && data[1] == 0x22 && data[2] == 0x4D && data[3] == 0x18
+}
+
+// is7z matches the 6-byte 7-Zip signature (7z\xBC\xAF\x27\x1C).
+func is7z(data []byte) bool {
+	return len(data) >= 6 &&
+		data[0] == '7' && data[1] == 'z' && data[2] == 0xBC && data[3] == 0xAF && data[4] == 0x27 && data[5] == 0x1C
+}
+
+// isRAR matches RAR 1.5-4.x (Rar!\x1A\x07\x00) and RAR 5.0+ (Rar!\x1A\x07\x01\x00).
+func isRAR(data []byte) bool {
+	if len(data) < 7 {
+		return false
+	}
+	if data[0] != 'R' || data[1] != 'a' || data[2] != 'r' || data[3] != '!' || data[4] != 0x1A || data[5] != 0x07 {
+		return false
+	}
+	if data[6] == 0x00 {
+		return true
+	}
+	return len(data) >= 8 && data[6] == 0x01 && data[7] == 0x00
 }
 
 const ustarMagic = "ustar"
@@ -273,6 +485,11 @@ func streamLooksLikeTar(r io.Reader) bool {
 		return false
 	}
 	return n >= 262 && string(hdr[257:262]) == ustarMagic
+}
+
+// openBrotli returns a brotli decompressor over r.
+func openBrotli(r io.Reader) io.Reader {
+	return brotli.NewReader(r)
 }
 
 // SanitizePath validates an archive entry path against directory traversal
@@ -343,8 +560,8 @@ func safeName(raw string) (string, error) {
 	return DisplayName(cleaned), nil
 }
 
-// singleStreamName names the payload of a gzip or bzip2 stream: the name
-// embedded in the stream if any, else the archive name without its
+// singleStreamName names the payload of a single-file compressed stream: the
+// name embedded in the stream if any, else the archive name without its
 // compression suffix, else a generic fallback.
 func singleStreamName(embedded, archiveName string, suffixes ...string) string {
 	const fallback = "decompressed"

@@ -217,6 +217,10 @@ function startWorker(module) {
       discardWorker(module, entry, data.error || 'The WebAssembly module stopped unexpectedly. Try again.');
       return;
     }
+    if (data.streamChunk) {
+      entry.calls.get(data.id)?.onChunk?.(data.chunk);
+      return;
+    }
     const call = entry.calls.get(data.id);
     if (!call) return;
     entry.calls.delete(data.id);
@@ -234,9 +238,10 @@ function startWorker(module) {
 
 // callWasm runs one action of a Go WebAssembly module and resolves with its
 // result. Options: transfer (buffers to hand over instead of copying),
-// timeout in milliseconds, and signal (an AbortSignal; aborting stops the
-// worker, since a running call cannot be interrupted any other way).
-export function callWasm(module, action, args = [], { transfer = [], timeout = DEFAULT_TIMEOUT, signal } = {}) {
+// timeout in milliseconds, signal (an AbortSignal; aborting stops the
+// worker, since a running call cannot be interrupted any other way), and
+// onChunk (called with each streamed Uint8Array output chunk).
+export function callWasm(module, action, args = [], { transfer = [], timeout = DEFAULT_TIMEOUT, signal, onChunk } = {}) {
   return new Promise((resolve, reject) => {
     const asset = assets.wasm?.[module];
     if (!asset?.url || !asset?.exec) throw new Error(`This page does not load the module "${module}".`);
@@ -259,7 +264,7 @@ export function callWasm(module, action, args = [], { transfer = [], timeout = D
     }, timeout);
     signal?.addEventListener('abort', onAbort, { once: true });
 
-    entry.calls.set(id, { resolve: settle(resolve), reject: settle(reject) });
+    entry.calls.set(id, { resolve: settle(resolve), reject: settle(reject), onChunk });
     try {
       entry.worker.postMessage({ id, module, action, args, wasm: asset.url, exec: asset.exec }, transfer);
     } catch (err) {

@@ -385,8 +385,8 @@ func TestBudgets(t *testing.T) {
 		})
 	}
 
-	if goWasmBudget.raw != 5<<20 || goWasmBudget.gzip != 1572864 {
-		t.Errorf("the Go budget is %+v; want 5 MiB as stored and 1.5 MiB compressed", goWasmBudget)
+	if goWasmBudget.raw != 14<<20 || goWasmBudget.gzip != 4<<20 {
+		t.Errorf("the Go budget is %+v; want 14 MiB as stored and 4 MiB compressed", goWasmBudget)
 	}
 	if tinyGoWasmBudget.raw != 1<<20 || tinyGoWasmBudget.gzip != 400<<10 {
 		t.Errorf("the TinyGo budget is %+v; want 1 MiB as stored and 400 KiB compressed", tinyGoWasmBudget)
@@ -537,7 +537,7 @@ func TestMeasureAndFormat(t *testing.T) {
 
 	var out bytes.Buffer
 	printReport(&out, files, sizes)
-	for _, want := range []string{"Size", "Gzip", "File", " a\n", " b\n", "2 files", "9.8 KiB", "TinyGo: 1.00 MiB / 400.0 KiB compressed", "Go: 5.00 MiB / 1.50 MiB compressed"} {
+	for _, want := range []string{"Size", "Gzip", "File", " a\n", " b\n", "2 files", "9.8 KiB", "TinyGo: 1.00 MiB / 400.0 KiB compressed", "Go: 14.00 MiB / 4.00 MiB compressed"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the report lacks %q:\n%s", want, out.String())
 		}
@@ -686,12 +686,28 @@ func TestServeRejectsBadAddresses(t *testing.T) {
 
 // A few packages of the standard library are large, and a single import puts
 // one into a module that every user of the tool then downloads: encoding/json
-// alone adds about 1.7 MiB. The budget would only notice much later. A module
-// that really needs one of these can take it off the list, knowingly.
+// alone adds about 1.7 MiB. TinyGo modules must leave every one of them out;
+// archive-manager intentionally uses bodgit/sevenzip (whose transitive deps
+// reference net/http, regexp and encoding/json) and is strictly isolated from
+// all other modules and packages.
 func TestModulesLeaveOutLargePackages(t *testing.T) {
 	large := []string{
 		"encoding/gob", "encoding/json", "encoding/xml", "html/template", "net/http",
 		"regexp", "testing", "text/template",
+	}
+	archiveAllowed := map[string]bool{
+		"encoding/json": true, // via sevenzip -> expvar
+		"net/http":      true, // via sevenzip -> afero & brotli
+		"regexp":        true, // via sevenzip -> afero
+	}
+	archiveCodecs := []string{
+		"github.com/ulikunitz/xz",
+		"github.com/klauspost/compress",
+		"github.com/bodgit/sevenzip",
+		"github.com/nwaples/rardecode/v2",
+		"github.com/dsnet/compress",
+		"github.com/pierrec/lz4/v4",
+		"github.com/andybalholm/brotli",
 	}
 	tc, err := findGoToolchain(t.Context())
 	if err != nil {
@@ -729,11 +745,51 @@ func TestModulesLeaveOutLargePackages(t *testing.T) {
 			if !packages[name] {
 				continue
 			}
+			if module == "archive-manager" && archiveAllowed[name] {
+				continue
+			}
 			by := "the standard library"
 			if len(importers[name]) > 0 {
 				by = strings.Join(importers[name], ", ")
 			}
 			t.Errorf("the module %s includes %s, imported by %s", module, name, by)
+		}
+		if module != "archive-manager" {
+			for pkg := range packages {
+				for _, codec := range archiveCodecs {
+					if pkg == codec || strings.HasPrefix(pkg, codec+"/") {
+						t.Errorf("non-archive module %s must not depend on %s", module, pkg)
+					}
+				}
+			}
+		}
+	}
+
+	// Enforce that cmd/build, internal/site and all tool page packages never
+	// compile any archive codec module either.
+	isolated := []string{
+		modulePath + "/cmd/build",
+		modulePath + "/internal/site",
+		modulePath + "/internal/ui",
+		modulePath + "/internal/registry",
+	}
+	for _, tool := range tools.All {
+		isolated = append(isolated, modulePath+"/internal/tools/"+tool.Slug)
+	}
+	for _, target := range isolated {
+		cmd := exec.CommandContext(t.Context(), tc.goCommand, "list", "-deps", "-f", "{{.ImportPath}}", target)
+		cmd.Dir = tc.source
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("go list for %s: %v", target, err)
+		}
+		for line := range strings.Lines(string(out)) {
+			pkg := strings.TrimSpace(line)
+			for _, codec := range archiveCodecs {
+				if pkg == codec || strings.HasPrefix(pkg, codec+"/") {
+					t.Errorf("%s must not depend on archive codec %s", target, pkg)
+				}
+			}
 		}
 	}
 }

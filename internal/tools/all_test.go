@@ -176,9 +176,19 @@ func TestModulesAndActionsAgree(t *testing.T) {
 	}
 }
 
-// The engines must stay free of the browser and of third-party code, so that
-// they can be tested natively and reused outside the site.
+// The engines must stay free of the browser (no syscall/js) and, outside the
+// audited pure-Go archive codecs scoped exclusively to pkg/tools/archive, free
+// of third-party code so they can be tested natively and reused cleanly.
 func TestEnginesImportOnlyTheStandardLibrary(t *testing.T) {
+	allowedArchiveImports := map[string]bool{
+		"github.com/andybalholm/brotli":      true,
+		"github.com/bodgit/sevenzip":         true,
+		"github.com/dsnet/compress/bzip2":    true,
+		"github.com/klauspost/compress/zstd": true,
+		"github.com/nwaples/rardecode/v2":    true,
+		"github.com/pierrec/lz4/v4":          true,
+		"github.com/ulikunitz/xz":            true,
+	}
 	checked := 0
 	err := filepath.WalkDir(filepath.Join(root, "pkg"), func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".go") {
@@ -189,6 +199,7 @@ func TestEnginesImportOnlyTheStandardLibrary(t *testing.T) {
 			return err
 		}
 		checked++
+		inArchive := filepath.ToSlash(filepath.Dir(path)) == filepath.ToSlash(filepath.Join(root, "pkg", "tools", "archive"))
 		for _, spec := range file.Imports {
 			imported, _ := strconv.Unquote(spec.Path.Value)
 			first, _, _ := strings.Cut(imported, "/")
@@ -197,8 +208,10 @@ func TestEnginesImportOnlyTheStandardLibrary(t *testing.T) {
 				t.Errorf("%s imports syscall/js", path)
 			case strings.HasPrefix(imported, modulePath+"/pkg/"):
 				// One engine may build on another.
+			case inArchive && allowedArchiveImports[imported]:
+				// Audited pure-Go archive codecs scoped exclusively to pkg/tools/archive.
 			case strings.Contains(first, "."):
-				t.Errorf("%s imports %s, which is not part of the standard library", path, imported)
+				t.Errorf("%s imports %s, which is not allowed outside pkg/tools/archive", path, imported)
 			}
 		}
 		return nil

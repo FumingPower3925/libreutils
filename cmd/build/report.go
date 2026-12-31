@@ -22,7 +22,7 @@ type size struct {
 // first time its tool is used, so its size is how long that first use takes;
 // the build fails rather than let it grow unnoticed.
 var (
-	goWasmBudget     = size{raw: 5 << 20, gzip: 3 << 19}   // 5 MiB raw, 1.5 MiB gzip
+	goWasmBudget     = size{raw: 14 << 20, gzip: 4 << 20}  // 14 MiB raw, 4 MiB gzip
 	tinyGoWasmBudget = size{raw: 1 << 20, gzip: 400 << 10} // 1 MiB raw, 400 KiB gzip
 )
 

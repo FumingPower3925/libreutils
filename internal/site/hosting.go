@@ -9,11 +9,11 @@ import (
 )
 
 // ContentSecurityPolicy is sent with every response. Nothing is allowed by
-// default; scripts, styles, images and connections are limited to the site
-// itself. 'wasm-unsafe-eval' permits compiling WebAssembly and nothing else,
-// and blob: and data: images are what the tools show as previews.
+// default; scripts, styles, images, media and connections are limited to the
+// site itself. 'wasm-unsafe-eval' permits compiling WebAssembly and nothing
+// else, and blob: images and media are what the tools show as previews.
 const ContentSecurityPolicy = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; " +
-	"img-src 'self' blob: data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; " +
+	"img-src 'self' blob: data:; media-src blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; " +
 	"base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'"
 
 // PermissionsPolicy switches off the device features the site never uses.

@@ -158,6 +158,11 @@ func (a Args) at(i int) (js.Value, error) {
 	return a.values[i], nil
 }
 
+// Value returns argument i as a raw JavaScript value.
+func (a Args) Value(i int) (js.Value, error) {
+	return a.at(i)
+}
+
 // Bytes copies argument i, which must be a Uint8Array of at most limit bytes,
 // into Go memory. The limit is checked before anything is allocated.
 func (a Args) Bytes(i, limit int) ([]byte, error) {

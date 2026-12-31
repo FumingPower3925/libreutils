@@ -217,6 +217,18 @@ func TestPagesAreCompleteAndSafe(t *testing.T) {
 		"https://www.gomponents.com/",
 		"https://www.gnu.org/licenses/agpl-3.0.en.html",
 		"https://www.eff.org/deeplinks/2016/07/new-wordlists-random-passphrases",
+		"https://github.com/ulikunitz/xz",
+		"https://github.com/klauspost/compress",
+		"https://github.com/bodgit/sevenzip",
+		"https://github.com/nwaples/rardecode",
+		"https://github.com/dsnet/compress",
+		"https://github.com/pierrec/lz4",
+		"https://github.com/andybalholm/brotli",
+		"https://github.com/stangelandcl/ppmd",
+		"https://github.com/hashicorp/golang-lru",
+		"https://github.com/spf13/afero",
+		"https://go4.org/",
+		"https://pkg.go.dev/golang.org/x/text",
 	}
 
 	for address, html := range all {
@@ -457,6 +469,8 @@ func TestLegalAndAboutPages(t *testing.T) {
 		"wasi-libc", "Copyright (c) 2015-2017 Nuxi", "Copyright © 2005-2020 Rich Felker",
 		"Copyright (c) Maragu ApS", "MIT",
 		"EFF Large Wordlist", "CC-BY-3.0, Electronic Frontier Foundation", "Creative Commons Attribution 3.0",
+		"Ulrich Kunitz", "Klaus Post", "Matt Dainty", "Nicholas Waples", "Joe Tsai",
+		"Pierre Curto", "Brotli Authors", "Clayton Stangeland", "HashiCorp, Inc.", "MPL-2.0",
 		"no cookies", "They are not sent to this site or to anyone else", "Cloudflare Pages", "light or dark theme",
 	} {
 		if !strings.Contains(legal, want) {
@@ -582,7 +596,7 @@ func TestHeaders(t *testing.T) {
 	if strings.Count(text, ContentSecurityPolicy) != 1 {
 		t.Error("the content security policy must appear exactly once")
 	}
-	const wantCSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; " +
+	const wantCSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; media-src blob:; " +
 		"connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'"
 	if ContentSecurityPolicy != wantCSP {
 		t.Errorf("the content security policy changed:\n got %s\nwant %s", ContentSecurityPolicy, wantCSP)

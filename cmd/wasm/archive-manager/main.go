@@ -1,16 +1,20 @@
 //go:build js && wasm
 
 // Command archive-manager is the Go WebAssembly module behind the Archive
-// Manager. It only wires action names to handlers; the work is done by
-// pkg/tools/archive.
+// Manager. It wires action names to handlers and bridges browser File handles
+// via FileReaderSync to pkg/tools/archive.
 package main
 
 import "github.com/FumingPower3925/libreutils/internal/wasmrt"
 
 var handlers = wasmrt.Handlers{
-	"list":    list,
-	"extract": extract,
-	"create":  create,
+	"list":         list,
+	"extractOne":   extractOne,
+	"previewOne":   previewOne,
+	"extractOpen":  extractOpen,
+	"extractNext":  extractNext,
+	"extractClose": extractClose,
+	"create":       create,
 }
 
 func main() {
