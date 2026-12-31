@@ -1,91 +1,127 @@
 # LibreUtils
 
-**Privacy-first web tools that run entirely in your browser**
+**Privacy-first web tools that run entirely in your browser.**
 
-No server uploads · No tracking · No ads · Zero npm runtime dependencies · Open Source (AGPL-3.0)
+No uploads · No tracking · No ads · No npm dependencies · Open source (AGPL-3.0)
+
+Published at <https://libreutils.org>.
 
 ---
 
-## Architecture
+## Tools
 
-LibreUtils is built in **Go** with:
+Every tool does its work on your device. The **Engine** column says what does that work, and it is the same claim each tool page makes on its badge.
 
-- **Static HTML5 pre-rendering (`cmd/sitegen`)**: Powered by [`maragu.dev/gomponents`](https://www.gomponents.com/) (our single external dependency, with zero transitive dependencies) producing fast, crawlable, accessible pages under `dist/`.
-- **Zero-WASM instant tools**: Lightweight tools (`text-encoder`, `password-generator`, `image-compressor`, and Web Crypto fast paths for AES-256-GCM) execute immediately with tiny vanilla JavaScript and zero WebAssembly downloads.
-- **Lazy per-tool Go WASM Web Workers (`cmd/wasm/...`)**: Heavy binary tools (`metadata-scrubber`, `archive-manager`, `crypto-hash`) compile to dedicated `.wasm` modules that load on demand inside a reusable Web Worker (`/assets/wasm-worker.js`) so the UI thread never blocks.
-- **Decoupled Pure-Go Tool Engines (`pkg/tools/...`)**: Zero `syscall/js` imports inside `pkg/tools/`, enabling reuse in CLI tools or desktop applications without rewriting core logic.
-- **Offline PWA**: Service worker caches static pages and lazy-loaded WASM modules for offline use.
+| Tool | Address | Engine | What it does |
+|------|---------|--------|--------------|
+| Text Encoder / Decoder | `/tools/text-encoder/` | JavaScript | Base64, Base64URL, URL percent-encoding, HTML entities, Unicode escapes, hexadecimal and binary text |
+| Password Generator | `/tools/password-generator/` | Web Crypto | Random passwords, and passphrases drawn from a list of 2,858 words, with the exact entropy of what was generated |
+| Encryption / Decryption | `/tools/encryption-decryption/` | Web Crypto + Go WebAssembly | AES-256-GCM with a key derived by PBKDF2-SHA256 (600,000 iterations), for text and files, in the versioned `LUE1` format |
+| Checksum Generator | `/tools/checksum-generator/` | Go WebAssembly | MD5, SHA-1, SHA-256, SHA-384, SHA-512, SHA3-256 and SHA3-512 of text and of files of any size, and verification against a known checksum |
+| Metadata Scrubber | `/tools/metadata-scrubber/` | Go WebAssembly | Removes location, camera, author and dates from JPEG, PNG, WebP, MP4/MOV/M4A, MP3, WAV and PDF without re-encoding them, and says so when something had to be left behind |
+| Image Compressor | `/tools/image-compressor/` | Browser Canvas | Re-encodes and resizes images as JPEG, PNG or WebP with the codecs built into the browser |
+| Archive Manager | `/tools/archive-manager/` | Go WebAssembly | Lists and extracts ZIP, TAR, TAR.GZ, TAR.BZ2, GZ and BZ2, and packs ZIP, TAR, TAR.GZ and GZ |
 
-## Available Tools
+What the engines mean:
 
-| Tool | Route | Engine | Capabilities |
-|------|-------|--------|--------------|
-| Text Encoder / Decoder | `/tools/text-encoder/` | Zero-WASM JS + `pkg/tools/textencode` | Base64, Base64URL, URL percent, HTML entities, Hex, Unicode escapes |
-| Password Generator | `/tools/password-generator/` | Zero-WASM CSPRNG + `pkg/tools/password` | CSPRNG passwords, memorable passphrases, entropy meter |
-| Encryptor / Decryptor | `/tools/encryption-decryption/` | Web Crypto + `crypto-hash.wasm` + `pkg/tools/crypto` | AES-256-GCM + PBKDF2-SHA256 versioned `LUE1` binary envelope (text & files) |
-| Checksum Generator | `/tools/checksum-generator/` | `crypto-hash.wasm` + `pkg/tools/checksum` | MD5, SHA-1, SHA-256, SHA-384, SHA-512, SHA3-256, SHA3-512 + verification |
-| Metadata Scrubber | `/tools/metadata-scrubber/` | `metadata-scrubber.wasm` + `pkg/tools/metadatascrubber` | Lossless pure-Go scrubbing for JPEG, PNG, WebP, MP4/M4A/MOV (with `stco`/`co64` offset repair), MP3, WAV, and PDF |
-| Image Compressor | `/tools/image-compressor/` | Zero-WASM Canvas + `pkg/tools/imagecompress` | WebP, JPEG, PNG compression and proportional resizing with preview |
-| Archive Manager | `/tools/archive-manager/` | `archive-manager.wasm` + `pkg/tools/archive` | Inspect, safely extract (zip-slip & size-cap protected), and create `.zip`, `.tar`, `.tar.gz`, `.gz` |
+- **JavaScript**, **Web Crypto** and **Browser Canvas** tools are small scripts on top of what the browser already has. They download no WebAssembly.
+- **Go WebAssembly** tools run Go code from `pkg/tools` in a Web Worker. The module is fetched the first time the tool is used, and the page stays responsive while it works.
+- **Encryption / Decryption** uses Web Crypto for everything it writes. Its Go module opens what earlier releases wrote and stands in where Web Crypto is not available.
 
-## Quick Start
+Some Go packages are reference implementations rather than what the browser runs: `pkg/tools/textencode`, `pkg/tools/password` and `pkg/tools/imagecompress` define the behaviour, and tests hold the browser scripts to them.
 
-### Prerequisites
+## How it is built
 
-- Go 1.27+
+- **Go, and one dependency.** [`maragu.dev/gomponents`](https://www.gomponents.com/) renders the HTML and has no dependencies of its own. There is no npm package anywhere, at build time or at run time.
+- **Static pages.** `go run ./cmd/build` writes the whole site to `dist/`: one HTML page per tool, scripts as ES modules, three WebAssembly modules, icons, the service worker and the hosting files.
+- **One list of tools.** Each tool lives in `internal/tools/<slug>/` and describes itself with one `registry.Tool` value. The pages, the catalog, the sitemap, the service worker and the tests all read that list.
+- **Engines without the browser.** `pkg/tools/` is plain Go on the standard library, with no `syscall/js`, so the same code runs in tests, under fuzzing and in WebAssembly.
+- **A strict content security policy.** No inline scripts or styles and no third-party origins. The policy and the other security headers are generated into `dist/_headers`.
+- **Works offline.** A service worker keeps a copy of the whole site. A new version never replaces the one in use: it waits until you choose to reload.
+- **Reproducible.** Every script, style sheet and WebAssembly module is named after a hash of its content, and building twice gives the same bytes.
 
-### Build Static Site & WASM Bundles
+## Quick start
 
-```bash
-make build
-# or:
-go run ./cmd/build -out dist
-```
-
-### Run Local Development Server
+You need Go 1.27.5 or newer. Node.js and a Chromium or Chrome are only used by some tests, which are skipped without them.
 
 ```bash
-make serve
-# Serves dist/ at http://127.0.0.1:8080
+make build     # go run ./cmd/build -out dist
+make serve     # build, then serve dist/ at http://127.0.0.1:8080
 ```
 
-### Run Tests & Vet
+The local server behaves like the hosting: it applies `dist/_headers`, serves clean addresses and answers unknown ones with the 404 page.
 
 ```bash
-make test
-make vet
+make test       # unit tests, with the race detector
+make test-wasm  # the same engines compiled to WebAssembly, run by Node.js
+make e2e        # the built site in a headless Chromium or Chrome
+make check      # everything the continuous integration checks, except fuzzing
 ```
 
-## Project Structure
+`cmd/build` accepts:
+
+| Flag | Meaning |
+|------|---------|
+| `-out dist` | Directory the site is written to. It is replaced as a whole; a directory that holds anything but an earlier build is refused. |
+| `-serve 127.0.0.1:8080` | Serve the site at this address after building. |
+| `-no-build` | With `-serve`: serve the directory as it is. |
+| `-site-url https://libreutils.org` | Public address of the site, for canonical links and the sitemap. |
+| `-force` | Replace the output directory even if this tool did not make it. |
+
+## Deploying
+
+The output is a directory of static files. On Cloudflare Pages:
+
+| Setting | Value |
+|---------|-------|
+| Build command | `go run ./cmd/build -out dist` |
+| Build output directory | `dist` |
+| Environment variable | `GO_VERSION=1.27.5` |
+
+`dist/_headers` carries the content security policy and the caching rules in the format Cloudflare Pages reads. Any other static host works if it is given the same headers. For a site at another address, add `-site-url https://your.domain` to the build command.
+
+## Project structure
 
 ```text
 libreutils/
-├── pkg/tools/               # Pure-Go decoupled tool engines (zero syscall/js)
-│   ├── archive/             # ZIP, TAR, TAR.GZ, GZ inspect/extract/create + zip-slip guard
-│   ├── checksum/            # MD5, SHA-1/256/384/512, SHA3-256/512 + verify
-│   ├── crypto/              # AES-256-GCM + PBKDF2-SHA256 LUE1 binary envelope
-│   ├── imagecompress/       # Pure-Go JPEG/PNG re-encode and resize helper
-│   ├── metadatascrubber/    # Pure-Go JPEG/PNG/WebP/MP4/MP3/WAV/PDF metadata scrubber
-│   ├── password/            # CSPRNG password & memorable passphrase generator
-│   └── textencode/          # Base64, Base64URL, URL, HTML, Hex, Unicode codecs
 ├── cmd/
-│   ├── wasm/                # Lazy per-tool Go WASM Web Worker entrypoints
-│   │   ├── archive-manager/
-│   │   ├── crypto-hash/
-│   │   └── metadata-scrubber/
-│   ├── sitegen/             # gomponents static HTML5 site generator + embedded assets
-│   └── build/               # Full site + WASM build orchestrator & size reporter
+│   ├── build/               # The build: compiles the modules, generates and writes the site
+│   └── wasm/                # One small main package per WebAssembly module
+│       ├── archive-manager/
+│       ├── crypto-hash/
+│       └── metadata-scrubber/
+├── internal/
+│   ├── registry/            # What a tool is, and the rules every tool must meet
+│   ├── tools/               # One package per tool: catalog entry, page and script
+│   ├── site/                # The site generator and the shared scripts and styles
+│   ├── ui/                  # HTML components the tool pages share
+│   ├── wasmrt/              # The runtime the WebAssembly modules share
+│   ├── devserver/           # A local server that behaves like the hosting
+│   └── jstest/              # Runs browser scripts under Node.js for Go tests
+├── pkg/tools/               # The engines: plain Go, no syscall/js
+│   ├── archive/             # ZIP, TAR, gzip and bzip2, with limits against hostile archives
+│   ├── checksum/            # MD5, SHA-1, SHA-2 and SHA-3, streaming
+│   ├── envelope/            # The LUE1 encryption format, and reading the earlier one
+│   ├── imagecompress/       # JPEG and PNG re-encoding and resizing
+│   ├── metadatascrubber/    # Metadata removal for images, video, audio and PDF
+│   ├── password/            # Passwords, passphrases and their entropy
+│   └── textencode/          # Text encodings
+├── e2e/                     # End-to-end tests in a headless browser, standard library only
 ├── Makefile
-├── go.mod                   # Single external dependency: maragu.dev/gomponents
+├── go.mod                   # One dependency: maragu.dev/gomponents
 └── LICENSE                  # AGPL-3.0
 ```
 
 ## Privacy
 
-- **100% Client-Side**: All data stays on your device.
-- **No Analytics or Trackers**: Zero external network calls or CDNs.
-- **No Cookies**: Only `localStorage` for theme preference.
-- **Open Source**: Auditable under AGPL-3.0.
+- **Everything stays on your device.** Files and text are never sent anywhere; the content security policy does not allow a page to contact any other origin.
+- **No analytics, no trackers, no third-party resources.**
+- **No cookies.** The only thing stored is your choice of light or dark theme, in `localStorage`.
+- **Open source**, so that all of this can be checked.
+
+## Contributing
+
+See [CONTRIBUTING.md](./CONTRIBUTING.md).
 
 ## License
 

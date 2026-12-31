@@ -2,173 +2,132 @@ name: CI
 
 on:
   pull_request:
-    branches: [main, develop]
   push:
-    branches: [main, develop]
+    branches: [main]
+
+# Nothing here needs to write to the repository.
+permissions:
+  contents: read
+
+# A new push to a pull request replaces the run of the push before it.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  lint-and-typecheck:
-    name: Lint & Type Check
+  go:
+    name: Format, vet and test
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Without Node.js the tests of the browser scripts would be skipped.
+      LU_REQUIRE_NODE: "1"
     steps:
-      - uses: actions/checkout@v4
-      
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@v6
         with:
-          bun-version: latest
-      
-      - name: Install dependencies
-        run: bun install
-      
-      - name: Type check
-        run: bun run typecheck
+          persist-credentials: false
 
-  detect-changes:
-    name: Detect Changed Tools
-    runs-on: ubuntu-latest
-    outputs:
-      tools: ${{ steps.changes.outputs.tools }}
-      has_tools: ${{ steps.changes.outputs.has_tools }}
-      web_changed: ${{ steps.changes.outputs.web_changed }}
-    steps:
-      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
         with:
-          fetch-depth: 0
-      
-      - name: Detect changed tools
-        id: changes
-        run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            BASE="${{ github.event.pull_request.base.sha }}"
-          else
-            BASE="${{ github.event.before }}"
-          fi
-          
-          # Handle initial commit (before is all zeros or empty)
-          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
-            # First commit - treat all files as changed
-            CHANGED_FILES=$(git ls-files)
-          else
-            # Get changed files
-            CHANGED_FILES=$(git diff --name-only $BASE ${{ github.sha }} 2>/dev/null || echo "")
-          fi
-          
-          # Find modified tools
-          TOOLS=$(echo "$CHANGED_FILES" | grep "^tools/" | cut -d'/' -f2 | sort -u | tr '\n' ' ')
-          
-          # Check if web/shared changed
-          WEB_CHANGED=$(echo "$CHANGED_FILES" | grep -E "^(src/|shared/)" | wc -l)
-          
-          # Create JSON array of tools
-          if [ -n "$TOOLS" ]; then
-            TOOLS_JSON=$(echo $TOOLS | xargs -n1 | jq -R . | jq -s -c .)
-            echo "tools=$TOOLS_JSON" >> $GITHUB_OUTPUT
-            echo "has_tools=true" >> $GITHUB_OUTPUT
-          else
-            echo "tools=[]" >> $GITHUB_OUTPUT
-            echo "has_tools=false" >> $GITHUB_OUTPUT
-          fi
-          
-          if [ "$WEB_CHANGED" -gt 0 ]; then
-            echo "web_changed=true" >> $GITHUB_OUTPUT
-          else
-            echo "web_changed=false" >> $GITHUB_OUTPUT
-          fi
+          go-version-file: go.mod
 
-  test-tools:
-    name: Test Tools
-    needs: detect-changes
-    if: needs.detect-changes.outputs.has_tools == 'true'
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        tool: ${{ fromJson(needs.detect-changes.outputs.tools) }}
-    steps:
-      - uses: actions/checkout@v4
-      
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+      # Node.js only runs tests: the WebAssembly builds of the Go tests, and
+      # the browser scripts. Nothing is installed from npm.
+      - uses: actions/setup-node@v6
         with:
-          bun-version: latest
-      
-      - name: Install dependencies
-        run: bun install
-      
-      - name: Run unit tests for ${{ matrix.tool }}
-        run: bun test tools/${{ matrix.tool }}
-      
-      - name: Run e2e tests for ${{ matrix.tool }}
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Formatting
         run: |
-          if [ -f "tools/${{ matrix.tool }}/tests/e2e.e2e.test.ts" ]; then
-            bun test tools/${{ matrix.tool }}/tests
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "These files are not formatted with gofmt:"
+            echo "$unformatted"
+            exit 1
           fi
 
-  test-web:
-    name: Test Web App
-    needs: detect-changes
-    if: needs.detect-changes.outputs.web_changed == 'true'
+      - name: Dependencies
+        run: |
+          go mod verify
+          go mod tidy -diff
+          modules="$(go list -m -f '{{if not .Main}}{{.Path}}{{end}}' all)"
+          if [ "$modules" != "maragu.dev/gomponents" ]; then
+            echo "The only dependency is maragu.dev/gomponents, which has none of its own. Found:"
+            echo "$modules"
+            exit 1
+          fi
+          if grep -rn --include='*.go' '"syscall/js"' pkg; then
+            echo "pkg/ holds plain Go that runs anywhere: it must not import syscall/js."
+            exit 1
+          fi
+
+      - name: Vet
+        run: |
+          go vet ./...
+          GOOS=js GOARCH=wasm go vet ./cmd/wasm/... ./internal/wasmrt/... ./pkg/tools/...
+          go vet -tags=e2e ./e2e
+
+      - name: Fix
+        run: |
+          go fix -diff ./...
+          GOOS=js GOARCH=wasm go fix -diff ./cmd/wasm/... ./internal/wasmrt/... ./pkg/tools/...
+          go fix -diff -tags=e2e ./e2e
+
+      - name: Tests
+        run: go test -race -count=1 -shuffle=on ./...
+
+      - name: Tests as WebAssembly
+        run: |
+          GOOS=js GOARCH=wasm go test -count=1 \
+            -exec "$(go env GOROOT)/lib/wasm/go_js_wasm_exec" \
+            ./pkg/tools/... ./internal/wasmrt/... ./cmd/wasm/...
+
+      - name: Fuzzing, briefly
+        run: |
+          go test -run='^$' -fuzz='^FuzzScrub$' -fuzztime=15s ./pkg/tools/metadatascrubber
+          go test -run='^$' -fuzz='^FuzzArchive$' -fuzztime=15s ./pkg/tools/archive
+          go test -run='^$' -fuzz='^FuzzDecrypt$' -fuzztime=15s ./pkg/tools/envelope
+          go test -run='^$' -fuzz='^FuzzLegacyPayload$' -fuzztime=15s ./pkg/tools/envelope
+          go test -run='^$' -fuzz='^FuzzRoundTrip$' -fuzztime=15s ./pkg/tools/textencode
+
+  build-and-e2e:
+    name: Build and end-to-end tests
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@v6
         with:
-          bun-version: latest
-      
-      - name: Install dependencies
-        run: bun install
-      
-      - name: Run web e2e tests
-        run: |
-          if [ -d "src/tests" ]; then
-            bun test src/tests
-          fi
+          persist-credentials: false
 
-  check-links:
-    name: Check Links
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
 
-      - name: Check for broken links in README
+      - name: Build
+        run: go run ./cmd/build -out dist
+
+      - name: The build is reproducible
         run: |
-          # Extract URLs from Markdown links [text](url) and raw URLs
-          grep -oE '\[[^]]*\]\((https?://[^)[:space:]]+)\)|(https?://[^[:space:]\)]+)' README.md \
-            | sed -E 's/.*\((https?:\/\/[^)]+)\).*/\1/' \
-            | sort -u \
-            | while read url; do
-            status=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 "$url" || echo "000")
-            if [ "$status" = "000" ] || [ "$status" -ge 400 ]; then
-              echo "Broken link: $url (status: $status)"
+          go run ./cmd/build -out "$RUNNER_TEMP/dist-again"
+          diff -r dist "$RUNNER_TEMP/dist-again"
+
+      - name: The site is complete
+        run: |
+          for file in index.html 404.html about/index.html legal/index.html \
+            _headers robots.txt sitemap.xml sw.js manifest.json favicon.svg \
+            icon-192.png icon-512.png icon-maskable-512.png apple-touch-icon.png og-image.png; do
+            if [ ! -s "dist/$file" ]; then
+              echo "dist/$file is missing or empty"
               exit 1
             fi
           done
+          if grep -rn --include='*.html' -E "(^|[[:space:]\"'])style=" dist; then
+            echo "A page carries an inline style, which the content security policy forbids."
+            exit 1
+          fi
 
-  test-e2e-playwright:
-    name: E2E Tests (Playwright)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
-      - name: Install dependencies
-        run: bun install
-
-      - name: Install Playwright browsers
-        run: bunx playwright install --with-deps chromium
-
-      - name: Run Playwright tests
-        run: bun run test:e2e:playwright
-
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with:
-          name: playwright-report
-          path: playwright-report/
-          retention-days: 30
+      # The runner comes with Chrome; the tests find it through CHROME_BIN
+      # or on the PATH.
+      - name: End-to-end tests
+        run: LU_E2E_DIST="$PWD/dist" LU_E2E_REQUIRE_BROWSER=1 go test -count=1 -tags=e2e -v ./e2e

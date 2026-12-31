@@ -1,0 +1,1246 @@
+//go:build e2e
+
+package e2e
+
+import (
+	"archive/tar"
+	"archive/zip"
+	"bytes"
+	"compress/bzip2"
+	"compress/gzip"
+	"crypto/md5"
+	"crypto/sha1"
+	"crypto/sha256"
+	"crypto/sha3"
+	"crypto/sha512"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"image/png"
+	"io"
+	"maps"
+	"math"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"unicode"
+
+	"github.com/FumingPower3925/libreutils/pkg/tools/envelope"
+	"github.com/FumingPower3925/libreutils/pkg/tools/imagecompress"
+	"github.com/FumingPower3925/libreutils/pkg/tools/password"
+	"github.com/FumingPower3925/libreutils/pkg/tools/textencode"
+)
+
+// repoFile returns the path of a file of this repository.
+func repoFile(parts ...string) string {
+	return filepath.Join(append([]string{".."}, parts...)...)
+}
+
+func readFile(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// tempFile writes a file for the browser to pick up, and returns its path.
+func tempFile(t *testing.T, name string, data []byte) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// noise returns n bytes that do not compress and are the same every time.
+func noise(n int) []byte {
+	data := make([]byte, n)
+	rand.NewChaCha8([32]byte{'l', 'u'}).Read(data)
+	return data
+}
+
+// value returns the exact content of a form control.
+func (p *page) value(selector string) string {
+	p.t.Helper()
+	var value string
+	p.run(&value, `(selector) => {
+		const node = document.querySelector(selector);
+		if (!node) throw new Error('no element matches ' + selector);
+		return node.value;
+	}`, selector)
+	return value
+}
+
+// find marks the element a JavaScript function returns and gives back a
+// selector for it, so that it can be clicked like any other.
+func (p *page) find(function string, args ...any) string {
+	p.t.Helper()
+	p.marks++
+	mark := strconv.Itoa(p.marks)
+	all := append([]any{mark}, args...)
+	p.run(nil, `(mark, ...args) => {
+		const node = (`+function+`)(...args);
+		if (!node) throw new Error('nothing found');
+		node.setAttribute('data-e2e', mark);
+	}`, all...)
+	return `[data-e2e="` + mark + `"]`
+}
+
+// press presses and releases a key.
+func (p *page) press(key string) {
+	p.t.Helper()
+	codes := map[string]int{"Enter": 13, " ": 32, "ArrowLeft": 37, "ArrowRight": 39, "Home": 36, "End": 35}
+	code, ok := codes[key]
+	if !ok {
+		p.t.Fatalf("no key code for %q", key)
+	}
+	name := key
+	if key == " " {
+		name = "Space"
+	}
+	down := map[string]any{"type": "keyDown", "key": key, "code": name, "windowsVirtualKeyCode": code}
+	switch key {
+	case "Enter":
+		down["text"] = "\r"
+	case " ":
+		down["text"] = " "
+	}
+	p.cmd("Input.dispatchKeyEvent", down)
+	p.cmd("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": key, "code": name, "windowsVirtualKeyCode": code})
+}
+
+func TestTextEncoder(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/text-encoder/")
+	const text = `Grüße, 世界! <a href="x">1 & 2</a> 🌍 100%`
+
+	for _, mode := range textencode.Modes() {
+		want, err := textencode.Encode(mode, text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.set("#te-mode", mode)
+		p.fill("#te-input", text)
+		p.click("#te-encode")
+		if got := p.value("#te-output"); got != want {
+			t.Errorf("%s: the browser encodes to %q, the Go engine to %q", mode, got, want)
+		}
+		if message, kind := p.status("#te-status"); message != "Encoded." || kind != "ok" {
+			t.Errorf("%s: status %q (%s)", mode, message, kind)
+		}
+		// And back again, through the swap button.
+		p.click("#te-swap")
+		if got := p.value("#te-input"); got != want {
+			t.Errorf("%s: after swapping, the input is %q", mode, got)
+		}
+		p.click("#te-decode")
+		p.wait("the decoding", `() => document.querySelector('#te-status').textContent !== ''`)
+		if got := p.value("#te-output"); got != text {
+			t.Errorf("%s: decoding gives %q, want the original text", mode, got)
+		}
+	}
+
+	// Named entities come from a data file that is fetched on first use.
+	const entities = "&hearts; &amp; &copy;&nbsp;2026 &#x1F30D; &lt;b&gt; &NotANamedEntity;"
+	want, wantErr := textencode.Decode(textencode.ModeHTML, entities)
+	p.set("#te-mode", textencode.ModeHTML)
+	p.fill("#te-input", entities)
+	p.click("#te-decode")
+	p.wait("the decoding", `() => document.querySelector('#te-status').textContent !== ''`)
+	got := p.value("#te-output")
+	_, kind := p.status("#te-status")
+	if (wantErr != nil) != (kind == "error") || got != want {
+		t.Errorf("entities: the browser gives %q (%s), the Go engine %q (%v)", got, kind, want, wantErr)
+	}
+
+	// Decoding is strict: what is not an encoding is an error, not a guess,
+	// and nothing is left in the output.
+	p.set("#te-mode", textencode.ModeBase64)
+	p.fill("#te-input", "this is not base64!")
+	p.click("#te-decode")
+	if message, kind := p.status("#te-status"); kind != "error" || message == "" || p.value("#te-output") != "" {
+		t.Errorf("bad input: status %q (%s), output %q", message, kind, p.value("#te-output"))
+	}
+	p.click("#te-clear")
+	if message, _ := p.status("#te-status"); message != "" || p.value("#te-input") != "" {
+		t.Errorf("after clearing: status %q, input %q", message, p.value("#te-input"))
+	}
+}
+
+func TestPasswordGenerator(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/password-generator/")
+	meter := func(bits float64) string { return fmt.Sprintf("%.1f bits (%s)", bits, password.Strength(bits)) }
+
+	// A random password: the default length, one character of each kind at
+	// least, and the entropy the Go engine computes for the same rules.
+	first := p.value("#pw-output")
+	options := password.PasswordOptions{Length: password.DefaultLength, Uppercase: true, Lowercase: true, Digits: true, Symbols: true}
+	report, err := password.EstimatePasswordEntropy(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kinds := map[string]bool{}
+	for _, char := range first {
+		switch {
+		case unicode.IsLower(char):
+			kinds["lower"] = true
+		case unicode.IsUpper(char):
+			kinds["upper"] = true
+		case unicode.IsDigit(char):
+			kinds["digit"] = true
+		default:
+			kinds["symbol"] = true
+		}
+	}
+	if len(first) != password.DefaultLength || len(kinds) != 4 {
+		t.Errorf("the first password is %q: %d characters of %d kinds", first, len(first), len(kinds))
+	}
+	if got := p.text("#pw-meter"); got != meter(report.Bits) {
+		t.Errorf("password meter %q, want %q", got, meter(report.Bits))
+	}
+	p.click("#pw-regenerate")
+	if again := p.value("#pw-output"); again == first || len(again) != password.DefaultLength {
+		t.Errorf("regenerating gave %q after %q", again, first)
+	}
+	p.set("#pw-length", "32")
+	p.click("#pw-symbols")
+	p.click("#pw-ambiguous")
+	options = password.PasswordOptions{Length: 32, Uppercase: true, Lowercase: true, Digits: true, ExcludeAmbiguous: true}
+	if report, err = password.EstimatePasswordEntropy(options); err != nil {
+		t.Fatal(err)
+	}
+	long := p.value("#pw-output")
+	if len(long) != 32 || strings.ContainsAny(long, password.AmbiguousChars) || strings.ContainsFunc(long, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+		t.Errorf("32 letters and digits without look-alikes: %q", long)
+	}
+	if got := p.text("#pw-meter"); got != meter(report.Bits) {
+		t.Errorf("password meter %q, want %q", got, meter(report.Bits))
+	}
+
+	// A passphrase: words of the shared list, and the entropy of drawing
+	// them: words × log2(size of the list).
+	words := map[string]bool{}
+	for word := range strings.FieldsSeq(password.WordlistText()) {
+		words[word] = true
+	}
+	if len(words) != 2858 || password.WordCount() != 2858 {
+		t.Fatalf("the word list has %d words", len(words))
+	}
+	perWord := math.Log2(2858)
+	// check sets a checkbox, by clicking it if it is not as wanted.
+	check := func(selector string, want bool) {
+		var checked bool
+		p.run(&checked, `(selector) => document.querySelector(selector).checked`, selector)
+		if checked != want {
+			p.click(selector)
+		}
+	}
+	// phrase returns the words on screen, and how many carry a number.
+	phrase := func() (drawn []string, numbered int) {
+		p.wait("a passphrase", `() => document.getElementById('pw-output').value.includes('-')`)
+		drawn = strings.Split(p.value("#pw-output"), "-")
+		for i, word := range drawn {
+			bare := strings.TrimRight(word, "0123456789")
+			if bare != word {
+				numbered++
+			}
+			if !words[strings.ToLower(bare)] {
+				t.Errorf("%q is not a word of the list", word)
+			}
+			drawn[i] = bare
+		}
+		return drawn, numbered
+	}
+	capitalized := func(drawn []string) int {
+		count := 0
+		for _, word := range drawn {
+			if unicode.IsUpper(rune(word[0])) {
+				count++
+			}
+		}
+		return count
+	}
+
+	p.click("#pw-tab-passphrase-tab")
+	p.wait("a passphrase", `() => document.getElementById('pw-output').value.includes('-')`)
+	if got := p.value("#pp-words"); got != "6" || password.DefaultWords != 6 {
+		t.Errorf("the page starts with %s words, want 6", got)
+	}
+
+	// Words alone: six of them, each worth log2(2858) bits.
+	check("#pp-number", false)
+	check("#pp-capitalize", false)
+	drawn, numbered := phrase()
+	if len(drawn) != 6 || numbered != 0 || capitalized(drawn) != 0 {
+		t.Errorf("six plain words: %q, %d with a number", drawn, numbered)
+	}
+	if got, want := p.text("#pw-meter"), meter(6*perWord); got != want {
+		t.Errorf("passphrase meter %q, want %q", got, want)
+	}
+
+	// A number adds the choice of the number and of the word it follows.
+	// Capital letters are a fixed rule and add nothing.
+	check("#pp-number", true)
+	check("#pp-capitalize", true)
+	drawn, numbered = phrase()
+	if len(drawn) != 6 || numbered != 1 || capitalized(drawn) != 6 {
+		t.Errorf("six capitalized words, one with a number: %q, %d with a number", drawn, numbered)
+	}
+	if got, want := p.text("#pw-meter"), meter(6*perWord+math.Log2(100*6)); got != want {
+		t.Errorf("passphrase meter with a number %q, want %q", got, want)
+	}
+
+	check("#pp-number", false)
+	p.set("#pp-words", "5")
+	drawn, numbered = phrase()
+	if len(drawn) != 5 || numbered != 0 {
+		t.Errorf("five words: %q, %d with a number", drawn, numbered)
+	}
+	if got, want := p.text("#pw-meter"), meter(5*perWord); got != want {
+		t.Errorf("passphrase meter for five words %q, want %q", got, want)
+	}
+	p.set("#pp-words", "12")
+	if drawn, _ = phrase(); len(drawn) != 12 {
+		t.Errorf("twelve words: %q", drawn)
+	}
+	if got, want := p.text("#pw-meter"), meter(12*perWord); got != want {
+		t.Errorf("passphrase meter for twelve words %q, want %q", got, want)
+	}
+
+	// Fewer than five words would be too easy to guess: refused, and
+	// nothing is shown as if it were a passphrase.
+	p.set("#pp-words", "4")
+	if message, kind := p.status("#pw-status"); kind != "error" || !strings.Contains(message, "between 5 and 12 words") {
+		t.Errorf("four words: status %q (%s)", message, kind)
+	}
+	if p.value("#pw-output") != "" || p.text("#pw-meter") != "–" {
+		t.Errorf("four words: output %q, meter %q", p.value("#pw-output"), p.text("#pw-meter"))
+	}
+}
+
+func TestChecksumStreamsLargeFiles(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/checksum-generator/")
+
+	// Larger than two pieces of 8 MiB, and not a multiple of anything.
+	data := noise(20<<20 + 123)
+	file := tempFile(t, "disk image.iso", data)
+	sums := map[string]string{}
+	add := func(name string, sum []byte) { sums[name] = hex.EncodeToString(sum) }
+	sum1, sum256, sum512, sum3 := sha1.Sum(data), sha256.Sum256(data), sha512.Sum512(data), sha3.Sum256(data)
+	add("sha1", sum1[:])
+	add("sha256", sum256[:])
+	add("sha512", sum512[:])
+	add("sha3-256", sum3[:])
+
+	// Only what is asked for is computed: add SHA3-256, leave MD5 out.
+	p.click("#cs-algo-sha3-256")
+	p.click("#cs-algo-md5")
+	p.choose("#cs-drop", file)
+	if message, kind := p.waitStatus("#cs-status"); message != "Done: 20.00 MB hashed." || kind != "ok" {
+		t.Fatalf("status %q (%s)", message, kind)
+	}
+	if got := p.text("#cs-result-title"); got != "Checksums of disk image.iso" {
+		t.Errorf("result title %q", got)
+	}
+	for algorithm, want := range sums {
+		if got := p.text("#cs-digest-" + algorithm); got != want {
+			t.Errorf("%s: the browser computed %s, Go computed %s", algorithm, got, want)
+		}
+	}
+	var rows int
+	p.run(&rows, `() => document.querySelectorAll('#cs-results tr').length`)
+	if rows != len(sums) || p.visible("#cs-progress-row") {
+		t.Errorf("%d result rows, want %d; progress still shown: %v", rows, len(sums), p.visible("#cs-progress-row"))
+	}
+
+	// The file went to the module in pieces, each handed over, not copied.
+	var actions []string
+	total := 0
+	for _, call := range p.wasmCalls() {
+		actions = append(actions, call.Action)
+		if call.Module != "crypto-hash" {
+			t.Errorf("a call went to the module %s", call.Module)
+		}
+		if call.Action == "hashUpdate" {
+			total += call.Bytes
+			if !call.Transferred || call.Bytes > 8<<20 {
+				t.Errorf("a piece of %d bytes; handed over: %v", call.Bytes, call.Transferred)
+			}
+		}
+	}
+	if want := []string{"hashInit", "hashUpdate", "hashUpdate", "hashUpdate", "hashFinal"}; !slices.Equal(actions, want) || total != len(data) {
+		t.Errorf("the module was called with %v (%d bytes), want %v (%d bytes)", actions, total, want, len(data))
+	}
+
+	// Comparing with a checksum from elsewhere forgives case and spaces.
+	p.fill("#cs-expected", "  "+strings.ToUpper(sums["sha256"])+" ")
+	if message, kind := p.status("#cs-verify"); message != "Match: this is the SHA-256 checksum." || kind != "ok" {
+		t.Errorf("verifying the right checksum: %q (%s)", message, kind)
+	}
+	p.fill("#cs-expected", strings.Repeat("0", 64))
+	if message, kind := p.status("#cs-verify"); !strings.HasPrefix(message, "No match") || kind != "warn" {
+		t.Errorf("verifying a wrong checksum: %q (%s)", message, kind)
+	}
+
+	// Text is hashed the same way; the comparison follows the new result.
+	text := "The quick brown fox jumps over the lazy dog"
+	p.click("#cs-tab-text-tab")
+	p.fill("#cs-text", text)
+	p.click("#cs-algo-md5")
+	p.click("#cs-hash-text")
+	if message, kind := p.waitStatus("#cs-status"); message != "Done: 43 B hashed." || kind != "ok" {
+		t.Fatalf("status %q (%s)", message, kind)
+	}
+	md5sum, shasum := md5.Sum([]byte(text)), sha256.Sum256([]byte(text))
+	if got := p.text("#cs-digest-md5"); got != hex.EncodeToString(md5sum[:]) {
+		t.Errorf("md5 of the text: %s", got)
+	}
+	if got := p.text("#cs-digest-sha256"); got != hex.EncodeToString(shasum[:]) {
+		t.Errorf("sha256 of the text: %s", got)
+	}
+	if got := p.text("#cs-result-title"); got != "Checksums of the text" {
+		t.Errorf("result title %q", got)
+	}
+
+	// With nothing selected there is nothing to compute.
+	for _, algorithm := range []string{"md5", "sha1", "sha256", "sha512", "sha3-256"} {
+		p.click("#cs-algo-" + algorithm)
+	}
+	p.click("#cs-hash-text")
+	if message, kind := p.status("#cs-status"); message != "Choose at least one algorithm." || kind != "error" {
+		t.Errorf("no algorithm: %q (%s)", message, kind)
+	}
+}
+
+func TestChecksumCanBeCancelled(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/checksum-generator/")
+	p.choose("#cs-drop", tempFile(t, "large.bin", make([]byte, 128<<20)))
+	p.wait("the progress bar", `() => !document.getElementById('cs-progress-row').hidden`)
+	p.click("#cs-cancel")
+	if message, kind := p.waitStatus("#cs-status"); message != "Cancelled." || kind == "error" || kind == "ok" {
+		t.Fatalf("status %q (%s)", message, kind)
+	}
+	if p.visible("#cs-result-panel") || p.visible("#cs-progress-row") {
+		t.Error("a cancelled run left results or its progress bar on screen")
+	}
+	p.settle()
+	var actions []string
+	for _, call := range p.wasmCalls() {
+		actions = append(actions, call.Action)
+	}
+	if slices.Contains(actions, "hashFinal") || !slices.Contains(actions, "hashAbort") {
+		t.Errorf("the module was called with %v; a cancelled run must be abandoned, not finished", actions)
+	}
+
+	// The module is still there for the next run.
+	p.click("#cs-tab-text-tab")
+	p.fill("#cs-text", "abc")
+	p.click("#cs-hash-text")
+	if message, kind := p.waitStatus("#cs-status"); message != "Done: 3 B hashed." || kind != "ok" {
+		t.Fatalf("after cancelling: status %q (%s)", message, kind)
+	}
+	if got := p.text("#cs-digest-sha256"); got != "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" {
+		t.Errorf("sha256 of abc: %s", got)
+	}
+}
+
+// legacyFixture is one payload written by the first release.
+type legacyFixture struct {
+	File            string `json:"file"`
+	Password        string `json:"password"`
+	PlaintextBase64 string `json:"plaintextBase64"`
+	Filename        string `json:"filename"`
+}
+
+func TestEncryption(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/encryption-decryption/")
+	const secret = "Meet me at the old bridge at noon. Ünïcödé, 日本語, 🌉"
+	const passphrase = "correct horse battery staple"
+
+	var attributes struct {
+		Type         string `json:"type"`
+		Autocomplete string `json:"autocomplete"`
+		Accept       string `json:"accept"`
+	}
+	p.run(&attributes, `() => ({
+		type: document.getElementById('enc-password').type,
+		autocomplete: document.getElementById('enc-password').autocomplete,
+		accept: document.getElementById('enc-open-input').accept,
+	})`)
+	if attributes.Type != "password" || attributes.Autocomplete != "new-password" || attributes.Accept != ".lue,.enc,.txt" {
+		t.Errorf("the form: %+v", attributes)
+	}
+
+	// Without a password nothing happens.
+	p.fill("#enc-text", secret)
+	p.click("#enc-text-encrypt")
+	if message, kind := p.status("#enc-status"); message != "Enter a password first." || kind != "error" {
+		t.Errorf("no password: %q (%s)", message, kind)
+	}
+
+	// The browser encrypts; the Go engine reads it. While the key is being
+	// derived, nothing else can be started.
+	p.fill("#enc-password", passphrase)
+	p.click("#enc-text-encrypt")
+	var busy bool
+	p.run(&busy, `() => ['enc-text-encrypt', 'enc-text-decrypt'].every((id) => document.getElementById(id).disabled)
+		&& ['enc-file-drop', 'enc-open-drop'].every((id) => document.getElementById(id).getAttribute('aria-disabled') === 'true')`)
+	if !busy {
+		t.Error("the controls stay enabled while the key is derived")
+	}
+	if message, kind := p.waitStatus("#enc-status"); kind != "ok" {
+		t.Fatalf("encrypting: %q (%s)", message, kind)
+	}
+	p.run(&busy, `() => document.getElementById('enc-text-encrypt').disabled || document.getElementById('enc-file-drop').hasAttribute('aria-disabled')`)
+	if busy {
+		t.Error("the controls stay disabled after the work is done")
+	}
+	sealed := p.value("#enc-result")
+	if opened, err := envelope.DecryptText(sealed, passphrase); err != nil || opened != secret {
+		t.Errorf("the Go engine reads %q, %v from what the browser wrote", opened, err)
+	}
+	raw, err := base64.StdEncoding.DecodeString(sealed)
+	if err != nil || len(raw) < envelope.HeaderSize || string(raw[:4]) != envelope.Magic {
+		t.Fatalf("the result is not an envelope: %v", err)
+	}
+	if iterations := binary.BigEndian.Uint32(raw[6:10]); iterations != 600_000 {
+		t.Errorf("the key was stretched %d times, want 600000", iterations)
+	}
+	if calls := p.wasmCalls(); len(calls) != 0 {
+		t.Errorf("the browser's own cryptography was passed over for the module: %v", calls)
+	}
+
+	// The Go engine encrypts; the browser reads it.
+	const reply = "Written by the Go engine: grüße, 世界 🌍"
+	fromGo, err := envelope.EncryptText(reply, passphrase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.fill("#enc-text", fromGo)
+	p.click("#enc-text-decrypt")
+	if message, kind := p.waitStatus("#enc-status"); message != "Decrypted." || kind != "ok" {
+		t.Fatalf("decrypting: %q (%s)", message, kind)
+	}
+	if got := p.value("#enc-result"); got != reply {
+		t.Errorf("the browser reads %q from what the Go engine wrote", got)
+	}
+
+	// The wrong password is an error, and the previous result is not left
+	// standing next to it.
+	p.fill("#enc-password", "not the password")
+	p.click("#enc-text-decrypt")
+	if message, kind := p.waitStatus("#enc-status"); kind != "error" || !strings.Contains(message, "wrong password") {
+		t.Errorf("wrong password: %q (%s)", message, kind)
+	}
+	if got := p.value("#enc-result"); got != "" {
+		t.Errorf("after a failed decryption the result still shows %q", got)
+	}
+	p.fill("#enc-text", "this was never encrypted")
+	p.click("#enc-text-decrypt")
+	if message, kind := p.waitStatus("#enc-status"); kind != "error" {
+		t.Errorf("text that is no envelope: %q (%s)", message, kind)
+	}
+
+	// What the first release wrote is still readable. It goes through the
+	// Go module: browsers cannot do all of it (AES-192, for one).
+	legacyDir := repoFile("pkg", "tools", "envelope", "testdata", "legacy_v1")
+	var fixtures []legacyFixture
+	if err := json.Unmarshal(readFile(t, filepath.Join(legacyDir, "fixtures.json")), &fixtures); err != nil {
+		t.Fatal(err)
+	}
+	if len(fixtures) < 4 {
+		t.Fatalf("only %d fixtures of the first release", len(fixtures))
+	}
+	for _, fixture := range fixtures {
+		payload := strings.TrimSpace(string(readFile(t, filepath.Join(legacyDir, fixture.File))))
+		want, err := base64.StdEncoding.DecodeString(fixture.PlaintextBase64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.wasmCalls()
+		p.fill("#enc-password", fixture.Password)
+		p.fill("#enc-text", payload)
+		if fixture.Filename == "" {
+			p.click("#enc-text-decrypt")
+			if message, kind := p.waitStatus("#enc-status"); kind != "ok" || !strings.Contains(message, "earlier version") {
+				t.Errorf("%s: %q (%s)", fixture.File, message, kind)
+			}
+			if got := p.value("#enc-result"); got != string(want) {
+				t.Errorf("%s: decrypted to %q, want %q", fixture.File, got, want)
+			}
+		} else {
+			// The payload holds a file: it is saved under its own name.
+			name, data := p.download(func() { p.click("#enc-text-decrypt") })
+			if name != fixture.Filename || !bytes.Equal(data, want) {
+				t.Errorf("%s: saved %d bytes as %q, want %d bytes as %q", fixture.File, len(data), name, len(want), fixture.Filename)
+			}
+			p.waitStatus("#enc-status")
+		}
+		if calls := p.wasmCalls(); len(calls) != 1 || calls[0].Action != "decryptLegacy" || !calls[0].Transferred {
+			t.Errorf("%s: the module was called with %+v, want one decryptLegacy", fixture.File, calls)
+		}
+	}
+
+	// Files. Encrypting saves name.lue; opening that gives the name back.
+	original := noise(1<<20 + 17)
+	p.fill("#enc-password", passphrase)
+	p.click("#enc-tab-file-tab")
+	name, sealedFile := p.download(func() { p.choose("#enc-file-drop", tempFile(t, "report.pdf", original)) })
+	if message, kind := p.waitStatus("#enc-status"); kind != "ok" || !strings.Contains(message, "report.pdf.lue") {
+		t.Errorf("encrypting a file: %q (%s)", message, kind)
+	}
+	if opened, err := envelope.Decrypt(sealedFile, passphrase); name != "report.pdf.lue" || err != nil || !bytes.Equal(opened, original) {
+		t.Errorf("the browser saved %q, which the Go engine opens with %v", name, err)
+	}
+	p.click("#enc-tab-open-tab")
+	name, opened := p.download(func() { p.choose("#enc-open-drop", tempFile(t, "report.pdf.lue", sealedFile)) })
+	if name != "report.pdf" || !bytes.Equal(opened, original) {
+		t.Errorf("opening report.pdf.lue saved %d bytes as %q", len(opened), name)
+	}
+	p.waitStatus("#enc-status")
+
+	// A file from the Go engine, and an envelope kept as text in a file.
+	fromGoFile, err := envelope.Encrypt(original[:4096], passphrase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name, opened = p.download(func() { p.choose("#enc-open-drop", tempFile(t, "backup.bin", fromGoFile)) })
+	if name != "decrypted-backup.bin" || !bytes.Equal(opened, original[:4096]) {
+		t.Errorf("opening a file of the Go engine saved %d bytes as %q", len(opened), name)
+	}
+	p.waitStatus("#enc-status")
+	name, opened = p.download(func() { p.choose("#enc-open-drop", tempFile(t, "message.txt", []byte(sealed+"\n"))) })
+	if name != "decrypted-message.txt" || string(opened) != secret {
+		t.Errorf("opening an envelope saved as text gave %q as %q", opened, name)
+	}
+	p.waitStatus("#enc-status")
+
+	// A file of the first release, under the name it had then.
+	for _, fixture := range fixtures {
+		if fixture.Filename == "" {
+			continue
+		}
+		want, _ := base64.StdEncoding.DecodeString(fixture.PlaintextBase64)
+		p.fill("#enc-password", fixture.Password)
+		name, opened = p.download(func() { p.choose("#enc-open-drop", filepath.Join(legacyDir, fixture.File)) })
+		if message, kind := p.waitStatus("#enc-status"); kind != "ok" || !strings.Contains(message, "earlier version") {
+			t.Errorf("%s as a file: %q (%s)", fixture.File, message, kind)
+		}
+		if name != fixture.Filename || !bytes.Equal(opened, want) {
+			t.Errorf("%s as a file: saved %d bytes as %q", fixture.File, len(opened), name)
+		}
+	}
+
+	// Anything else is refused in plain words.
+	p.choose("#enc-open-drop", tempFile(t, "holiday.jpg", noise(2048)))
+	if message, kind := p.waitStatus("#enc-status"); kind != "error" || !strings.Contains(message, "not encrypted with LibreUtils") {
+		t.Errorf("a file that is no envelope: %q (%s)", message, kind)
+	}
+}
+
+// card is one result of the metadata scrubber as the page shows it.
+type card struct {
+	Name     string   `json:"name"`
+	State    string   `json:"state"`
+	Class    string   `json:"class"`
+	Headline string   `json:"headline"`
+	Items    []string `json:"items"`
+	Button   string   `json:"button"`
+}
+
+func TestMetadataScrubber(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/metadata-scrubber/")
+	golden := repoFile("pkg", "tools", "metadatascrubber", "testdata", "golden")
+	cards := func() map[string]card {
+		var list []card
+		p.run(&list, `() => Array.from(document.querySelectorAll('#ms-results .result-card'), (card) => ({
+			name: card.querySelector('.result-name').textContent,
+			state: card.dataset.state,
+			class: card.querySelector('.status').className,
+			headline: card.querySelector('.status').textContent,
+			items: Array.from(card.querySelectorAll('li'), (item) => item.textContent),
+			button: card.querySelector('button')?.textContent ?? '',
+		}))`)
+		byName := map[string]card{}
+		for _, c := range list {
+			byName[c.Name] = c
+		}
+		return byName
+	}
+
+	// Three files at once, one for each thing the tool can say.
+	p.choose("#ms-drop",
+		filepath.Join(golden, "photo-camera.jpg"), filepath.Join(golden, "photo-clean.jpg"), filepath.Join(golden, "scan-edited-twice.pdf"))
+	message, kind := p.waitStatus("#ms-status")
+	if message != "Done: 1 file cleaned, 1 file had nothing to remove, 1 file only partly cleaned." {
+		t.Errorf("summary %q", message)
+	}
+	// Trouble with any file is never reported in green.
+	if kind != "warn" {
+		t.Errorf("the summary is shown as %q, want a warning", kind)
+	}
+	shown := cards()
+	if len(shown) != 3 {
+		t.Fatalf("%d result cards, want 3: %v", len(shown), slices.Collect(maps.Keys(shown)))
+	}
+
+	cleaned := shown["photo-camera.jpg"]
+	if cleaned.State != "cleaned" || cleaned.Class != "status status-ok" || cleaned.Headline != "Cleaned: 4 items removed." {
+		t.Errorf("a photo with metadata: %+v", cleaned)
+	}
+	for _, item := range []string{"APP1 (EXIF)", "COM (Comment)", "EXIF Orientation", "ICC colour profile"} {
+		if !slices.Contains(cleaned.Items, item) {
+			t.Errorf("the card of the photo does not list %q: %v", item, cleaned.Items)
+		}
+	}
+	clean := shown["photo-clean.jpg"]
+	if clean.State != "clean" || clean.Class != "status status-ok" || !strings.HasPrefix(clean.Headline, "Nothing to remove") || clean.Button != "Download a copy" {
+		t.Errorf("a photo without metadata: %+v", clean)
+	}
+	// A file that could not be fully cleaned says so, lists what is left,
+	// and is not shown in green anywhere.
+	partial := shown["scan-edited-twice.pdf"]
+	if partial.State != "partial" || partial.Class != "status status-warn" || !strings.HasPrefix(partial.Headline, "Partially cleaned: 11 items removed, but") {
+		t.Errorf("a PDF with earlier versions inside: %+v", partial)
+	}
+	if !slices.ContainsFunc(partial.Items, func(item string) bool { return strings.Contains(item, "saved 2 times incrementally") }) {
+		t.Errorf("the card of the PDF does not say what is left: %v", partial.Items)
+	}
+	var green int
+	p.run(&green, `() => Array.from(document.querySelectorAll('.result-card[data-state="partial"] .status-ok')).length`)
+	if green != 0 {
+		t.Error("a partly cleaned file is shown in green")
+	}
+
+	// What is saved is byte for byte what the Go engine produces natively.
+	for name, scrubbed := range map[string]string{
+		"photo-camera.jpg": "photo-camera.scrubbed.jpg", "photo-clean.jpg": "photo-clean.scrubbed.jpg", "scan-edited-twice.pdf": "scan-edited-twice.scrubbed.pdf",
+	} {
+		button := p.find(`(name) => Array.from(document.querySelectorAll('.result-card'))
+			.find((card) => card.querySelector('.result-name').textContent === name)?.querySelector('button')`, name)
+		saved, data := p.download(func() { p.click(button) })
+		if want := readFile(t, filepath.Join(golden, scrubbed)); saved != "scrubbed-"+name || !bytes.Equal(data, want) {
+			t.Errorf("%s: saved %d bytes as %q, want the %d bytes of %s", name, len(data), saved, len(want), scrubbed)
+		}
+	}
+	calls := p.wasmCalls()
+	if len(calls) != 3 || slices.ContainsFunc(calls, func(call wasmCall) bool {
+		return call.Module != "metadata-scrubber" || call.Action != "scrub" || !call.Transferred
+	}) {
+		t.Errorf("the module was called with %+v, want three scrubs with their buffers handed over", calls)
+	}
+
+	// A file the tool cannot read is an error, in red, and not a crash.
+	p.choose("#ms-drop", tempFile(t, "notes.txt", []byte("plain text has no metadata to speak of")))
+	if message, kind := p.waitStatus("#ms-status"); message != "Done: 1 file could not be processed." || kind != "error" {
+		t.Errorf("an unsupported file: %q (%s)", message, kind)
+	}
+	if failed := cards()["notes.txt"]; failed.State != "error" || failed.Class != "status status-error" || !strings.Contains(failed.Headline, "Not cleaned.") || failed.Button != "" {
+		t.Errorf("an unsupported file: %+v", failed)
+	}
+
+	p.click("#ms-clear")
+	if left := cards(); len(left) != 0 || p.visible("#ms-clear") {
+		t.Errorf("after clearing, %d cards are left", len(left))
+	}
+}
+
+// Files can also be dropped on a dropzone, or chosen from the keyboard.
+func TestDropzone(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/metadata-scrubber/")
+	photo := repoFile("pkg", "tools", "metadatascrubber", "testdata", "golden", "photo-camera.jpg")
+
+	var drag struct {
+		Highlight []bool `json:"highlight"`
+		Allowed   bool   `json:"allowed"`
+	}
+	p.run(&drag, `(encoded) => {
+		const zone = document.getElementById('ms-drop');
+		const child = zone.firstElementChild;
+		const transfer = new DataTransfer();
+		transfer.items.add(new File([Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0))], 'dropped.jpg', { type: 'image/jpeg' }));
+		const fire = (type, target) => target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: transfer }));
+		const lit = () => zone.classList.contains('dragover');
+		const highlight = [];
+		fire('dragenter', zone); highlight.push(lit());
+		// Moving on to a child of the zone leaves the zone and enters the
+		// child: the highlight must not flicker off.
+		fire('dragenter', child); fire('dragleave', zone); highlight.push(lit());
+		const allowed = !fire('dragover', child);
+		fire('dragleave', child); highlight.push(lit());
+		fire('dragenter', zone); fire('drop', zone); highlight.push(lit());
+		return { highlight, allowed };
+	}`, base64.StdEncoding.EncodeToString(readFile(t, photo)))
+	if !slices.Equal(drag.Highlight, []bool{true, true, false, false}) || !drag.Allowed {
+		t.Errorf("dragging over the zone: highlighted %v (want on, on, off, off); dropping allowed: %v", drag.Highlight, drag.Allowed)
+	}
+	if message, kind := p.waitStatus("#ms-status"); message != "Done: 1 file cleaned." || kind != "ok" {
+		t.Errorf("after dropping a file: %q (%s)", message, kind)
+	}
+
+	// The zone is a button for the keyboard: Enter and Space open the file
+	// chooser, once each.
+	for _, key := range []string{"Enter", " "} {
+		p.run(nil, `() => document.getElementById('ms-drop').focus()`)
+		for len(p.choosers) > 0 {
+			<-p.choosers
+		}
+		p.press(key)
+		p.wait("the file chooser", `() => true`)
+		select {
+		case node := <-p.choosers:
+			p.cmd("DOM.setFileInputFiles", map[string]any{"files": []string{mustAbs(t, photo)}, "backendNodeId": node})
+		default:
+			// The chooser is reported a moment after the key.
+			p.settle()
+			select {
+			case node := <-p.choosers:
+				p.cmd("DOM.setFileInputFiles", map[string]any{"files": []string{mustAbs(t, photo)}, "backendNodeId": node})
+			default:
+				t.Fatalf("pressing %q on the dropzone did not open a file chooser", key)
+			}
+		}
+		p.waitStatus("#ms-status")
+		if len(p.choosers) != 0 {
+			t.Errorf("pressing %q opened more than one file chooser", key)
+		}
+	}
+	var results int
+	p.run(&results, `() => document.querySelectorAll('.result-card[data-state="cleaned"]').length`)
+	if results != 3 {
+		t.Errorf("%d files were cleaned, want 3: one dropped, two chosen from the keyboard", results)
+	}
+
+	// Choosing the same file twice in a row works: the input is reset.
+	p.choose("#ms-drop", photo)
+	p.waitStatus("#ms-status")
+	p.choose("#ms-drop", photo)
+	p.waitStatus("#ms-status")
+	p.run(&results, `() => document.querySelectorAll('.result-card[data-state="cleaned"]').length`)
+	if results != 5 {
+		t.Errorf("%d files were cleaned, want 5", results)
+	}
+}
+
+func mustAbs(t *testing.T, path string) string {
+	t.Helper()
+	full, err := filepath.Abs(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return full
+}
+
+// Tabs follow the pattern assistive technology expects: arrow keys move
+// between them, and each panel is named by its tab.
+func TestTabs(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/encryption-decryption/")
+	type state struct {
+		Selected []string `json:"selected"`
+		Shown    []string `json:"shown"`
+		Focus    string   `json:"focus"`
+		Stops    []string `json:"stops"`
+		Named    bool     `json:"named"`
+	}
+	look := func() state {
+		var s state
+		p.run(&s, `() => {
+			const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+			const panels = Array.from(document.querySelectorAll('[role="tabpanel"]'));
+			return {
+				selected: tabs.filter((tab) => tab.getAttribute('aria-selected') === 'true').map((tab) => tab.id),
+				shown: panels.filter((panel) => !panel.hidden).map((panel) => panel.id),
+				focus: document.activeElement?.id ?? '',
+				stops: tabs.filter((tab) => tab.tabIndex === 0).map((tab) => tab.id),
+				named: panels.every((panel) => document.getElementById(panel.getAttribute('aria-labelledby'))?.getAttribute('aria-controls') === panel.id),
+			};
+		}`)
+		return s
+	}
+	expect := func(when, tab string, focused bool) {
+		t.Helper()
+		s := look()
+		panel := strings.TrimSuffix(tab, "-tab")
+		if !slices.Equal(s.Selected, []string{tab}) || !slices.Equal(s.Shown, []string{panel}) || !slices.Equal(s.Stops, []string{tab}) || !s.Named {
+			t.Errorf("%s: selected %v, shown %v, in the tab order %v, panels named by their tabs: %v", when, s.Selected, s.Shown, s.Stops, s.Named)
+		}
+		if focused && s.Focus != tab {
+			t.Errorf("%s: the focus is on %q, want %q", when, s.Focus, tab)
+		}
+	}
+
+	expect("at first", "enc-tab-text-tab", false)
+	p.click("#enc-tab-file-tab")
+	expect("after a click", "enc-tab-file-tab", false)
+	p.run(nil, `() => document.getElementById('enc-tab-file-tab').focus()`)
+	p.press("ArrowRight")
+	expect("after the right arrow", "enc-tab-open-tab", true)
+	p.press("ArrowRight")
+	expect("after the right arrow on the last tab", "enc-tab-text-tab", true)
+	p.press("ArrowLeft")
+	expect("after the left arrow on the first tab", "enc-tab-open-tab", true)
+	p.press("Home")
+	expect("after Home", "enc-tab-text-tab", true)
+	p.press("End")
+	expect("after End", "enc-tab-open-tab", true)
+}
+
+func TestArchiveManager(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/archive-manager/")
+	files := map[string][]byte{
+		"notes.txt": []byte("remember the milk\n"),
+		"data.bin":  noise(64 << 10),
+		"photo.jpg": readFile(t, repoFile("pkg", "tools", "metadatascrubber", "testdata", "golden", "photo-clean.jpg")),
+	}
+	names := slices.Sorted(maps.Keys(files))
+	var paths []string
+	dir := t.TempDir()
+	for _, name := range names {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, files[name], 0o644); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, path)
+	}
+	same := func(what string, got map[string][]byte) {
+		t.Helper()
+		if !slices.Equal(slices.Sorted(maps.Keys(got)), names) {
+			t.Errorf("%s holds %v, want %v", what, slices.Sorted(maps.Keys(got)), names)
+		}
+		for name, data := range got {
+			if !bytes.Equal(data, files[name]) {
+				t.Errorf("%s: %s has %d bytes that differ from the original %d", what, name, len(data), len(files[name]))
+			}
+		}
+	}
+	rows := func(body string) []string {
+		var cells []string
+		p.run(&cells, `(body) => Array.from(document.querySelectorAll(body + ' tr'), (row) => row.cells[0].textContent)`, body)
+		return cells
+	}
+
+	// Create: pack three files, read the result with Go's own readers.
+	p.click("#am-tab-create-tab")
+	p.choose("#am-add-drop", paths...)
+	if got := p.text("#am-queue-summary"); !strings.HasPrefix(got, "3 files, ") {
+		t.Errorf("the queue says %q", got)
+	}
+	p.fill("#am-name", "backup")
+	p.set("#am-format", "zip")
+	name, zipped := p.download(func() { p.click("#am-create") })
+	if message, kind := p.waitStatus("#am-status"); kind != "ok" || !strings.HasPrefix(message, "Created backup.zip") {
+		t.Errorf("creating a ZIP: %q (%s)", message, kind)
+	}
+	reader, err := zip.NewReader(bytes.NewReader(zipped), int64(len(zipped)))
+	if name != "backup.zip" || err != nil {
+		t.Fatalf("the browser saved %q, which Go reads with %v", name, err)
+	}
+	unzipped := map[string][]byte{}
+	for _, entry := range reader.File {
+		content, err := entry.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if unzipped[entry.Name], err = io.ReadAll(content); err != nil {
+			t.Fatal(err)
+		}
+	}
+	same("backup.zip", unzipped)
+
+	p.set("#am-format", "tar.gz")
+	name, tarball := p.download(func() { p.click("#am-create") })
+	p.waitStatus("#am-status")
+	inflated, err := gzip.NewReader(bytes.NewReader(tarball))
+	if name != "backup.tar.gz" || err != nil {
+		t.Fatalf("the browser saved %q, which Go reads with %v", name, err)
+	}
+	same("backup.tar.gz", untar(t, inflated))
+
+	// A gzip file holds one file; asking for three is refused in words.
+	p.set("#am-format", "gz")
+	p.click("#am-create")
+	if message, kind := p.status("#am-status"); kind != "error" || !strings.Contains(message, "exactly one file") {
+		t.Errorf("three files as GZ: %q (%s)", message, kind)
+	}
+	if calls := p.wasmCalls(); len(calls) != 2 || slices.ContainsFunc(calls, func(call wasmCall) bool { return call.Action != "create" || !call.Transferred }) {
+		t.Errorf("the module was called with %+v, want two creates with their buffers handed over", calls)
+	}
+
+	// Open: list what the browser itself packed, then unpack it.
+	p.click("#am-tab-open-tab")
+	p.choose("#am-drop", tempFile(t, "backup.zip", zipped))
+	if message, kind := p.waitStatus("#am-status"); message != "Read backup.zip." || kind != "ok" {
+		t.Fatalf("reading the ZIP: %q (%s)", message, kind)
+	}
+	if got := p.text("#am-title"); got != "backup.zip" {
+		t.Errorf("listing title %q", got)
+	}
+	if got := p.text("#am-summary"); !strings.HasPrefix(got, "ZIP archive · 3 files · ") {
+		t.Errorf("listing summary %q", got)
+	}
+	if got := rows("#am-entries"); !slices.Equal(slices.Sorted(slices.Values(got)), names) {
+		t.Errorf("the listing shows %v, want %v", got, names)
+	}
+	p.click("#am-extract")
+	if message, kind := p.waitStatus("#am-status"); message != "Extracted 3 files." || kind != "ok" {
+		t.Fatalf("extracting the ZIP: %q (%s)", message, kind)
+	}
+	extracted := map[string][]byte{}
+	for _, name := range names {
+		button := p.find(`(name) => Array.from(document.querySelectorAll('#am-files tr'))
+			.find((row) => row.cells[0].textContent === name)?.querySelector('button')`, name)
+		saved, data := p.download(func() { p.click(button) })
+		extracted[saved] = data
+	}
+	same("what was extracted", extracted)
+
+	// A second archive: nothing of the first one stays on screen. This one
+	// is a bzip2 tarball with a link in it, which is left out and named.
+	fixture := repoFile("pkg", "tools", "archive", "testdata", "sample.tar.bz2")
+	inside := untar(t, bzip2.NewReader(bytes.NewReader(readFile(t, fixture))))
+	p.choose("#am-drop", fixture)
+	message, kind := p.waitStatus("#am-status")
+	if message != "Read sample.tar.bz2." || kind != "warn" {
+		t.Fatalf("reading the tarball: %q (%s)", message, kind)
+	}
+	if p.visible("#am-extracted") || len(rows("#am-files")) != 0 {
+		t.Error("the files of the previous archive are still shown")
+	}
+	if got := p.text("#am-summary"); !strings.HasPrefix(got, "TAR.BZ2 archive · 2 files and 1 folder · ") {
+		t.Errorf("listing summary %q", got)
+	}
+	if got := p.text("#am-notices"); !strings.Contains(got, "1 entry was left out") || !strings.Contains(got, "link") {
+		t.Errorf("the notices say %q", got)
+	}
+	p.click("#am-extract")
+	if message, kind := p.waitStatus("#am-status"); !strings.HasPrefix(message, "Extracted 2 files") || kind != "warn" {
+		t.Fatalf("extracting the tarball: %q (%s)", message, kind)
+	}
+	button := p.find(`() => Array.from(document.querySelectorAll('#am-files tr'))
+		.find((row) => row.cells[0].textContent === 'docs/readme.txt')?.querySelector('button')`)
+	saved, data := p.download(func() { p.click(button) })
+	if saved != "readme.txt" || !bytes.Equal(data, inside["docs/readme.txt"]) {
+		t.Errorf("saved %q as %q, want %q as readme.txt", data, saved, inside["docs/readme.txt"])
+	}
+	for _, call := range p.wasmCalls() {
+		if call.Module != "archive-manager" || !call.Transferred {
+			t.Errorf("call %+v: the archive must be handed over to the module, not copied", call)
+		}
+	}
+
+	// What is not an archive is refused, and nothing stale stays behind.
+	p.choose("#am-drop", tempFile(t, "notes.txt", []byte("just text")))
+	if message, kind := p.waitStatus("#am-status"); kind != "error" || message == "" {
+		t.Errorf("a file that is no archive: %q (%s)", message, kind)
+	}
+	if p.visible("#am-listing") || p.visible("#am-extracted") {
+		t.Error("the previous archive is still shown after a failed read")
+	}
+}
+
+// untar reads every regular file of a tarball.
+func untar(t *testing.T, from io.Reader) map[string][]byte {
+	t.Helper()
+	files := map[string][]byte{}
+	reader := tar.NewReader(from)
+	for {
+		header, err := reader.Next()
+		if err == io.EOF {
+			return files
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if header.Typeflag != tar.TypeReg {
+			continue
+		}
+		if files[header.Name], err = io.ReadAll(reader); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestImageCompressor(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/image-compressor/")
+
+	// A picture with detail in it, and with a transparent corner.
+	picture := image.NewNRGBA(image.Rect(0, 0, 400, 300))
+	for y := range 300 {
+		for x := range 400 {
+			alpha := uint8(255)
+			if x < 80 && y < 60 {
+				alpha = 0
+			}
+			picture.SetNRGBA(x, y, color.NRGBA{R: uint8(x * 255 / 400), G: uint8(y * 255 / 300), B: uint8((x ^ y) & 0xff), A: alpha})
+		}
+	}
+	var encoded bytes.Buffer
+	if err := png.Encode(&encoded, picture); err != nil {
+		t.Fatal(err)
+	}
+	p.choose("#ic-drop", tempFile(t, "holiday snap.png", encoded.Bytes()))
+	if message, kind := p.waitStatus("#ic-status"); kind == "error" || !strings.Contains(message, "400×300 pixels.") {
+		t.Fatalf("compressing: %q (%s)", message, kind)
+	}
+	if !p.visible("#ic-preview") {
+		t.Error("no preview is shown")
+	}
+
+	// JPEG is the default. It has no transparency: what was transparent
+	// becomes white, not black.
+	name, data := p.download(func() { p.click("#ic-download") })
+	decoded, err := jpeg.Decode(bytes.NewReader(data))
+	if name != "holiday snap-compressed.jpg" || err != nil {
+		t.Fatalf("saved %q, which decodes with %v", name, err)
+	}
+	if size := decoded.Bounds().Size(); size != image.Pt(400, 300) {
+		t.Errorf("the JPEG is %v", size)
+	}
+	if r, g, b, _ := decoded.At(20, 20).RGBA(); r>>8 < 240 || g>>8 < 240 || b>>8 < 240 {
+		t.Errorf("the transparent corner became rgb(%d, %d, %d), want white", r>>8, g>>8, b>>8)
+	}
+	var disabled bool
+	p.run(&disabled, `() => document.getElementById('ic-quality').disabled`)
+	if disabled {
+		t.Error("the quality cannot be set for JPEG")
+	}
+
+	// A bound resizes, to exactly the size the Go engine would choose, and
+	// the picture is compressed again on its own.
+	p.set("#ic-max-width", "150")
+	width, height := imagecompress.FitDimensions(400, 300, 150, 0)
+	if message, kind := p.waitStatus("#ic-status"); kind == "error" || !strings.Contains(message, fmt.Sprintf("400×300 → %d×%d pixels.", width, height)) {
+		t.Fatalf("resizing: %q (%s)", message, kind)
+	}
+	_, data = p.download(func() { p.click("#ic-download") })
+	if config, err := jpeg.DecodeConfig(bytes.NewReader(data)); err != nil || config.Width != width || config.Height != height {
+		t.Errorf("the resized JPEG is %d×%d (%v), want %d×%d", config.Width, config.Height, err, width, height)
+	}
+
+	// PNG is lossless: the quality means nothing and is switched off; the
+	// transparent corner stays transparent.
+	p.set("#ic-format", "png")
+	if message, kind := p.waitStatus("#ic-status"); kind == "error" {
+		t.Fatalf("as PNG: %q (%s)", message, kind)
+	}
+	p.run(&disabled, `() => document.getElementById('ic-quality').disabled`)
+	if !disabled {
+		t.Error("the quality can be set for PNG, where it means nothing")
+	}
+	name, data = p.download(func() { p.click("#ic-download") })
+	lossless, err := png.Decode(bytes.NewReader(data))
+	if name != "holiday snap-compressed.png" || err != nil {
+		t.Fatalf("saved %q, which decodes with %v", name, err)
+	}
+	if _, _, _, alpha := lossless.At(5, 5).RGBA(); lossless.Bounds().Size() != image.Pt(width, height) || alpha != 0 {
+		t.Errorf("the PNG is %v with alpha %d in the corner", lossless.Bounds().Size(), alpha)
+	}
+
+	p.set("#ic-format", "webp")
+	if message, kind := p.waitStatus("#ic-status"); kind == "error" {
+		t.Fatalf("as WebP: %q (%s)", message, kind)
+	}
+	name, data = p.download(func() { p.click("#ic-download") })
+	if name != "holiday snap-compressed.webp" || len(data) < 12 || string(data[:4]) != "RIFF" || string(data[8:12]) != "WEBP" {
+		t.Errorf("saved %d bytes as %q, want a WebP file", len(data), name)
+	}
+
+	// What is not a picture is refused, and the old result goes away.
+	p.choose("#ic-drop", tempFile(t, "notes.txt", []byte("not a picture")))
+	if message, kind := p.waitStatus("#ic-status"); kind != "error" || message == "" {
+		t.Errorf("a file that is no picture: %q (%s)", message, kind)
+	}
+	if p.visible("#ic-result") {
+		t.Error("the previous result is still shown after a failure")
+	}
+}
+
+// A module that hangs, or whose work is cancelled, is thrown away with its
+// worker; the next call gets a fresh one. Errors of the module itself are
+// ordinary errors and leave it running.
+func TestModulesRecover(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/checksum-generator/")
+	var got struct {
+		First     int    `json:"first"`
+		Unknown   string `json:"unknown"`
+		WrongType string `json:"wrongType"`
+		TooLarge  string `json:"tooLarge"`
+		Same      int    `json:"same"`
+		Timeout   string `json:"timeout"`
+		Fresh     int    `json:"fresh"`
+		Aborted   string `json:"aborted"`
+		Again     int    `json:"again"`
+		Foreign   string `json:"foreign"`
+		Digest    string `json:"digest"`
+	}
+	p.run(&got, `async () => {
+		const { callWasm } = window.libreutils.lu;
+		const failure = async (promise) => { try { await promise; return ''; } catch (err) { return err.name === 'AbortError' ? 'AbortError' : err.message; } };
+		const start = async () => (await callWasm('crypto-hash', 'hashInit', ['sha256'])).handle;
+		const megabyte = () => new Uint8Array(1 << 20);
+
+		const first = await start();
+		const unknown = await failure(callWasm('crypto-hash', 'noSuchAction', []));
+		const wrongType = await failure(callWasm('crypto-hash', 'hashUpdate', [first, 'text, not bytes']));
+		const tooLarge = await failure(callWasm('crypto-hash', 'hashUpdate', [first, new Uint8Array(17 << 20)]));
+		// Handles count up within one module: the next one shows that the
+		// module survived those errors.
+		const same = await start();
+
+		// Deriving a key takes far longer than a millisecond.
+		const timeout = await failure(callWasm('crypto-hash', 'encrypt', [megabyte(), 'password'], { timeout: 1 }));
+		const fresh = await start();
+
+		const controller = new AbortController();
+		const pending = callWasm('crypto-hash', 'encrypt', [megabyte(), 'password'], { signal: controller.signal });
+		controller.abort();
+		const aborted = await failure(pending);
+		const again = await start();
+
+		const foreign = await failure(callWasm('archive-manager', 'list', ['x.zip', megabyte()]));
+
+		await callWasm('crypto-hash', 'hashUpdate', [again, new TextEncoder().encode('abc')]);
+		const { digests } = await callWasm('crypto-hash', 'hashFinal', [again]);
+		return { first, unknown, wrongType, tooLarge, same, timeout, fresh, aborted, again, foreign, digest: digests.sha256 };
+	}`)
+	if !strings.Contains(got.Unknown, "unknown action") || !strings.Contains(got.WrongType, "Uint8Array") || !strings.Contains(got.TooLarge, "too large") {
+		t.Errorf("errors of the module: %q, %q, %q", got.Unknown, got.WrongType, got.TooLarge)
+	}
+	if got.Same != got.First+1 {
+		t.Errorf("after three errors the module gave handle %d after %d: it was restarted", got.Same, got.First)
+	}
+	if !strings.Contains(got.Timeout, "did not finish") || got.Fresh != got.First {
+		t.Errorf("a call that ran out of time: %q; the next handle is %d, want %d again from a fresh module", got.Timeout, got.Fresh, got.First)
+	}
+	if got.Aborted != "AbortError" || got.Again != got.First {
+		t.Errorf("a cancelled call: %q; the next handle is %d, want %d again from a fresh module", got.Aborted, got.Again, got.First)
+	}
+	if !strings.Contains(got.Foreign, "does not load the module") {
+		t.Errorf("a module of another page: %q", got.Foreign)
+	}
+	if got.Digest != "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" {
+		t.Errorf("the last module computes sha256(abc) = %s", got.Digest)
+	}
+}

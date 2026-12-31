@@ -1,3 +1,19 @@
+// Package metadatascrubber removes identifying metadata from files without
+// re-encoding their content.
+//
+// Formats fall into two groups. JPEG, PNG, WebP, WAV and MP3 are rewritten
+// from an allowlist: only the parts known to be needed to show or play the
+// file are copied, and everything else is dropped. MP4 and PDF are cleaned in
+// place: metadata is overwritten with padding of the same size, so that no
+// offset stored anywhere in the file moves.
+//
+// Scrub never claims more than it did. Report.Complete is false, with the
+// reason in Report.Warnings, whenever something that may identify the author
+// had to be left behind. Before returning, the result is checked against the
+// input: the picture, sound or page content must be byte-for-byte what it was.
+//
+// The package is pure Go on top of the standard library: no syscall/js and no
+// external modules.
 package metadatascrubber
 
 import (
@@ -5,6 +21,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // Format identifies a supported container or media format.
@@ -23,368 +40,359 @@ const (
 
 // Report describes the result of scrubbing metadata from a file.
 type Report struct {
-	Format               Format   `json:"format"`
-	OriginalSize         int      `json:"originalSize"`
-	ScrubbedSize         int      `json:"scrubbedSize"`
-	BytesRemoved         int      `json:"bytesRemoved"`
-	MetadataBytesCleared int      `json:"metadataBytesCleared"`
-	FieldsRemoved        []string `json:"fieldsRemoved"`
-	Notes                []string `json:"notes,omitempty"`
+	Format       Format `json:"format"`
+	OriginalSize int    `json:"originalSize"`
+	ScrubbedSize int    `json:"scrubbedSize"`
+	// BytesRemoved is how much smaller the file became. It is zero for the
+	// formats cleaned in place.
+	BytesRemoved int `json:"bytesRemoved"`
+	// MetadataBytesCleared counts the bytes that were dropped or overwritten.
+	MetadataBytesCleared int `json:"metadataBytesCleared"`
+	// FieldsRemoved names what was removed. It is empty when the file held
+	// nothing this package removes.
+	FieldsRemoved []string `json:"fieldsRemoved"`
+	// Kept names metadata that was preserved on purpose because the file
+	// would display wrongly without it, such as the EXIF orientation.
+	Kept []string `json:"kept"`
+	// Warnings explains, in plain words, what could not be removed.
+	Warnings []string `json:"warnings"`
+	// Complete is true when everything recognised as metadata was removed.
+	// It is false exactly when Warnings is not empty.
+	Complete bool `json:"complete"`
+}
+
+// Incomplete reports whether metadata may remain in the file.
+func (r Report) Incomplete() bool {
+	return !r.Complete
 }
 
 var (
-	// ErrUnsupportedFormat is returned when the input does not match any supported format.
+	// ErrUnsupportedFormat is returned when the input is not a supported format.
 	ErrUnsupportedFormat = errors.New("unsupported or unrecognized file format")
 	// ErrMalformedFile is returned when a recognized container is truncated or structurally invalid.
 	ErrMalformedFile = errors.New("malformed file structure")
+	// errVerification means the output failed its own integrity check. It
+	// points at a bug in this package, and the output is withheld.
+	errVerification = errors.New("metadata scrubber self-check failed; the file was left unchanged")
 )
+
+// errImageContainer is returned for ISO-BMFF image formats. They look like
+// MP4 from the outside, but keep the image itself in the box an MP4 cleaner
+// would remove.
+var errImageContainer = fmt.Errorf("%w: HEIC/AVIF/CR3 image containers are not supported yet", ErrUnsupportedFormat)
+
+var pngSignature = []byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}
 
 // DetectFormat inspects magic bytes to identify the file format.
 func DetectFormat(data []byte) Format {
-	if len(data) < 4 {
-		return FormatUnknown
-	}
-	if len(data) >= 3 && data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF {
+	switch {
+	case len(data) >= 3 && data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF:
 		return FormatJPEG
-	}
-	if len(data) >= 8 && bytes.Equal(data[:8], pngSignature) {
+	case bytes.HasPrefix(data, pngSignature):
 		return FormatPNG
-	}
-	if len(data) >= 12 && bytes.Equal(data[:4], []byte("RIFF")) && bytes.Equal(data[8:12], []byte("WEBP")) {
+	case isRIFF(data, "WEBP"):
 		return FormatWebP
-	}
-	if len(data) >= 12 && bytes.Equal(data[:4], []byte("RIFF")) && bytes.Equal(data[8:12], []byte("WAVE")) {
+	case isRIFF(data, "WAVE"):
 		return FormatWAV
-	}
-	if len(data) >= 5 && bytes.Equal(data[:5], []byte("%PDF-")) {
+	case bytes.HasPrefix(data, []byte("%PDF-")):
 		return FormatPDF
-	}
-	if isISOBMFF(data) {
+	case classifyISOBMFF(data) == isoVideo:
 		return FormatMP4
-	}
-	if isMP3(data) {
+	case isMP3(data):
 		return FormatMP3
 	}
 	return FormatUnknown
 }
 
-// Scrub detects the file format and strips metadata losslessly.
+// Scrub detects the file format and removes its metadata. The input is never
+// modified. On error the returned data is nil.
 func Scrub(data []byte) ([]byte, Report, error) {
 	format := DetectFormat(data)
+	rep := &Report{Format: format}
+
+	var (
+		out []byte
+		err error
+	)
 	switch format {
 	case FormatJPEG:
-		return scrubJPEG(data)
+		out, err = scrubJPEG(data, rep)
 	case FormatPNG:
-		return scrubPNG(data)
+		out, err = scrubPNG(data, rep)
 	case FormatWebP:
-		return scrubWebP(data)
+		out, err = scrubWebP(data, rep)
 	case FormatMP4:
-		return scrubMP4(data)
+		out, err = scrubMP4(data, rep)
 	case FormatMP3:
-		return scrubMP3(data)
+		out, err = scrubMP3(data, rep)
 	case FormatWAV:
-		return scrubWAV(data)
+		out, err = scrubWAV(data, rep)
 	case FormatPDF:
-		return scrubPDF(data)
+		out, err = scrubPDF(data, rep)
 	default:
-		return nil, Report{Format: FormatUnknown, OriginalSize: len(data), ScrubbedSize: len(data)}, ErrUnsupportedFormat
+		err = ErrUnsupportedFormat
+		if classifyISOBMFF(data) == isoImage {
+			err = errImageContainer
+		}
+	}
+	if err != nil {
+		return nil, Report{Format: format, OriginalSize: len(data), ScrubbedSize: len(data), FieldsRemoved: []string{}, Kept: []string{}, Warnings: []string{}}, err
+	}
+
+	// Rewriting can normalise details that are not metadata, such as padding
+	// bytes. Say so, so that a changed file never reports "nothing removed".
+	if len(rep.FieldsRemoved) == 0 && !bytes.Equal(out, data) {
+		rep.removed("Non-standard padding")
+	}
+	rep.OriginalSize = len(data)
+	rep.ScrubbedSize = len(out)
+	rep.BytesRemoved = len(data) - len(out)
+	rep.FieldsRemoved = countRepeats(rep.FieldsRemoved)
+	rep.Kept = unique(rep.Kept)
+	rep.Warnings = unique(rep.Warnings)
+	rep.Complete = len(rep.Warnings) == 0
+	return out, *rep, nil
+}
+
+// maxReportEntries bounds each list of a Report, so that a file built from
+// millions of tiny metadata boxes cannot turn the report itself into a
+// memory problem.
+const maxReportEntries = 512
+
+func (r *Report) removed(format string, args ...any) {
+	if len(r.FieldsRemoved) < maxReportEntries {
+		r.FieldsRemoved = append(r.FieldsRemoved, fmt.Sprintf(format, args...))
 	}
 }
 
-var pngSignature = []byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}
+func (r *Report) kept(name string) {
+	if len(r.Kept) < maxReportEntries {
+		r.Kept = append(r.Kept, name)
+	}
+}
 
-func scrubJPEG(data []byte) ([]byte, Report, error) {
-	if len(data) < 4 || data[0] != 0xFF || data[1] != 0xD8 {
-		return nil, Report{Format: FormatJPEG}, ErrMalformedFile
+func (r *Report) warn(format string, args ...any) {
+	if len(r.Warnings) < maxReportEntries {
+		r.Warnings = append(r.Warnings, fmt.Sprintf(format, args...))
+	}
+}
+
+// unique drops repeated entries, keeping first-seen order. It never returns
+// nil, so the JSON form is always an array.
+func unique(items []string) []string {
+	out := make([]string, 0, len(items))
+	seen := make(map[string]bool, len(items))
+	for _, item := range items {
+		if !seen[item] {
+			seen[item] = true
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+// countRepeats collapses repeated entries into "name ×N".
+func countRepeats(items []string) []string {
+	counts := make(map[string]int, len(items))
+	for _, item := range items {
+		counts[item]++
+	}
+	names := unique(items)
+	for i, name := range names {
+		if n := counts[name]; n > 1 {
+			names[i] = fmt.Sprintf("%s ×%d", name, n)
+		}
+	}
+	return names
+}
+
+// span is a half-open byte range [start, end).
+type span struct {
+	start, end int
+}
+
+func (s span) len() int {
+	return s.end - s.start
+}
+
+// sameBytes reports whether the bytes selected by aSpans in a equal, as one
+// concatenated stream, the bytes selected by bSpans in b. It is how the
+// rewriting formats prove that the picture or sound itself was carried over
+// untouched: the spans come from an independent walk of each file.
+func sameBytes(a []byte, aSpans []span, b []byte, bSpans []span) bool {
+	i, j := 0, 0
+	var ai, bj int // offsets consumed inside aSpans[i] and bSpans[j]
+	for {
+		for i < len(aSpans) && ai == aSpans[i].len() {
+			i, ai = i+1, 0
+		}
+		for j < len(bSpans) && bj == bSpans[j].len() {
+			j, bj = j+1, 0
+		}
+		if i == len(aSpans) || j == len(bSpans) {
+			return i == len(aSpans) && j == len(bSpans)
+		}
+		n := min(aSpans[i].len()-ai, bSpans[j].len()-bj)
+		if !bytes.Equal(a[aSpans[i].start+ai:aSpans[i].start+ai+n], b[bSpans[j].start+bj:bSpans[j].start+bj+n]) {
+			return false
+		}
+		ai, bj = ai+n, bj+n
+	}
+}
+
+// inPlaceEdit records the byte ranges an in-place cleaner is allowed to have
+// changed, so that the result can be checked against the original.
+type inPlaceEdit struct {
+	out     []byte
+	touched []span // ascending and non-overlapping
+}
+
+func newInPlaceEdit(data []byte) *inPlaceEdit {
+	return &inPlaceEdit{out: bytes.Clone(data)}
+}
+
+// allow marks [start, end) as a range that may be modified.
+func (e *inPlaceEdit) allow(start, end int) {
+	if start >= end {
+		return
+	}
+	e.touched = append(e.touched, span{start, end})
+}
+
+// fill overwrites [start, end) with b and returns how many bytes changed.
+func (e *inPlaceEdit) fill(start, end int, b byte) int {
+	e.allow(start, end)
+	changed := 0
+	for i := start; i < end; i++ {
+		if e.out[i] != b {
+			e.out[i] = b
+			changed++
+		}
+	}
+	return changed
+}
+
+// write copies src to offset start and returns how many bytes changed.
+func (e *inPlaceEdit) write(start int, src []byte) int {
+	e.allow(start, start+len(src))
+	changed := 0
+	for i, b := range src {
+		if e.out[start+i] != b {
+			e.out[start+i] = b
+			changed++
+		}
+	}
+	return changed
+}
+
+// verify checks the finished output against the original: the length is the
+// same, every byte that differs lies in a range that was declared with allow,
+// and no declared range reaches into a protected span such as the media data
+// of an MP4 or the page content of a PDF. It returns the number of bytes
+// that changed.
+func (e *inPlaceEdit) verify(orig []byte, protected []span) (changed int, err error) {
+	if len(e.out) != len(orig) {
+		return 0, errVerification
+	}
+	slices.SortFunc(e.touched, func(a, b span) int { return a.start - b.start })
+	slices.SortFunc(protected, func(a, b span) int { return a.start - b.start })
+
+	p := 0
+	for _, t := range e.touched {
+		if t.start < 0 || t.end > len(orig) {
+			return 0, errVerification
+		}
+		for p < len(protected) && protected[p].end <= t.start {
+			p++
+		}
+		if p < len(protected) && protected[p].start < t.end {
+			return 0, errVerification
+		}
 	}
 
-	var out bytes.Buffer
-	out.Grow(len(data))
-	out.Write(data[:2]) // SOI
-
-	var removed []string
-	var cleared int
-	pos := 2
-
-	for pos < len(data) {
-		if data[pos] != 0xFF {
-			return nil, Report{Format: FormatJPEG}, fmt.Errorf("%w: expected JPEG marker at offset %d", ErrMalformedFile, pos)
+	pos := 0
+	for _, t := range e.touched {
+		if t.start > pos && !bytes.Equal(orig[pos:t.start], e.out[pos:t.start]) {
+			return 0, errVerification
 		}
-		// Skip fill 0xFF bytes per JPEG spec.
-		for pos < len(data) && data[pos] == 0xFF {
-			pos++
-		}
-		if pos >= len(data) {
-			break
-		}
-		marker := data[pos]
-		pos++
-
-		// EOI
-		if marker == 0xD9 {
-			out.WriteByte(0xFF)
-			out.WriteByte(0xD9)
-			if pos < len(data) {
-				trailing := len(data) - pos
-				cleared += trailing
-				removed = append(removed, fmt.Sprintf("Trailing data after EOI (%d bytes)", trailing))
+		for i := max(t.start, pos); i < t.end; i++ {
+			if orig[i] != e.out[i] {
+				changed++
 			}
-			break
 		}
+		pos = max(pos, t.end)
+	}
+	if !bytes.Equal(orig[pos:], e.out[pos:]) {
+		return 0, errVerification
+	}
+	return changed, nil
+}
 
-		// Standalone markers without length (TEM, RST0-RST7, SOI).
-		if marker == 0x01 || (marker >= 0xD0 && marker <= 0xD8) {
-			out.WriteByte(0xFF)
-			out.WriteByte(marker)
+// --- EXIF orientation ---------------------------------------------------------
+
+const (
+	exifHeader           = "Exif\x00\x00"
+	exifOrientationTag   = 0x0112
+	exifTypeShort        = 3
+	maxIFDEntries        = 512
+	keptOrientationLabel = "EXIF Orientation"
+	keptICCLabel         = "ICC colour profile"
+)
+
+// exifOrientation returns the Orientation value (tag 0x0112) stored in the
+// first IFD of a TIFF structure, or 0 when there is none. Only 2..8 are
+// returned: 1 means "as stored", which is also what a missing tag means.
+func exifOrientation(tiff []byte) int {
+	if len(tiff) < 8 {
+		return 0
+	}
+	var order binary.ByteOrder
+	switch string(tiff[:2]) {
+	case "II":
+		order = binary.LittleEndian
+	case "MM":
+		order = binary.BigEndian
+	default:
+		return 0
+	}
+	if order.Uint16(tiff[2:4]) != 42 {
+		return 0
+	}
+	ifd := uint64(order.Uint32(tiff[4:8]))
+	if ifd > uint64(len(tiff))-2 {
+		return 0
+	}
+	count := int(order.Uint16(tiff[ifd : ifd+2]))
+	entries := tiff[ifd+2:]
+	for i := 0; i < min(count, maxIFDEntries) && len(entries) >= 12*(i+1); i++ {
+		entry := entries[12*i : 12*i+12]
+		if order.Uint16(entry[0:2]) != exifOrientationTag {
 			continue
 		}
-
-		if len(data)-pos < 2 {
-			return nil, Report{Format: FormatJPEG}, fmt.Errorf("%w: truncated JPEG segment length", ErrMalformedFile)
+		if order.Uint16(entry[2:4]) != exifTypeShort || order.Uint32(entry[4:8]) != 1 {
+			return 0
 		}
-		segLen := int(binary.BigEndian.Uint16(data[pos : pos+2]))
-		if segLen < 2 || segLen > len(data)-pos {
-			return nil, Report{Format: FormatJPEG}, fmt.Errorf("%w: invalid JPEG segment length %d", ErrMalformedFile, segLen)
+		if v := int(order.Uint16(entry[8:10])); v >= 2 && v <= 8 {
+			return v
 		}
-		payload := data[pos+2 : pos+segLen]
-
-		// SOS (Start of Scan): copy header and entropy-coded scan data until next non-RST marker.
-		if marker == 0xDA {
-			out.WriteByte(0xFF)
-			out.WriteByte(marker)
-			out.Write(data[pos : pos+segLen])
-			pos += segLen
-
-			scanStart := pos
-			for pos < len(data) {
-				if data[pos] == 0xFF {
-					if len(data)-pos < 2 {
-						pos++
-						break
-					}
-					next := data[pos+1]
-					// 0x00 is byte-stuffing; 0xD0..0xD7 are restart markers; 0xFF is fill byte.
-					if next == 0x00 || (next >= 0xD0 && next <= 0xD7) {
-						pos += 2
-						continue
-					}
-					if next == 0xFF {
-						pos++
-						continue
-					}
-					break
-				}
-				pos++
-			}
-			out.Write(data[scanStart:pos])
-			continue
-		}
-
-		if shouldStripJPEGMarker(marker) {
-			cleared += 2 + segLen
-			removed = append(removed, describeJPEGMarker(marker, payload))
-		} else {
-			out.WriteByte(0xFF)
-			out.WriteByte(marker)
-			out.Write(data[pos : pos+segLen])
-		}
-		pos += segLen
+		return 0
 	}
-
-	res := out.Bytes()
-	return res, Report{
-		Format:               FormatJPEG,
-		OriginalSize:         len(data),
-		ScrubbedSize:         len(res),
-		BytesRemoved:         len(data) - len(res),
-		MetadataBytesCleared: cleared,
-		FieldsRemoved:        removed,
-	}, nil
+	return 0
 }
 
-func shouldStripJPEGMarker(marker byte) bool {
-	switch marker {
-	case 0xE1, // APP1 (EXIF, XMP)
-		0xEC, // APP12 (Picture Info / Ducky)
-		0xED, // APP13 (IPTC / Photoshop IRB)
-		0xFE: // COM (Comment)
-		return true
-	default:
-		return false
+// minimalTIFF returns the smallest TIFF structure that says nothing but the
+// orientation: one IFD with one entry. It is 26 bytes long.
+func minimalTIFF(orientation int) []byte {
+	return []byte{
+		'M', 'M', 0x00, 0x2A, // big-endian TIFF
+		0x00, 0x00, 0x00, 0x08, // first IFD follows the header
+		0x00, 0x01, // one entry
+		0x01, 0x12, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01, // Orientation, SHORT, count 1
+		0x00, byte(orientation), 0x00, 0x00, // value, left-aligned
+		0x00, 0x00, 0x00, 0x00, // no further IFD
 	}
 }
 
-func describeJPEGMarker(marker byte, payload []byte) string {
-	switch marker {
-	case 0xE1:
-		if bytes.HasPrefix(payload, []byte("Exif\x00\x00")) {
-			return "APP1 (EXIF)"
-		}
-		if bytes.HasPrefix(payload, []byte("http://ns.adobe.com/xap/1.0/\x00")) ||
-			bytes.HasPrefix(payload, []byte("http://ns.adobe.com/xmp/extension/\x00")) {
-			return "APP1 (XMP)"
-		}
-		return "APP1"
-	case 0xEC:
-		return "APP12 (Picture Info)"
-	case 0xED:
-		return "APP13 (IPTC)"
-	case 0xFE:
-		return "COM (Comment)"
-	default:
-		return fmt.Sprintf("0xFF%02X", marker)
-	}
-}
-
-func scrubPNG(data []byte) ([]byte, Report, error) {
-	if len(data) < 8 || !bytes.Equal(data[:8], pngSignature) {
-		return nil, Report{Format: FormatPNG}, ErrMalformedFile
-	}
-
-	var out bytes.Buffer
-	out.Grow(len(data))
-	out.Write(pngSignature)
-
-	var removed []string
-	var cleared int
-	pos := uint64(8)
-	total := uint64(len(data))
-	seenIEND := false
-
-	for pos < total {
-		if total-pos < 12 {
-			return nil, Report{Format: FormatPNG}, fmt.Errorf("%w: truncated PNG chunk header", ErrMalformedFile)
-		}
-		length := uint64(binary.BigEndian.Uint32(data[pos : pos+4]))
-		chunkType := string(data[pos+4 : pos+8])
-		// Overflow-safe check: 12 header+crc bytes already guaranteed available above.
-		if length > total-pos-12 {
-			return nil, Report{Format: FormatPNG}, fmt.Errorf("%w: truncated PNG chunk %q", ErrMalformedFile, chunkType)
-		}
-		totalChunkSize := 12 + length
-
-		chunkData := data[pos+8 : pos+8+length]
-		switch chunkType {
-		case "tEXt", "zTXt", "iTXt", "eXIf", "tIME":
-			cleared += int(totalChunkSize)
-			removed = append(removed, describePNGChunk(chunkType, chunkData))
-		default:
-			out.Write(data[pos : pos+totalChunkSize])
-		}
-
-		pos += totalChunkSize
-		if chunkType == "IEND" {
-			seenIEND = true
-			if pos < total {
-				trailing := int(total - pos)
-				cleared += trailing
-				removed = append(removed, fmt.Sprintf("Trailing data after IEND (%d bytes)", trailing))
-			}
-			break
-		}
-	}
-
-	if !seenIEND {
-		return nil, Report{Format: FormatPNG}, fmt.Errorf("%w: missing PNG IEND chunk", ErrMalformedFile)
-	}
-
-	res := out.Bytes()
-	return res, Report{
-		Format:               FormatPNG,
-		OriginalSize:         len(data),
-		ScrubbedSize:         len(res),
-		BytesRemoved:         len(data) - len(res),
-		MetadataBytesCleared: cleared,
-		FieldsRemoved:        removed,
-	}, nil
-}
-
-func describePNGChunk(chunkType string, payload []byte) string {
-	if chunkType == "tEXt" || chunkType == "zTXt" || chunkType == "iTXt" {
-		if idx := bytes.IndexByte(payload, 0); idx > 0 && idx <= 80 {
-			kw := string(payload[:idx])
-			return fmt.Sprintf("%s (%s)", chunkType, kw)
-		}
-	}
-	return chunkType
-}
-
-func scrubWebP(data []byte) ([]byte, Report, error) {
-	if len(data) < 12 || !bytes.Equal(data[:4], []byte("RIFF")) || !bytes.Equal(data[8:12], []byte("WEBP")) {
-		return nil, Report{Format: FormatWebP}, ErrMalformedFile
-	}
-
-	total := uint64(len(data))
-	riffSize := uint64(binary.LittleEndian.Uint32(data[4:8]))
-	end := total
-	if riffSize <= total-8 {
-		end = 8 + riffSize
-	}
-	if end < 12 {
-		return nil, Report{Format: FormatWebP}, ErrMalformedFile
-	}
-
-	var body bytes.Buffer
-	body.Grow(len(data))
-	body.WriteString("WEBP")
-
-	var removed []string
-	var cleared int
-	pos := uint64(12)
-
-	for pos < end {
-		if end-pos < 8 {
-			return nil, Report{Format: FormatWebP}, fmt.Errorf("%w: truncated WebP chunk header", ErrMalformedFile)
-		}
-		fourCC := string(data[pos : pos+4])
-		chunkSize := uint64(binary.LittleEndian.Uint32(data[pos+4 : pos+8]))
-		if chunkSize > total-pos-8 {
-			return nil, Report{Format: FormatWebP}, fmt.Errorf("%w: truncated WebP chunk %q", ErrMalformedFile, fourCC)
-		}
-		pad := chunkSize & 1
-		nextPos := pos + 8 + chunkSize
-		if pad == 1 && total-nextPos >= 1 {
-			nextPos++
-		}
-
-		switch fourCC {
-		case "EXIF", "XMP ":
-			cleared += int(nextPos - pos)
-			if fourCC == "XMP " {
-				removed = append(removed, "XMP")
-			} else {
-				removed = append(removed, fourCC)
-			}
-		case "VP8X":
-			if chunkSize < 10 {
-				return nil, Report{Format: FormatWebP}, fmt.Errorf("%w: invalid VP8X chunk", ErrMalformedFile)
-			}
-			chunkCopy := make([]byte, nextPos-pos)
-			copy(chunkCopy, data[pos:nextPos])
-			// Clear EXIF (bit 3 = 0x08) and XMP (bit 2 = 0x04) flags in VP8X header byte 0.
-			chunkCopy[8] &^= 0x08 | 0x04
-			body.Write(chunkCopy)
-		default:
-			body.Write(data[pos:nextPos])
-		}
-		pos = nextPos
-	}
-
-	var out bytes.Buffer
-	out.Grow(8 + body.Len())
-	out.WriteString("RIFF")
-	var sz [4]byte
-	binary.LittleEndian.PutUint32(sz[:], uint32(body.Len()))
-	out.Write(sz[:])
-	out.Write(body.Bytes())
-
-	res := out.Bytes()
-	return res, Report{
-		Format:               FormatWebP,
-		OriginalSize:         len(data),
-		ScrubbedSize:         len(res),
-		BytesRemoved:         len(data) - len(res),
-		MetadataBytesCleared: cleared,
-		FieldsRemoved:        removed,
-	}, nil
+func isRIFF(data []byte, form string) bool {
+	return len(data) >= 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == form
 }

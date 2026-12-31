@@ -1,17 +1,25 @@
+// Package archive inspects, extracts and creates archives entirely in memory.
+//
+// It reads ZIP, TAR, gzip and bzip2 (alone or wrapping a TAR) and writes ZIP,
+// TAR, TAR+gzip and gzip. Every read path is bounded by Limits so that a
+// hostile archive cannot exhaust memory or CPU, and every entry name is
+// validated against directory traversal before it is returned.
+//
+// The package is pure Go on top of the standard library: no syscall/js and no
+// external modules.
 package archive
 
 import (
 	"archive/tar"
-	"archive/zip"
 	"bytes"
+	"compress/bzip2"
 	"compress/gzip"
 	"errors"
 	"fmt"
 	"io"
-	"os"
+	"math"
 	"path"
 	"strings"
-	"time"
 )
 
 // Format identifies a supported archive or compression format.
@@ -22,32 +30,125 @@ const (
 	FormatZIP     Format = "zip"
 	FormatTAR     Format = "tar"
 	FormatTarGz   Format = "tar.gz"
+	FormatTarBz2  Format = "tar.bz2"
 	FormatGzip    Format = "gz"
+	FormatBzip2   Format = "bz2"
 )
 
+// Default limits applied when a Limits field is zero or negative.
 const (
-	// DefaultMaxTotalSize caps total decompressed bytes to guard against archive bombs.
-	DefaultMaxTotalSize int64 = 256 << 20 // 256 MiB
-	// DefaultMaxFileSize caps a single extracted file size.
+	// DefaultMaxFiles caps the number of entries read from an archive.
+	DefaultMaxFiles = 10_000
+	// DefaultMaxFileSize caps the size of a single extracted file.
 	DefaultMaxFileSize int64 = 128 << 20 // 128 MiB
-	// DefaultMaxFiles caps the number of extracted entries.
-	DefaultMaxFiles int = 10000
+	// DefaultMaxTotalSize caps the combined size of all extracted files.
+	DefaultMaxTotalSize int64 = 256 << 20 // 256 MiB
+	// DefaultMaxInflatedBytes caps how much a gzip or bzip2 stream may
+	// decompress to, counting bytes that are skipped rather than kept.
+	DefaultMaxInflatedBytes int64 = 512 << 20 // 512 MiB
 )
 
 var (
+	// ErrUnsupportedFormat is returned for input that is not a supported archive.
 	ErrUnsupportedFormat = errors.New("unsupported archive format")
-	ErrZipSlip           = errors.New("unsafe archive path (zip-slip blocked)")
-	ErrSizeLimitExceeded = errors.New("archive extraction size limit exceeded")
+	// ErrZipSlip is returned for an entry whose path escapes the archive root.
+	ErrZipSlip = errors.New("unsafe archive path (zip-slip blocked)")
+	// ErrSizeLimitExceeded is returned when a size limit in Limits is exceeded.
+	ErrSizeLimitExceeded = errors.New("archive size limit exceeded")
+	// ErrFileLimitExceeded is returned when an archive holds more entries than Limits.MaxFiles.
 	ErrFileLimitExceeded = errors.New("archive file count limit exceeded")
+	// ErrEncrypted is returned when extraction meets a password-protected entry.
+	ErrEncrypted = errors.New("encrypted archive entries are not supported")
 )
 
-// Entry describes one entry inside an archive.
+// Limits bounds the work done by List and Extract. A zero or negative field
+// selects the matching default, so the zero Limits is safe to use.
+type Limits struct {
+	// MaxFiles is the largest number of entries that will be read. Every
+	// entry counts, including ones that are skipped. List stops and reports
+	// Truncated when it is reached; Extract fails with ErrFileLimitExceeded.
+	MaxFiles int
+	// MaxFileSize is the largest size of a single extracted file.
+	MaxFileSize int64
+	// MaxTotalSize is the largest combined size of all extracted files.
+	MaxTotalSize int64
+	// MaxInflatedBytes is the most a gzip or bzip2 stream may decompress to
+	// in total, which also bounds the cost of entries that are only skipped.
+	MaxInflatedBytes int64
+}
+
+// DefaultLimits returns the limits used when a Limits value is left zero.
+func DefaultLimits() Limits {
+	return Limits{}.normalized()
+}
+
+func (l Limits) normalized() Limits {
+	if l.MaxFiles <= 0 {
+		l.MaxFiles = DefaultMaxFiles
+	}
+	if l.MaxFileSize <= 0 {
+		l.MaxFileSize = DefaultMaxFileSize
+	}
+	if l.MaxTotalSize <= 0 {
+		l.MaxTotalSize = DefaultMaxTotalSize
+	}
+	if l.MaxInflatedBytes <= 0 {
+		l.MaxInflatedBytes = DefaultMaxInflatedBytes
+	}
+	return l
+}
+
+// Source is an archive held in memory.
+type Source struct {
+	// Name is the archive's own file name. It helps detect the format and
+	// names the output of gzip and bzip2 streams, which carry no file name.
+	Name string
+	// Data is the complete archive.
+	Data []byte
+	// Format overrides detection when set to anything but the zero value or
+	// FormatUnknown.
+	Format Format
+}
+
+func (s Source) format() Format {
+	if s.Format != "" && s.Format != FormatUnknown {
+		return s.Format
+	}
+	return DetectFormat(s.Name, s.Data)
+}
+
+// Entry describes one file or directory inside an archive.
 type Entry struct {
-	Name           string `json:"name"`
-	Size           int64  `json:"size"`
-	CompressedSize int64  `json:"compressedSize"`
-	IsDir          bool   `json:"isDir"`
-	ModTime        string `json:"modTime,omitempty"`
+	// Name is the entry path, cleaned for display.
+	Name string `json:"name"`
+	// Size is the uncompressed size in bytes as declared by the archive.
+	Size int64 `json:"size"`
+	// CompressedSize is the stored size in bytes.
+	CompressedSize int64 `json:"compressedSize"`
+	IsDir          bool  `json:"isDir"`
+	// ModTime is the modification time in RFC 3339 UTC, or empty.
+	ModTime string `json:"modTime,omitempty"`
+	// Encrypted reports a password-protected entry, which cannot be extracted.
+	Encrypted bool `json:"encrypted,omitempty"`
+}
+
+// SkippedEntry records an entry that was deliberately not returned, such as a
+// symbolic link, together with the reason.
+type SkippedEntry struct {
+	Name   string `json:"name"`
+	Reason string `json:"reason"`
+}
+
+// ListResult is the outcome of List.
+type ListResult struct {
+	Format  Format         `json:"format"`
+	Entries []Entry        `json:"entries"`
+	Skipped []SkippedEntry `json:"skipped,omitempty"`
+	// Truncated reports that the archive holds more entries than
+	// Limits.MaxFiles and that the listing was cut short.
+	Truncated bool `json:"truncated"`
+	// Encrypted reports that at least one entry is password-protected.
+	Encrypted bool `json:"encrypted"`
 }
 
 // InputFile is a file supplied to Create.
@@ -56,34 +157,34 @@ type InputFile struct {
 	Data []byte
 }
 
-// ExtractedFile is a file returned by Extract.
+// ExtractedFile is a file or directory returned by Extract.
 type ExtractedFile struct {
+	// Name is the validated entry path, relative and slash-separated.
 	Name  string
 	Data  []byte
 	IsDir bool
 }
 
-// ExtractOptions bounds extraction against zip-slip and decompression bombs.
-type ExtractOptions struct {
-	MaxTotalSize int64
-	MaxFileSize  int64
-	MaxFiles     int
+// ExtractResult is the outcome of Extract.
+type ExtractResult struct {
+	Format  Format
+	Files   []ExtractedFile
+	Skipped []SkippedEntry
 }
 
-func (o ExtractOptions) normalized() ExtractOptions {
-	if o.MaxTotalSize <= 0 {
-		o.MaxTotalSize = DefaultMaxTotalSize
-	}
-	if o.MaxFileSize <= 0 {
-		o.MaxFileSize = DefaultMaxFileSize
-	}
-	if o.MaxFiles <= 0 {
-		o.MaxFiles = DefaultMaxFiles
-	}
-	return o
-}
+// Reasons recorded in SkippedEntry.Reason.
+const (
+	reasonSymlink   = "symbolic link"
+	reasonHardLink  = "hard link"
+	reasonDevice    = "device node"
+	reasonFIFO      = "named pipe"
+	reasonSpecial   = "unsupported entry type"
+	reasonDuplicate = "duplicate path"
+	reasonUnsafe    = "unsafe path"
+)
 
-// DetectFormat inspects filename and magic bytes to determine the archive format.
+// DetectFormat inspects magic bytes and then the file name to determine the
+// archive format.
 func DetectFormat(filename string, data []byte) Format {
 	lower := strings.ToLower(strings.TrimSpace(filename))
 
@@ -93,13 +194,23 @@ func DetectFormat(filename string, data []byte) Format {
 	}
 
 	if len(data) >= 2 && data[0] == 0x1F && data[1] == 0x8B {
-		if strings.HasSuffix(lower, ".tar.gz") || strings.HasSuffix(lower, ".tgz") {
+		if hasAnySuffix(lower, ".tar.gz", ".tgz") {
 			return FormatTarGz
 		}
-		if gzipLooksLikeTar(data) {
+		if gr, err := gzip.NewReader(bytes.NewReader(data)); err == nil && streamLooksLikeTar(gr) {
 			return FormatTarGz
 		}
 		return FormatGzip
+	}
+
+	if isBzip2(data) {
+		if hasAnySuffix(lower, ".tar.bz2", ".tbz2", ".tbz", ".tb2") {
+			return FormatTarBz2
+		}
+		if streamLooksLikeTar(bzip2.NewReader(bytes.NewReader(data))) {
+			return FormatTarBz2
+		}
+		return FormatBzip2
 	}
 
 	if looksLikeTar(data) {
@@ -109,47 +220,63 @@ func DetectFormat(filename string, data []byte) Format {
 	switch {
 	case strings.HasSuffix(lower, ".zip"):
 		return FormatZIP
-	case strings.HasSuffix(lower, ".tar.gz"), strings.HasSuffix(lower, ".tgz"):
+	case hasAnySuffix(lower, ".tar.gz", ".tgz"):
 		return FormatTarGz
+	case hasAnySuffix(lower, ".tar.bz2", ".tbz2", ".tbz", ".tb2"):
+		return FormatTarBz2
 	case strings.HasSuffix(lower, ".tar"):
 		return FormatTAR
 	case strings.HasSuffix(lower, ".gz"):
 		return FormatGzip
+	case hasAnySuffix(lower, ".bz2", ".bz"):
+		return FormatBzip2
 	default:
 		return FormatUnknown
 	}
 }
+
+func hasAnySuffix(s string, suffixes ...string) bool {
+	for _, suffix := range suffixes {
+		if strings.HasSuffix(s, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// isBzip2 matches the "BZh" signature followed by a block size digit.
+func isBzip2(data []byte) bool {
+	return len(data) >= 4 && data[0] == 'B' && data[1] == 'Z' && data[2] == 'h' && data[3] >= '1' && data[3] <= '9'
+}
+
+const ustarMagic = "ustar"
 
 func looksLikeTar(data []byte) bool {
 	if len(data) < 512 {
 		return false
 	}
 	// POSIX ustar magic at offset 257.
-	if bytes.Equal(data[257:262], []byte("ustar")) {
+	if string(data[257:262]) == ustarMagic {
 		return true
 	}
-	// Fallback: try parsing the first tar header.
-	tr := tar.NewReader(bytes.NewReader(data))
-	hdr, err := tr.Next()
-	return err == nil && hdr != nil && hdr.Name != ""
+	// Fallback for pre-POSIX archives: the header checksum must validate.
+	hdr, err := tar.NewReader(bytes.NewReader(data[:min(len(data), 4096)])).Next()
+	return (err == nil || errors.Is(err, tar.ErrInsecurePath)) && hdr != nil && hdr.Name != ""
 }
 
-func gzipLooksLikeTar(data []byte) bool {
-	gr, err := gzip.NewReader(bytes.NewReader(data))
-	if err != nil {
-		return false
-	}
-	defer gr.Close()
-
+// streamLooksLikeTar reads one tar header block from a decompressor. It never
+// reads more than 512 bytes of output, so it is safe on hostile input.
+func streamLooksLikeTar(r io.Reader) bool {
 	var hdr [512]byte
-	n, err := io.ReadFull(gr, hdr[:])
+	n, err := io.ReadFull(r, hdr[:])
 	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
 		return false
 	}
-	return n >= 263 && bytes.Equal(hdr[257:262], []byte("ustar"))
+	return n >= 262 && string(hdr[257:262]) == ustarMagic
 }
 
-// SanitizePath validates an archive entry path against directory traversal (zip-slip).
+// SanitizePath validates an archive entry path against directory traversal
+// (zip-slip) and returns it in cleaned, relative, slash-separated form.
 func SanitizePath(raw string) (string, error) {
 	if raw == "" {
 		return "", fmt.Errorf("%w: empty path", ErrZipSlip)
@@ -166,9 +293,8 @@ func SanitizePath(raw string) (string, error) {
 		((normalized[0] >= 'a' && normalized[0] <= 'z') || (normalized[0] >= 'A' && normalized[0] <= 'Z')) {
 		return "", fmt.Errorf("%w: drive path %q", ErrZipSlip, raw)
 	}
-
 	// Reject any explicit ".." segment before cleaning.
-	for _, seg := range strings.Split(normalized, "/") {
+	for seg := range strings.SplitSeq(normalized, "/") {
 		if seg == ".." {
 			return "", fmt.Errorf("%w: parent traversal in %q", ErrZipSlip, raw)
 		}
@@ -181,381 +307,97 @@ func SanitizePath(raw string) (string, error) {
 	return cleaned, nil
 }
 
-// List returns metadata about entries in an archive without returning file contents.
-func List(data []byte, format Format) ([]Entry, error) {
-	if format == FormatUnknown {
-		format = DetectFormat("", data)
-	}
-	switch format {
-	case FormatZIP:
-		return listZIP(data)
-	case FormatTAR:
-		return listTAR(bytes.NewReader(data))
-	case FormatTarGz:
-		gr, err := gzip.NewReader(bytes.NewReader(data))
-		if err != nil {
-			return nil, fmt.Errorf("invalid gzip header: %w", err)
+// DisplayName makes an entry name safe to show and to use as a download name.
+// Invalid UTF-8, control characters (including CR and LF) and the Unicode
+// bidirectional controls that can disguise a file extension, such as U+202E,
+// are each replaced by an underscore.
+func DisplayName(name string) string {
+	return strings.Map(func(r rune) rune {
+		if isUnsafeDisplayRune(r) {
+			return '_'
 		}
-		defer gr.Close()
-		return listTAR(gr)
-	case FormatGzip:
-		return listGzip(data)
-	default:
-		return nil, ErrUnsupportedFormat
-	}
+		return r
+	}, strings.ToValidUTF8(name, "_"))
 }
 
-func listZIP(data []byte) ([]Entry, error) {
-	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+func isUnsafeDisplayRune(r rune) bool {
+	switch {
+	case r < 0x20, r == 0x7F, r >= 0x80 && r <= 0x9F: // C0, DEL, C1
+		return true
+	case r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069: // embeddings, overrides, isolates
+		return true
+	case r == 0x200E, r == 0x200F, r == 0x061C: // directional marks
+		return true
+	case r == 0x2028, r == 0x2029, r == 0xFEFF, r == 0xFFFD: // separators, BOM, replacement
+		return true
+	}
+	return false
+}
+
+// safeName validates raw against traversal and returns its display form.
+func safeName(raw string) (string, error) {
+	cleaned, err := SanitizePath(raw)
 	if err != nil {
-		return nil, fmt.Errorf("invalid zip archive: %w", err)
+		return "", err
 	}
-	entries := make([]Entry, 0, len(zr.File))
-	for _, f := range zr.File {
-		mod := ""
-		if !f.Modified.IsZero() {
-			mod = f.Modified.UTC().Format(time.RFC3339)
-		}
-		entries = append(entries, Entry{
-			Name:           f.Name,
-			Size:           int64(f.UncompressedSize64),
-			CompressedSize: int64(f.CompressedSize64),
-			IsDir:          f.FileInfo().IsDir() || strings.HasSuffix(f.Name, "/"),
-			ModTime:        mod,
-		})
-	}
-	return entries, nil
+	return DisplayName(cleaned), nil
 }
 
-func listTAR(r io.Reader) ([]Entry, error) {
-	tr := tar.NewReader(r)
-	var entries []Entry
-	for {
-		hdr, err := tr.Next()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return nil, fmt.Errorf("invalid tar archive: %w", err)
-		}
-		if len(entries) >= DefaultMaxFiles {
-			return nil, ErrFileLimitExceeded
-		}
-		mod := ""
-		if !hdr.ModTime.IsZero() {
-			mod = hdr.ModTime.UTC().Format(time.RFC3339)
-		}
-		entries = append(entries, Entry{
-			Name:           hdr.Name,
-			Size:           hdr.Size,
-			CompressedSize: hdr.Size,
-			IsDir:          hdr.Typeflag == tar.TypeDir,
-			ModTime:        mod,
-		})
-	}
-	return entries, nil
-}
-
-func listGzip(data []byte) ([]Entry, error) {
-	gr, err := gzip.NewReader(bytes.NewReader(data))
-	if err != nil {
-		return nil, fmt.Errorf("invalid gzip stream: %w", err)
-	}
-	defer gr.Close()
-
-	limited := io.LimitReader(gr, DefaultMaxTotalSize+1)
-	n, err := io.Copy(io.Discard, limited)
-	if err != nil {
-		return nil, fmt.Errorf("gzip decompression error: %w", err)
-	}
-	if n > DefaultMaxTotalSize {
-		return nil, ErrSizeLimitExceeded
-	}
-
-	name := gr.Name
-	if name == "" {
-		name = "decompressed"
-	}
-	mod := ""
-	if !gr.ModTime.IsZero() {
-		mod = gr.ModTime.UTC().Format(time.RFC3339)
-	}
-	return []Entry{{
-		Name:           name,
-		Size:           n,
-		CompressedSize: int64(len(data)),
-		IsDir:          false,
-		ModTime:        mod,
-	}}, nil
-}
-
-// Extract decompresses an archive into memory while enforcing zip-slip and size limits.
-func Extract(data []byte, format Format, opts ExtractOptions) ([]ExtractedFile, error) {
-	opts = opts.normalized()
-	if format == FormatUnknown {
-		format = DetectFormat("", data)
-	}
-	switch format {
-	case FormatZIP:
-		return extractZIP(data, opts)
-	case FormatTAR:
-		return extractTAR(bytes.NewReader(data), opts)
-	case FormatTarGz:
-		gr, err := gzip.NewReader(bytes.NewReader(data))
-		if err != nil {
-			return nil, fmt.Errorf("invalid gzip header: %w", err)
-		}
-		defer gr.Close()
-		return extractTAR(gr, opts)
-	case FormatGzip:
-		return extractGzip(data, opts)
-	default:
-		return nil, ErrUnsupportedFormat
-	}
-}
-
-func readBounded(r io.Reader, maxFile, remainingTotal int64) ([]byte, error) {
-	capBytes := min(maxFile, remainingTotal)
-	if capBytes < 0 {
-		return nil, ErrSizeLimitExceeded
-	}
-	limited := io.LimitReader(r, capBytes+1)
-	buf, err := io.ReadAll(limited)
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(buf)) > capBytes {
-		return nil, ErrSizeLimitExceeded
-	}
-	return buf, nil
-}
-
-func extractZIP(data []byte, opts ExtractOptions) ([]ExtractedFile, error) {
-	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil {
-		return nil, fmt.Errorf("invalid zip archive: %w", err)
-	}
-	if len(zr.File) > opts.MaxFiles {
-		return nil, ErrFileLimitExceeded
-	}
-
-	var total int64
-	out := make([]ExtractedFile, 0, len(zr.File))
-
-	for _, f := range zr.File {
-		isDir := f.FileInfo().IsDir() || strings.HasSuffix(f.Name, "/")
-		rawName := strings.TrimSuffix(f.Name, "/")
-		if isDir && rawName == "" {
+// singleStreamName names the payload of a gzip or bzip2 stream: the name
+// embedded in the stream if any, else the archive name without its
+// compression suffix, else a generic fallback.
+func singleStreamName(embedded, archiveName string, suffixes ...string) string {
+	const fallback = "decompressed"
+	for _, candidate := range []string{embedded, trimSuffixFold(baseName(archiveName), suffixes...)} {
+		if candidate == "" {
 			continue
 		}
-		safeName, err := SanitizePath(rawName)
-		if err != nil {
-			return nil, err
+		if name, err := safeName(baseName(candidate)); err == nil && name != "" {
+			return name
 		}
-		// Reject symlinks and special non-regular files in zip archives.
-		if f.Mode()&os.ModeSymlink != 0 {
-			return nil, fmt.Errorf("%w: symlink %q not allowed", ErrZipSlip, f.Name)
-		}
-		if f.Mode()&(os.ModeDevice|os.ModeNamedPipe|os.ModeSocket) != 0 {
-			return nil, fmt.Errorf("%w: special file %q not allowed", ErrZipSlip, f.Name)
-		}
-		if isDir {
-			out = append(out, ExtractedFile{Name: safeName, IsDir: true})
-			continue
-		}
-
-		rc, err := f.Open()
-		if err != nil {
-			return nil, fmt.Errorf("open zip entry %q: %w", safeName, err)
-		}
-		content, readErr := readBounded(rc, opts.MaxFileSize, opts.MaxTotalSize-total)
-		rc.Close()
-		if readErr != nil {
-			return nil, readErr
-		}
-		total += int64(len(content))
-		out = append(out, ExtractedFile{Name: safeName, Data: content})
 	}
-	return out, nil
+	return fallback
 }
 
-func extractTAR(r io.Reader, opts ExtractOptions) ([]ExtractedFile, error) {
-	tr := tar.NewReader(r)
-	var total int64
-	var out []ExtractedFile
-
-	for {
-		hdr, err := tr.Next()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return nil, fmt.Errorf("invalid tar archive: %w", err)
-		}
-		if len(out) >= opts.MaxFiles {
-			return nil, ErrFileLimitExceeded
-		}
-		if hdr.Typeflag == tar.TypeSymlink || hdr.Typeflag == tar.TypeLink {
-			return nil, fmt.Errorf("%w: link entry %q not allowed", ErrZipSlip, hdr.Name)
-		}
-
-		isDir := hdr.Typeflag == tar.TypeDir || strings.HasSuffix(hdr.Name, "/")
-		rawName := strings.TrimSuffix(hdr.Name, "/")
-		if rawName == "" || rawName == "." {
-			continue
-		}
-		safeName, err := SanitizePath(rawName)
-		if err != nil {
-			return nil, err
-		}
-		if isDir {
-			out = append(out, ExtractedFile{Name: safeName, IsDir: true})
-			continue
-		}
-		if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA && hdr.Typeflag != 0 {
-			continue
-		}
-
-		content, err := readBounded(tr, opts.MaxFileSize, opts.MaxTotalSize-total)
-		if err != nil {
-			return nil, err
-		}
-		total += int64(len(content))
-		out = append(out, ExtractedFile{Name: safeName, Data: content})
+func baseName(name string) string {
+	name = strings.ReplaceAll(name, "\\", "/")
+	if i := strings.LastIndexByte(name, '/'); i >= 0 {
+		name = name[i+1:]
 	}
-	return out, nil
+	return name
 }
 
-func extractGzip(data []byte, opts ExtractOptions) ([]ExtractedFile, error) {
-	gr, err := gzip.NewReader(bytes.NewReader(data))
-	if err != nil {
-		return nil, fmt.Errorf("invalid gzip stream: %w", err)
-	}
-	defer gr.Close()
-
-	content, err := readBounded(gr, opts.MaxFileSize, opts.MaxTotalSize)
-	if err != nil {
-		return nil, err
-	}
-
-	name := gr.Name
-	if name == "" {
-		name = "decompressed"
-	} else {
-		safeName, err := SanitizePath(path.Base(strings.ReplaceAll(name, "\\", "/")))
-		if err != nil {
-			name = "decompressed"
-		} else {
-			name = safeName
+// trimSuffixFold removes the first matching suffix, ignoring ASCII case. It
+// returns "" when no suffix matches or nothing would be left.
+func trimSuffixFold(name string, suffixes ...string) string {
+	lower := strings.ToLower(name)
+	for _, suffix := range suffixes {
+		if strings.HasSuffix(lower, suffix) && len(name) > len(suffix) {
+			return name[:len(name)-len(suffix)]
 		}
 	}
-	return []ExtractedFile{{Name: name, Data: content}}, nil
+	return ""
 }
 
-// Create builds a new archive in the requested format.
-func Create(files []InputFile, format Format) ([]byte, error) {
-	if len(files) == 0 {
-		return nil, errors.New("at least one file is required")
-	}
-
-	sanitized := make([]InputFile, 0, len(files))
-	for _, f := range files {
-		clean, err := SanitizePath(f.Name)
-		if err != nil {
-			return nil, err
-		}
-		sanitized = append(sanitized, InputFile{Name: clean, Data: f.Data})
-	}
-
-	switch format {
-	case FormatZIP:
-		return createZIP(sanitized)
-	case FormatTAR:
-		return createTAR(sanitized)
-	case FormatTarGz:
-		tarBytes, err := createTAR(sanitized)
-		if err != nil {
-			return nil, err
-		}
-		return createGzipSingle("archive.tar", tarBytes)
-	case FormatGzip:
-		if len(sanitized) != 1 {
-			return nil, errors.New("gzip format supports exactly one input file (use tar.gz for multiple files)")
-		}
-		return createGzipSingle(sanitized[0].Name, sanitized[0].Data)
-	default:
-		return nil, ErrUnsupportedFormat
-	}
+// inflateLimiter caps how many bytes may be read from a decompressor. It lets
+// one byte more than the cap through so that exceeded can tell "ended exactly
+// at the cap" from "would have produced more".
+type inflateLimiter struct {
+	lr io.LimitedReader
 }
 
-func createZIP(files []InputFile) ([]byte, error) {
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	now := time.Now().UTC()
-
-	for _, f := range files {
-		hdr := &zip.FileHeader{
-			Name:     f.Name,
-			Method:   zip.Deflate,
-			Modified: now,
-		}
-		w, err := zw.CreateHeader(hdr)
-		if err != nil {
-			zw.Close()
-			return nil, err
-		}
-		if _, err := w.Write(f.Data); err != nil {
-			zw.Close()
-			return nil, err
-		}
+func newInflateLimiter(r io.Reader, maxBytes int64) *inflateLimiter {
+	n := maxBytes
+	if n < math.MaxInt64 {
+		n++
 	}
-	if err := zw.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
+	return &inflateLimiter{lr: io.LimitedReader{R: r, N: n}}
 }
 
-func createTAR(files []InputFile) ([]byte, error) {
-	var buf bytes.Buffer
-	tw := tar.NewWriter(&buf)
-	now := time.Now().UTC()
-
-	for _, f := range files {
-		hdr := &tar.Header{
-			Name:    f.Name,
-			Mode:    0o644,
-			Size:    int64(len(f.Data)),
-			ModTime: now,
-		}
-		if err := tw.WriteHeader(hdr); err != nil {
-			tw.Close()
-			return nil, err
-		}
-		if _, err := tw.Write(f.Data); err != nil {
-			tw.Close()
-			return nil, err
-		}
-	}
-	if err := tw.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
+func (l *inflateLimiter) Read(p []byte) (int, error) {
+	return l.lr.Read(p)
 }
 
-func createGzipSingle(name string, data []byte) ([]byte, error) {
-	var buf bytes.Buffer
-	gw, err := gzip.NewWriterLevel(&buf, gzip.BestCompression)
-	if err != nil {
-		return nil, err
-	}
-	gw.Name = path.Base(name)
-	gw.ModTime = time.Now().UTC()
-	if _, err := gw.Write(data); err != nil {
-		gw.Close()
-		return nil, err
-	}
-	if err := gw.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
+func (l *inflateLimiter) exceeded() bool {
+	return l.lr.N <= 0
 }

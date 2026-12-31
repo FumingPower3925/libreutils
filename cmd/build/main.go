@@ -1,257 +1,190 @@
+// Command build makes the LibreUtils web site.
+//
+// It compiles the WebAssembly modules the tools use, generates every page and
+// asset in memory (see internal/site) and writes the result to a directory
+// that can be published as it is:
+//
+//	go run ./cmd/build -out dist
+//	go run ./cmd/build -out dist -serve 127.0.0.1:8080
+//
+// The output directory is replaced as a whole, and only once the build has
+// succeeded: the new site is written next to it and then moved into place, so
+// a failed build leaves the previous site as it was. Because replacing means
+// deleting, the build is careful about what it replaces; see checkOutput.
+//
+// The same sources and the same Go version always give the same bytes.
 package main
 
 import (
-	"bytes"
-	"compress/gzip"
-	"crypto/sha256"
-	"encoding/hex"
+	"context"
+	"errors"
 	"flag"
 	"fmt"
-	"io/fs"
-	"net/http"
+	"io"
 	"os"
-	"os/exec"
-	"path/filepath"
-	"sort"
+	"os/signal"
 	"strings"
+	"syscall"
+	"time"
+
+	"github.com/FumingPower3925/libreutils/internal/devserver"
+	"github.com/FumingPower3925/libreutils/internal/registry"
+	"github.com/FumingPower3925/libreutils/internal/site"
+	"github.com/FumingPower3925/libreutils/internal/tools"
 )
 
-type wasmTarget struct {
-	name string
-	pkg  string
+// options is what the command line asks for.
+type options struct {
+	out     string
+	serve   string
+	noBuild bool
+	siteURL string
+	force   bool
 }
 
-var wasmTargets = []wasmTarget{
-	{name: "metadata-scrubber", pkg: "./cmd/wasm/metadata-scrubber"},
-	{name: "archive-manager", pkg: "./cmd/wasm/archive-manager"},
-	{name: "crypto-hash", pkg: "./cmd/wasm/crypto-hash"},
-}
-
-func main() {
-	outDir := flag.String("out", "dist", "output directory")
-	serveAddr := flag.String("serve", "", "optional HTTP listen address to serve built dist/ (e.g. :8080)")
-	flag.Parse()
-
-	if err := runBuild(*outDir); err != nil {
-		fmt.Fprintf(os.Stderr, "build failed: %v\n", err)
-		os.Exit(1)
+// check reports what is wrong with the command line, if anything.
+func (o options) check(rest []string) error {
+	switch {
+	case len(rest) > 0:
+		return fmt.Errorf("unexpected argument %q", rest[0])
+	case o.out == "":
+		return errors.New("-out must name a directory")
+	case o.noBuild && o.serve == "":
+		return errors.New("-no-build leaves nothing to do without -serve")
 	}
-
-	if *serveAddr != "" {
-		fmt.Printf("\nServing %s on http://%s\n", *outDir, *serveAddr)
-		mux := http.NewServeMux()
-		fileServer := http.FileServer(http.Dir(*outDir))
-		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-			if strings.HasSuffix(r.URL.Path, ".wasm") {
-				w.Header().Set("Content-Type", "application/wasm")
-			}
-			fileServer.ServeHTTP(w, r)
-		})
-		if err := http.ListenAndServe(*serveAddr, mux); err != nil {
-			fmt.Fprintf(os.Stderr, "server error: %v\n", err)
-			os.Exit(1)
-		}
-	}
-}
-
-func runBuild(outDir string) error {
-	if err := os.RemoveAll(outDir); err != nil {
-		return fmt.Errorf("clean %s: %w", outDir, err)
-	}
-	if err := os.MkdirAll(filepath.Join(outDir, "wasm"), 0o755); err != nil {
-		return err
-	}
-
-	// 1. Run static site generator.
-	fmt.Println("[build] Generating static HTML and assets via cmd/sitegen...")
-	cmd := exec.Command("go", "run", "./cmd/sitegen", "-out", outDir)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("sitegen failed: %w", err)
-	}
-
-	// 2. Copy Go wasm_exec.js runtime glue.
-	if err := copyWasmExec(outDir); err != nil {
-		return err
-	}
-
-	// 3. Compile lazy per-tool Go WASM bundles.
-	for _, t := range wasmTargets {
-		outWasm := filepath.Join(outDir, "wasm", t.name+".wasm")
-		fmt.Printf("[build] Compiling %s -> %s...\n", t.pkg, outWasm)
-		bcmd := exec.Command("go", "build", "-trimpath", "-ldflags=-s -w", "-o", outWasm, t.pkg)
-		bcmd.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm")
-		bcmd.Stdout = os.Stdout
-		bcmd.Stderr = os.Stderr
-		if err := bcmd.Run(); err != nil {
-			return fmt.Errorf("compile %s: %w", t.name, err)
-		}
-	}
-
-	// 4. Stamp deterministic build hash (including WASM & wasm_exec.js) into sw.js.
-	if err := stampServiceWorkerHash(outDir); err != nil {
-		return err
-	}
-
-	// 5. Report exact raw and gzipped sizes for every artifact.
-	return printSizeReport(outDir)
-}
-
-func stampServiceWorkerHash(outDir string) error {
-	var paths []string
-	err := filepath.WalkDir(outDir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		rel, err := filepath.Rel(outDir, path)
-		if err != nil {
-			return err
-		}
-		relSlash := filepath.ToSlash(rel)
-		if relSlash == "sw.js" {
-			return nil
-		}
-		paths = append(paths, relSlash)
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	sort.Strings(paths)
-
-	h := sha256.New()
-	for _, rel := range paths {
-		data, err := os.ReadFile(filepath.Join(outDir, filepath.FromSlash(rel)))
-		if err != nil {
-			return err
-		}
-		h.Write([]byte(rel))
-		h.Write([]byte{0})
-		h.Write(data)
-	}
-	buildHash := hex.EncodeToString(h.Sum(nil))[:12]
-
-	swPath := filepath.Join(outDir, "sw.js")
-	swBytes, err := os.ReadFile(swPath)
-	if err != nil {
-		return err
-	}
-	lines := strings.Split(string(swBytes), "\n")
-	if len(lines) > 0 && strings.HasPrefix(lines[0], "const CACHE_VERSION = ") {
-		lines[0] = fmt.Sprintf("const CACHE_VERSION = '%s';", buildHash)
-	}
-	return os.WriteFile(swPath, []byte(strings.Join(lines, "\n")), 0o644)
-}
-
-func copyWasmExec(outDir string) error {
-	out, err := exec.Command("go", "env", "GOROOT").Output()
-	if err != nil {
-		return fmt.Errorf("go env GOROOT: %w", err)
-	}
-	goroot := strings.TrimSpace(string(out))
-
-	candidates := []string{
-		filepath.Join(goroot, "lib", "wasm", "wasm_exec.js"),
-		filepath.Join(goroot, "misc", "wasm", "wasm_exec.js"),
-	}
-	var src string
-	for _, c := range candidates {
-		if _, err := os.Stat(c); err == nil {
-			src = c
-			break
-		}
-	}
-	if src == "" {
-		return fmt.Errorf("wasm_exec.js not found under GOROOT %q", goroot)
-	}
-
-	data, err := os.ReadFile(src)
-	if err != nil {
-		return err
-	}
-	dst := filepath.Join(outDir, "assets", "wasm_exec.js")
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(dst, data, 0o644)
-}
-
-type fileStat struct {
-	rel  string
-	raw  int
-	gzip int
-}
-
-func printSizeReport(outDir string) error {
-	var stats []fileStat
-	err := filepath.WalkDir(outDir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		gzSize, err := gzippedLen(data)
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(outDir, path)
-		if err != nil {
-			return err
-		}
-		stats = append(stats, fileStat{
-			rel:  filepath.ToSlash(rel),
-			raw:  len(data),
-			gzip: gzSize,
-		})
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-
-	sort.Slice(stats, func(i, j int) bool { return stats[i].rel < stats[j].rel })
-
-	fmt.Println("\nBuild Size Report (raw / gzip):")
-	fmt.Printf("%-44s %12s %12s\n", "File", "Raw", "Gzip")
-	fmt.Println(strings.Repeat("-", 70))
-
-	var totalRaw, totalGzip int
-	for _, s := range stats {
-		totalRaw += s.raw
-		totalGzip += s.gzip
-		fmt.Printf("%-44s %12s %12s\n", s.rel, humanBytes(s.raw), humanBytes(s.gzip))
-	}
-	fmt.Println(strings.Repeat("-", 70))
-	fmt.Printf("%-44s %12s %12s\n", "TOTAL", humanBytes(totalRaw), humanBytes(totalGzip))
 	return nil
 }
 
-func gzippedLen(data []byte) (int, error) {
-	var buf bytes.Buffer
-	gw, err := gzip.NewWriterLevel(&buf, gzip.BestCompression)
-	if err != nil {
-		return 0, err
-	}
-	if _, err := gw.Write(data); err != nil {
-		gw.Close()
-		return 0, err
-	}
-	if err := gw.Close(); err != nil {
-		return 0, err
-	}
-	return buf.Len(), nil
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
+	stop()
+	os.Exit(code)
 }
 
-func humanBytes(n int) string {
-	switch {
-	case n < 1024:
-		return fmt.Sprintf("%d B", n)
-	case n < 1024*1024:
-		return fmt.Sprintf("%.2f KB", float64(n)/1024.0)
-	default:
-		return fmt.Sprintf("%.2f MB", float64(n)/(1024.0*1024.0))
+// run is the whole command. It returns the exit status: 0 when everything
+// worked, 1 when the build or the server failed, 2 when the command line was
+// wrong.
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	var opts options
+	flags := flag.NewFlagSet("build", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	flags.Usage = func() {
+		fmt.Fprint(stderr, "Usage: go run ./cmd/build [flags]\n\nBuilds the LibreUtils web site.\n\n")
+		flags.PrintDefaults()
 	}
+	flags.StringVar(&opts.out, "out", "dist", "`directory` the site is written to; it is replaced as a whole")
+	flags.StringVar(&opts.serve, "serve", "", "after building, serve the site at this `address`, for example 127.0.0.1:8080")
+	flags.BoolVar(&opts.noBuild, "no-build", false, "with -serve: serve the directory as it is, without building")
+	flags.StringVar(&opts.siteURL, "site-url", site.DefaultURL, "public `URL` of the site, for canonical links and the sitemap")
+	flags.BoolVar(&opts.force, "force", false, "replace the output directory even if this tool did not make it")
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if err := opts.check(flags.Args()); err != nil {
+		fmt.Fprintf(stderr, "build: %v\n", err)
+		flags.Usage()
+		return 2
+	}
+
+	if !opts.noBuild {
+		if err := build(ctx, opts, stdout); err != nil {
+			if ctx.Err() != nil {
+				err = errors.New("interrupted")
+			}
+			fmt.Fprintf(stderr, "build: %v\n", err)
+			return 1
+		}
+	}
+	if opts.serve != "" {
+		if err := serve(ctx, opts.out, opts.serve, stdout); err != nil {
+			fmt.Fprintf(stderr, "build: %v\n", err)
+			return 1
+		}
+	}
+	return 0
+}
+
+// build makes the site and puts it in the output directory.
+func build(ctx context.Context, opts options, stdout io.Writer) error {
+	// Find out now whether the directory may be replaced, not after a minute
+	// of compiling.
+	target, err := checkOutput(opts.out, opts.force)
+	if err != nil {
+		return err
+	}
+	tc, err := findToolchain(ctx)
+	if err != nil {
+		return err
+	}
+
+	modules := registry.Modules(tools.All)
+	fmt.Fprintf(stdout, "Compiling %d WebAssembly modules with %s: %s\n", len(modules), tc.version, strings.Join(modules, ", "))
+	wasm, err := compileModules(ctx, tc, modules)
+	if err != nil {
+		return err
+	}
+	wasmExec, err := os.ReadFile(tc.wasmExec)
+	if err != nil {
+		return fmt.Errorf("the Go distribution has no script to start WebAssembly modules: %w", err)
+	}
+
+	files, err := site.Generate(site.Options{
+		SiteURL:  opts.siteURL,
+		Tools:    tools.All,
+		WASM:     wasm,
+		WASMExec: wasmExec,
+	})
+	if err != nil {
+		return err
+	}
+	sizes := measure(files)
+	// A module that is too large must not replace a site that works.
+	if err := checkBudgets(files, sizes, wasmBudget); err != nil {
+		return err
+	}
+	if err := replaceOutput(opts.out, opts.force, files); err != nil {
+		return err
+	}
+	printReport(stdout, files, sizes)
+	fmt.Fprintf(stdout, "\nThe site is in %s\n", target)
+	return nil
+}
+
+// serve publishes a directory on this machine until the context ends.
+func serve(ctx context.Context, dir, addr string, stdout io.Writer) error {
+	handler, err := devserver.New(dir)
+	if err != nil {
+		return err
+	}
+	defer handler.Close()
+	listener, err := devserver.Listen(addr)
+	if err != nil {
+		return err
+	}
+	server := devserver.NewServer(handler)
+
+	fmt.Fprintf(stdout, "Serving %s at http://%s/ until interrupted\n", dir, listener.Addr())
+	if !devserver.IsLoopback(listener) {
+		fmt.Fprintln(stdout, "Warning: this address can be reached from other machines.")
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(listener) }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+	}
+	// Let the requests in progress finish, but not for long.
+	grace, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := server.Shutdown(grace); err != nil {
+		server.Close()
+	}
+	<-done
+	return nil
 }

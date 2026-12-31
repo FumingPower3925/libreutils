@@ -1,0 +1,22 @@
+{
+  "format": "pdf",
+  "originalSize": 4414,
+  "scrubbedSize": 4414,
+  "bytesRemoved": 0,
+  "metadataBytesCleared": 1342,
+  "fieldsRemoved": [
+    "/Title",
+    "/Author",
+    "/Producer",
+    "/CreationDate",
+    "XMP metadata stream",
+    "/Metadata reference",
+    "Embedded image APP1 (EXIF)",
+    "Embedded image APP1 (XMP)",
+    "Embedded image APP13 (IPTC / Photoshop)",
+    "Embedded image COM (Comment)"
+  ],
+  "kept": [],
+  "warnings": [],
+  "complete": true
+}

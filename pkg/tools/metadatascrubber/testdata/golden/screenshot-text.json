@@ -1,0 +1,21 @@
+{
+  "format": "png",
+  "originalSize": 5633,
+  "scrubbedSize": 4655,
+  "bytesRemoved": 978,
+  "metadataBytesCleared": 978,
+  "fieldsRemoved": [
+    "tIME (last modified)",
+    "tEXt (Author)",
+    "tEXt (Software)",
+    "zTXt (Description)",
+    "iTXt (XML:com.adobe.xmp)",
+    "eXIf (EXIF)",
+    "tEXt (Creation Time)"
+  ],
+  "kept": [
+    "EXIF Orientation"
+  ],
+  "warnings": [],
+  "complete": true
+}

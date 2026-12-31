@@ -1,0 +1,29 @@
+// Package tools lists every tool of the catalog.
+//
+// A tool lives in a directory of its own under internal/tools, named after
+// its slug, and describes itself with one registry.Tool value. Adding a tool
+// means adding that directory and one line to All; the site generator, the
+// build and the tests take everything else from there.
+package tools
+
+import (
+	"github.com/FumingPower3925/libreutils/internal/registry"
+	archivemanager "github.com/FumingPower3925/libreutils/internal/tools/archive-manager"
+	checksumgenerator "github.com/FumingPower3925/libreutils/internal/tools/checksum-generator"
+	encryptiondecryption "github.com/FumingPower3925/libreutils/internal/tools/encryption-decryption"
+	imagecompressor "github.com/FumingPower3925/libreutils/internal/tools/image-compressor"
+	metadatascrubber "github.com/FumingPower3925/libreutils/internal/tools/metadata-scrubber"
+	passwordgenerator "github.com/FumingPower3925/libreutils/internal/tools/password-generator"
+	textencoder "github.com/FumingPower3925/libreutils/internal/tools/text-encoder"
+)
+
+// All is every tool, sorted by slug.
+var All = []registry.Tool{
+	archivemanager.Tool,
+	checksumgenerator.Tool,
+	encryptiondecryption.Tool,
+	imagecompressor.Tool,
+	metadatascrubber.Tool,
+	passwordgenerator.Tool,
+	textencoder.Tool,
+}

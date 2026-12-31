@@ -1,5 +1,8 @@
-# Build outputs
+# Build outputs. A build is prepared next to its destination, in dist.tmp-*,
+# and the site it replaces is set aside in dist.old-* until the swap is done.
 dist/
+dist.tmp-*/
+dist.old-*/
 bin/
 *.wasm
 

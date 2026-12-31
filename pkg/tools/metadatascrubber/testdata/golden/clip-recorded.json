@@ -1,0 +1,15 @@
+{
+  "format": "mp4",
+  "originalSize": 2274,
+  "scrubbedSize": 2274,
+  "bytesRemoved": 0,
+  "metadataBytesCleared": 24,
+  "fieldsRemoved": [
+    "moov/mvhd (creation and modification time)",
+    "moov/trak/tkhd (creation and modification time)",
+    "moov/trak/mdia/mdhd (creation and modification time)"
+  ],
+  "kept": [],
+  "warnings": [],
+  "complete": true
+}

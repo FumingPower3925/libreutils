@@ -1,23 +1,101 @@
+// Package password generates passwords and passphrases with a CSPRNG and
+// reports the exact entropy of what it generates.
+//
+// Strength is always derived from the generation policy, never guessed from
+// the characters of a finished password: a string that merely looks random
+// says nothing about how it was chosen.
+//
+// The package is pure Go on top of the standard library: no syscall/js and no
+// external modules.
 package password
 
 import (
+	"bytes"
 	"crypto/rand"
+	_ "embed"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"math"
-	"math/big"
+	"strconv"
 	"strings"
+	"sync"
+	"unicode"
+	"unicode/utf8"
 )
 
+// Character sets a password can draw from.
 const (
-	charsetLower   = "abcdefghijklmnopqrstuvwxyz"
-	charsetUpper   = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-	charsetDigits  = "0123456789"
-	charsetSymbols = "!@#$%^&*()-_=+[]{}|;:,.<>?"
-	ambiguousChars = "Il1O0"
+	CharsetLower   = "abcdefghijklmnopqrstuvwxyz"
+	CharsetUpper   = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	CharsetDigits  = "0123456789"
+	CharsetSymbols = "!@#$%^&*()-_=+[]{}|;:,.<>?"
+	// AmbiguousChars are the look-alike characters dropped by
+	// PasswordOptions.ExcludeAmbiguous.
+	AmbiguousChars = "Il1O0"
 )
 
-// PasswordOptions configures CSPRNG password generation.
+// Bounds and defaults shared with the web interface.
+const (
+	MinLength     = 4
+	MaxLength     = 256
+	DefaultLength = 20
+
+	MinWords     = 5
+	MaxWords     = 12
+	DefaultWords = 6
+
+	// DefaultSeparator joins passphrase words when none is given.
+	DefaultSeparator = "-"
+	// MaxSeparatorLength is the longest separator accepted, in bytes.
+	MaxSeparatorLength = 8
+	// numberRange is how many values the optional passphrase number can take.
+	numberRange = 100
+)
+
+// Strength labels, from weakest to strongest.
+const (
+	StrengthWeak       = "Weak"
+	StrengthFair       = "Fair"
+	StrengthGood       = "Good"
+	StrengthStrong     = "Strong"
+	StrengthVeryStrong = "Very Strong"
+)
+
+var (
+	// ErrLength is returned for a password length outside MinLength..MaxLength.
+	ErrLength = fmt.Errorf("password length must be between %d and %d", MinLength, MaxLength)
+	// ErrNoCharset is returned when no character set is enabled.
+	ErrNoCharset = errors.New("at least one character set must be enabled")
+	// ErrWordCount is returned for a word count outside MinWords..MaxWords.
+	ErrWordCount = fmt.Errorf("word count must be between %d and %d", MinWords, MaxWords)
+	// ErrSeparator is returned for a separator that would make a passphrase ambiguous.
+	ErrSeparator = fmt.Errorf("separator must be at most %d bytes with no letters, digits or control characters", MaxSeparatorLength)
+)
+
+// wordlistText is the word list of the original LibreUtils password
+// generator, one lowercase word per line.
+//
+//go:embed wordlist.txt
+var wordlistText string
+
+var wordlist = sync.OnceValue(func() []string {
+	return strings.Fields(wordlistText)
+})
+
+// WordlistText returns the embedded word list exactly as stored: one
+// lowercase word per line. The site generator publishes these same bytes so
+// the browser picks from the list the Go code uses.
+func WordlistText() string {
+	return wordlistText
+}
+
+// WordCount returns the number of words a passphrase is drawn from.
+func WordCount() int {
+	return len(wordlist())
+}
+
+// PasswordOptions configures random password generation.
 type PasswordOptions struct {
 	Length           int
 	Uppercase        bool
@@ -27,229 +105,232 @@ type PasswordOptions struct {
 	ExcludeAmbiguous bool
 }
 
-// PassphraseOptions configures CSPRNG memorable passphrase generation.
+// PassphraseOptions configures passphrase generation.
 type PassphraseOptions struct {
-	Words         int
-	Separator     string
-	Capitalize    bool
+	// Words is the number of words, MinWords..MaxWords.
+	Words int
+	// Separator joins the words. Empty selects DefaultSeparator.
+	Separator string
+	// Capitalize upper-cases the first letter of every word. It is a fixed
+	// rule, so it adds no entropy.
+	Capitalize bool
+	// IncludeNumber appends a number from 0 to 99 to one randomly chosen word.
 	IncludeNumber bool
 }
 
-// EntropyReport summarizes estimated password strength.
+// EntropyReport describes how hard a generated secret is to guess.
 type EntropyReport struct {
-	Bits     float64 `json:"bits"`
-	Strength string  `json:"strength"`
+	// Bits is the base-2 logarithm of the number of equally likely outcomes.
+	Bits float64 `json:"bits"`
+	// Strength is the label for Bits; see Strength.
+	Strength string `json:"strength"`
 }
 
-// GeneratePassword creates a cryptographically random password using crypto/rand.
-func GeneratePassword(opts PasswordOptions) (string, error) {
-	if opts.Length < 4 || opts.Length > 256 {
-		return "", errors.New("password length must be between 4 and 256")
+// Strength maps entropy in bits to a label: at least 100 bits is "Very
+// Strong", 72 "Strong", 50 "Good", 32 "Fair", and anything less "Weak".
+func Strength(bits float64) string {
+	switch {
+	case bits >= 100:
+		return StrengthVeryStrong
+	case bits >= 72:
+		return StrengthStrong
+	case bits >= 50:
+		return StrengthGood
+	case bits >= 32:
+		return StrengthFair
+	default:
+		return StrengthWeak
 	}
+}
 
+func report(bits float64) EntropyReport {
+	return EntropyReport{Bits: bits, Strength: Strength(bits)}
+}
+
+// charsets returns the enabled character sets after validation.
+func (o PasswordOptions) charsets() ([]string, error) {
+	if o.Length < MinLength || o.Length > MaxLength {
+		return nil, ErrLength
+	}
 	var sets []string
-	if opts.Lowercase {
-		sets = append(sets, filterAmbiguous(charsetLower, opts.ExcludeAmbiguous))
-	}
-	if opts.Uppercase {
-		sets = append(sets, filterAmbiguous(charsetUpper, opts.ExcludeAmbiguous))
-	}
-	if opts.Digits {
-		sets = append(sets, filterAmbiguous(charsetDigits, opts.ExcludeAmbiguous))
-	}
-	if opts.Symbols {
-		sets = append(sets, filterAmbiguous(charsetSymbols, opts.ExcludeAmbiguous))
+	for _, set := range []struct {
+		enabled bool
+		chars   string
+	}{
+		{o.Lowercase, CharsetLower},
+		{o.Uppercase, CharsetUpper},
+		{o.Digits, CharsetDigits},
+		{o.Symbols, CharsetSymbols},
+	} {
+		if set.enabled {
+			sets = append(sets, filterAmbiguous(set.chars, o.ExcludeAmbiguous))
+		}
 	}
 	if len(sets) == 0 {
-		return "", errors.New("at least one character set must be enabled")
+		return nil, ErrNoCharset
 	}
-
-	var pool strings.Builder
-	for _, s := range sets {
-		pool.WriteString(s)
-	}
-	allChars := pool.String()
-	if len(allChars) == 0 {
-		return "", errors.New("character pool is empty")
-	}
-
-	out := make([]byte, 0, opts.Length)
-
-	// Guarantee at least one character from each enabled set when length permits.
-	for _, s := range sets {
-		if len(out) >= opts.Length {
-			break
-		}
-		idx, err := randIndex(len(s))
-		if err != nil {
-			return "", err
-		}
-		out = append(out, s[idx])
-	}
-
-	for len(out) < opts.Length {
-		idx, err := randIndex(len(allChars))
-		if err != nil {
-			return "", err
-		}
-		out = append(out, allChars[idx])
-	}
-
-	// Unbiased Fisher-Yates shuffle using crypto/rand.
-	for i := len(out) - 1; i > 0; i-- {
-		j, err := randIndex(i + 1)
-		if err != nil {
-			return "", err
-		}
-		out[i], out[j] = out[j], out[i]
-	}
-
-	return string(out), nil
+	return sets, nil
 }
 
-// GeneratePassphrase generates a memorable passphrase from the built-in wordlist.
-func GeneratePassphrase(opts PassphraseOptions) (string, error) {
-	if opts.Words < 5 || opts.Words > 12 {
-		return "", errors.New("word count must be between 5 and 12")
+func filterAmbiguous(set string, exclude bool) string {
+	if !exclude {
+		return set
 	}
-	sep := opts.Separator
+	return strings.Map(func(r rune) rune {
+		if strings.ContainsRune(AmbiguousChars, r) {
+			return -1
+		}
+		return r
+	}, set)
+}
+
+// GeneratePassword returns a random password drawn with crypto/rand.
+//
+// Every character is picked uniformly from the pooled character sets, and a
+// candidate is discarded and redrawn until it holds at least one character of
+// each enabled set. The result is therefore uniform over all passwords that
+// satisfy the options, which is what makes EstimatePasswordEntropy exact.
+func GeneratePassword(opts PasswordOptions) (string, error) {
+	sets, err := opts.charsets()
+	if err != nil {
+		return "", err
+	}
+	pool := strings.Join(sets, "")
+	out := make([]byte, opts.Length)
+	for {
+		for i := range out {
+			out[i] = pool[randIndex(len(pool))]
+		}
+		if coversEvery(out, sets) {
+			return string(out), nil
+		}
+	}
+}
+
+func coversEvery(candidate []byte, sets []string) bool {
+	for _, set := range sets {
+		if !bytes.ContainsAny(candidate, set) {
+			return false
+		}
+	}
+	return true
+}
+
+// EstimatePasswordEntropy returns the entropy of the passwords that
+// GeneratePassword produces for opts.
+//
+// With a pool of P characters and length L there are P^L strings, of which
+// only those holding at least one character of each enabled set are produced.
+// Their number follows from inclusion-exclusion over the sets left out:
+//
+//	valid = Σ over subsets S of the enabled sets of (-1)^|S| · (P - |chars of S|)^L
+//
+// The entropy is log2(valid), computed here as L·log2(P) + log2(valid / P^L)
+// so that nothing overflows.
+func EstimatePasswordEntropy(opts PasswordOptions) (EntropyReport, error) {
+	sets, err := opts.charsets()
+	if err != nil {
+		return EntropyReport{}, err
+	}
+	pool := 0
+	for _, set := range sets {
+		pool += len(set)
+	}
+
+	// accepted is the fraction of all P^L strings that cover every set.
+	accepted := 0.0
+	for mask := range 1 << len(sets) {
+		excluded, sign := 0, 1.0
+		for i, set := range sets {
+			if mask&(1<<i) != 0 {
+				excluded += len(set)
+				sign = -sign
+			}
+		}
+		accepted += sign * math.Pow(float64(pool-excluded)/float64(pool), float64(opts.Length))
+	}
+
+	return report(float64(opts.Length)*math.Log2(float64(pool)) + math.Log2(accepted)), nil
+}
+
+func (o PassphraseOptions) separator() (string, error) {
+	if o.Words < MinWords || o.Words > MaxWords {
+		return "", ErrWordCount
+	}
+	sep := o.Separator
 	if sep == "" {
-		sep = "-"
+		return DefaultSeparator, nil
 	}
+	if len(sep) > MaxSeparatorLength || !utf8.ValidString(sep) {
+		return "", ErrSeparator
+	}
+	// A separator made of letters or digits could be read as part of a word
+	// or of the number, so two different draws could give the same passphrase.
+	for _, r := range sep {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsControl(r) {
+			return "", ErrSeparator
+		}
+	}
+	return sep, nil
+}
 
+// GeneratePassphrase returns a passphrase of words drawn independently and
+// uniformly from the embedded word list with crypto/rand.
+func GeneratePassphrase(opts PassphraseOptions) (string, error) {
+	sep, err := opts.separator()
+	if err != nil {
+		return "", err
+	}
+	list := wordlist()
 	chosen := make([]string, opts.Words)
-	for i := 0; i < opts.Words; i++ {
-		idx, err := randIndex(len(wordlist))
-		if err != nil {
-			return "", err
+	for i := range chosen {
+		word := list[randIndex(len(list))]
+		if opts.Capitalize {
+			word = strings.ToUpper(word[:1]) + word[1:]
 		}
-		w := wordlist[idx]
-		if opts.Capitalize && len(w) > 0 {
-			w = strings.ToUpper(w[:1]) + w[1:]
-		}
-		chosen[i] = w
+		chosen[i] = word
 	}
-
 	if opts.IncludeNumber {
-		num, err := randIndex(100)
-		if err != nil {
-			return "", err
-		}
-		pos, err := randIndex(len(chosen))
-		if err != nil {
-			return "", err
-		}
-		chosen[pos] = fmt.Sprintf("%s%d", chosen[pos], num)
+		pos := randIndex(len(chosen))
+		chosen[pos] += strconv.Itoa(randIndex(numberRange))
 	}
-
 	return strings.Join(chosen, sep), nil
 }
 
-// EstimateEntropy calculates Shannon-style pool entropy in bits for a password.
-func EstimateEntropy(pw string) EntropyReport {
-	if pw == "" {
-		return EntropyReport{Bits: 0, Strength: "Weak"}
+// EstimatePassphraseEntropy returns the entropy of the passphrases that
+// GeneratePassphrase produces for opts:
+//
+//	words · log2(WordCount()) + log2(100 · words)   (the last term only with IncludeNumber)
+//
+// The number contributes its 100 values times the choice of the word it is
+// attached to. Capitalisation and the separator are fixed and add nothing.
+func EstimatePassphraseEntropy(opts PassphraseOptions) (EntropyReport, error) {
+	if _, err := opts.separator(); err != nil {
+		return EntropyReport{}, err
 	}
-	var hasLower, hasUpper, hasDigit, hasSymbol bool
-	for _, r := range pw {
-		switch {
-		case r >= 'a' && r <= 'z':
-			hasLower = true
-		case r >= 'A' && r <= 'Z':
-			hasUpper = true
-		case r >= '0' && r <= '9':
-			hasDigit = true
-		default:
-			hasSymbol = true
+	bits := float64(opts.Words) * math.Log2(float64(WordCount()))
+	if opts.IncludeNumber {
+		bits += math.Log2(float64(numberRange * opts.Words))
+	}
+	return report(bits), nil
+}
+
+// randIndex returns a uniformly distributed integer in [0, n) from
+// crypto/rand. Values below 2^32 mod n are rejected so that every result is
+// exactly equally likely; a plain remainder would favour the small ones.
+func randIndex(n int) int {
+	if n <= 0 || uint64(n) > math.MaxUint32 {
+		panic("password: random bound out of range")
+	}
+	bound := uint32(n)
+	threshold := -bound % bound // 2^32 mod bound
+	var buf [4]byte
+	for {
+		// crypto/rand.Read never fails: it aborts the program instead of
+		// returning unpredictable-looking but weak bytes.
+		rand.Read(buf[:])
+		if v := binary.LittleEndian.Uint32(buf[:]); v >= threshold {
+			return int(v % bound)
 		}
 	}
-	pool := 0
-	if hasLower {
-		pool += 26
-	}
-	if hasUpper {
-		pool += 26
-	}
-	if hasDigit {
-		pool += 10
-	}
-	if hasSymbol {
-		pool += 32
-	}
-	if pool == 0 {
-		pool = 26
-	}
-	bits := float64(len([]rune(pw))) * math.Log2(float64(pool))
-	strength := "Weak"
-	switch {
-	case bits >= 100:
-		strength = "Very Strong"
-	case bits >= 72:
-		strength = "Strong"
-	case bits >= 50:
-		strength = "Good"
-	case bits >= 32:
-		strength = "Fair"
-	}
-	return EntropyReport{Bits: math.Round(bits*10) / 10, Strength: strength}
-}
-
-func filterAmbiguous(s string, exclude bool) string {
-	if !exclude {
-		return s
-	}
-	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		if !strings.ContainsRune(ambiguousChars, rune(s[i])) {
-			b.WriteByte(s[i])
-		}
-	}
-	return b.String()
-}
-
-func randIndex(n int) (int, error) {
-	if n <= 0 {
-		return 0, errors.New("rand bound must be positive")
-	}
-	v, err := rand.Int(rand.Reader, big.NewInt(int64(n)))
-	if err != nil {
-		return 0, err
-	}
-	return int(v.Int64()), nil
-}
-
-// wordlist contains 256 clean, distinct, easy-to-type English words (8 bits per word).
-var wordlist = [256]string{
-	"acorn", "agate", "alder", "amber", "anchor", "anise", "anvil", "apple",
-	"apron", "arbor", "arrow", "aspen", "atlas", "atoll", "autumn", "badge",
-	"bamboo", "banjo", "barley", "basalt", "basin", "beacon", "beech", "berry",
-	"birch", "bison", "bloom", "bluff", "boulder", "branch", "breeze", "bridge",
-	"brook", "cairn", "canyon", "canvas", "cardamom", "cedar", "chalk", "chime",
-	"cider", "cinder", "citron", "cliff", "clover", "cobalt", "comet", "compass",
-	"copper", "coral", "crane", "creek", "crest", "cricket", "crocus", "crown",
-	"crystal", "current", "cypress", "dagger", "dahlia", "dawn", "delta", "dewdrop",
-	"dipper", "dolphin", "drift", "drum", "dune", "eagle", "ember", "emerald",
-	"falcon", "fennel", "fern", "fiddle", "finch", "fjord", "flint", "flora",
-	"flute", "forest", "fossil", "foxglove", "frost", "gale", "garden", "garnet",
-	"geyser", "ginger", "glacier", "glade", "granite", "grove", "harbor", "harvest",
-	"hawk", "hazel", "heather", "heron", "hickory", "hollow", "horizon", "ibis",
-	"icicle", "indigo", "iris", "island", "ivory", "ivy", "jade", "jasmine",
-	"jasper", "juniper", "kayak", "kelp", "kestrel", "kettle", "lagoon", "lantern",
-	"larch", "lark", "laurel", "lavender", "ledge", "lemon", "lichen", "lilac",
-	"linden", "linnet", "lotus", "lupine", "lynx", "magpie", "maple", "marble",
-	"marsh", "meadow", "mesa", "meteor", "mica", "millet", "mint", "mist",
-	"monarch", "moon", "moss", "mulberry", "myrtle", "nebula", "nectar", "nettle",
-	"nutmeg", "oak", "oasis", "obsidian", "ochre", "olive", "onyx", "opal",
-	"orchard", "orchid", "oriole", "osprey", "otter", "owl", "paddle", "palm",
-	"panther", "papaya", "pebble", "pelican", "peony", "pepper", "perch", "petal",
-	"pewter", "phoenix", "pine", "pipit", "plover", "plum", "poplar", "poppy",
-	"prairie", "prism", "puffin", "quartz", "quail", "quince", "quiver", "radish",
-	"rain", "raven", "reed", "reef", "ridge", "river", "robin", "rowan",
-	"ruby", "saffron", "sage", "salmon", "sandal", "sapphire", "savanna", "sequoia",
-	"shale", "shell", "sierra", "silver", "slate", "snowdrop", "sorrel", "sparrow",
-	"spruce", "starling", "stone", "stream", "summit", "sundial", "swallow", "sycamore",
-	"tamarind", "tanager", "thistle", "thrush", "thyme", "timber", "topaz", "torch",
-	"torrent", "trail", "trillium", "trout", "tulip", "tundra", "turnip", "umber",
-	"urchin", "valley", "velvet", "verbena", "violet", "walnut", "warbler", "willow",
-	"wren", "yarrow", "yew", "zephyr", "zinnia", "zircon", "almond", "banyan",
 }
