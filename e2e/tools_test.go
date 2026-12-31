@@ -27,6 +27,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 	"unicode"
 
 	"github.com/FumingPower3925/libreutils/pkg/tools/archive"
@@ -532,6 +533,18 @@ func TestEncryption(t *testing.T) {
 	}
 }
 
+// waitScrubbed waits until the metadata scrubber has finished with what was
+// dropped. One file is reported by its result card and leaves the status line
+// empty; several are summed up in the status line.
+func (p *page) waitScrubbed() {
+	p.t.Helper()
+	p.waitFor(2*time.Minute, "the scrubber to finish", `() => {
+		if (document.getElementById('ms-drop').getAttribute('aria-disabled') === 'true') return false;
+		const text = document.querySelector('#ms-status').textContent;
+		return (text !== '' && !text.endsWith('…')) || !document.getElementById('ms-single').hidden;
+	}`)
+}
+
 // queueRow is one row of the compact metadata scrubber summary table.
 type queueRow struct {
 	Name        string `json:"name"`
@@ -543,13 +556,14 @@ type queueRow struct {
 
 // inspectorView is the focused metadata inspector state as shown on screen.
 type inspectorView struct {
-	Name        string      `json:"name"`
-	StatusClass string      `json:"statusClass"`
-	Headline    string      `json:"headline"`
-	Button      string      `json:"button"`
-	Entries     [][3]string `json:"entries"`
-	Warnings    []string    `json:"warnings"`
-	Kept        []string    `json:"kept"`
+	Name     string      `json:"name"`
+	Pill     string      `json:"pill"`
+	Headline string      `json:"headline"`
+	Button   string      `json:"button"`
+	InDialog bool        `json:"inDialog"`
+	Entries  [][3]string `json:"entries"`
+	Warnings []string    `json:"warnings"`
+	Kept     []string    `json:"kept"`
 }
 
 func makeE2EDOCX(t *testing.T) []byte {
@@ -600,15 +614,29 @@ func TestMetadataScrubber(t *testing.T) {
 		return byName
 	}
 
+	dialogOpen := func() bool {
+		var open bool
+		p.run(&open, `() => document.getElementById('ms-dialog').open`)
+		return open
+	}
+	closeDialog := func() {
+		if dialogOpen() {
+			p.press("Escape")
+			p.wait("the dialog to close", `() => !document.getElementById('ms-dialog').open`)
+		}
+	}
 	inspect := func(name string) inspectorView {
+		closeDialog()
 		btn := p.find(`(name) => Array.from(document.querySelectorAll('#ms-results tr.ms-row'))
 			.find((tr) => tr.querySelector('.ms-file-name').textContent === name)?.querySelector('.ms-file-btn')`, name)
 		p.click(btn)
+		p.wait("the inspector dialog to open", `() => document.getElementById('ms-dialog').open`)
 		var v inspectorView
 		p.run(&v, `() => ({
 			name: document.getElementById('ms-inspector-name').textContent,
-			statusClass: document.getElementById('ms-inspector-status').className,
-			headline: document.getElementById('ms-inspector-status').textContent,
+			pill: document.getElementById('ms-inspector-pill').hidden ? '' : document.getElementById('ms-inspector-pill').textContent,
+			headline: document.getElementById('ms-inspector-status').hidden ? '' : document.getElementById('ms-inspector-status').textContent,
+			inDialog: document.getElementById('ms-dialog').open && document.getElementById('ms-dialog').contains(document.getElementById('ms-inspector')),
 			button: document.getElementById('ms-inspector-download').hidden ? '' : document.getElementById('ms-inspector-download').textContent,
 			entries: Array.from(document.querySelectorAll('#ms-inspector-tbody tr'), (tr) => [
 				tr.children[0].textContent, tr.children[1].textContent, tr.children[2].textContent,
@@ -644,7 +672,7 @@ func TestMetadataScrubber(t *testing.T) {
 	if len(shown) != 8 {
 		t.Fatalf("%d queue rows, want 8: %v", len(shown), slices.Collect(maps.Keys(shown)))
 	}
-	if agg := p.text("#ms-aggregate"); !strings.Contains(agg, "8 files") || !strings.Contains(agg, "6 cleaned") || !strings.Contains(agg, "1 partial") {
+	if agg := p.text("#ms-aggregate"); !strings.Contains(agg, "8 files") || !strings.Contains(agg, "1 partial") || !strings.Contains(agg, "metadata fields removed") {
 		t.Errorf("aggregate bar = %q", agg)
 	}
 	// Compact queue stays bounded in height (no infinite vertical wall).
@@ -656,7 +684,7 @@ func TestMetadataScrubber(t *testing.T) {
 
 	// Inspect photo-camera.jpg: exact decoded GPS, camera model, author, and kept Orientation/ICC.
 	cam := inspect("photo-camera.jpg")
-	if cam.StatusClass != "status status-ok" || !strings.HasPrefix(cam.Headline, "Cleaned:") {
+	if !cam.InDialog || cam.Pill != "" || cam.Headline != "" {
 		t.Errorf("photo-camera.jpg inspector: %+v", cam)
 	}
 	hasEntry := func(entries [][3]string, substr string) bool {
@@ -673,7 +701,10 @@ func TestMetadataScrubber(t *testing.T) {
 		t.Errorf("photo-camera.jpg kept list lacks Orientation detail: %v", cam.Kept)
 	}
 
-	// Filter inside inspector narrows to GPS entry cleanly.
+	// Only a long list earns the filter; this one has more than six entries.
+	if len(cam.Entries) <= 6 {
+		t.Fatalf("photo-camera.jpg has %d entries, want more than 6 for the filter", len(cam.Entries))
+	}
 	p.fill("#ms-inspector-filter", "GPS")
 	var filteredCount int
 	p.run(&filteredCount, `() => document.querySelectorAll('#ms-inspector-tbody tr').length`)
@@ -683,7 +714,7 @@ func TestMetadataScrubber(t *testing.T) {
 
 	// Inspect photo-clean.jpg.
 	clean := inspect("photo-clean.jpg")
-	if clean.StatusClass != "status status-ok" || !strings.HasPrefix(clean.Headline, "Nothing to remove") || clean.Button != "Download a copy" {
+	if clean.Pill != "Already clean" || clean.Headline != "" || clean.Button != "Download a copy" {
 		t.Errorf("photo-clean.jpg inspector: %+v", clean)
 	}
 
@@ -695,11 +726,50 @@ func TestMetadataScrubber(t *testing.T) {
 
 	// Inspect scan-edited-twice.pdf: warning shown, never green.
 	partial := inspect("scan-edited-twice.pdf")
-	if partial.StatusClass != "status status-warn" || !strings.HasPrefix(partial.Headline, "Partially cleaned:") {
+	if partial.Pill != "Partial" || !strings.HasPrefix(partial.Headline, "Partially cleaned:") {
 		t.Errorf("scan-edited-twice.pdf inspector: %+v", partial)
 	}
 	if !slices.ContainsFunc(partial.Warnings, func(s string) bool { return strings.Contains(s, "saved 2 times incrementally") }) {
 		t.Errorf("scan-edited-twice.pdf warnings: %v", partial.Warnings)
+	}
+
+	// The dialog is centred over the page, holds the focus, and gives it back.
+	var box struct {
+		Left, Right, Top, Bottom, Width, Height float64
+		Modal                                   bool
+		Inside                                  bool
+	}
+	p.run(&box, `() => {
+		const r = document.getElementById('ms-dialog').getBoundingClientRect();
+		return {
+			Left: r.left, Right: window.innerWidth - r.right, Top: r.top, Bottom: window.innerHeight - r.bottom,
+			Width: r.width, Height: r.height,
+			Modal: document.getElementById('ms-dialog').matches(':modal'),
+			Inside: document.getElementById('ms-dialog').contains(document.activeElement),
+		};
+	}`)
+	if !box.Modal || !box.Inside || box.Left < 0 || box.Top < 0 || box.Bottom < -1 || box.Height <= 0 ||
+		box.Left-box.Right > 20 || box.Right-box.Left > 20 {
+		t.Errorf("the inspector dialog is not a centred modal that holds the focus: %+v", box)
+	}
+	if p.visible("#ms-single") {
+		t.Error("the single result card is shown next to the queue")
+	}
+	closeDialog()
+	var focusedOn string
+	p.run(&focusedOn, `() => document.activeElement.className`)
+	if !strings.Contains(focusedOn, "ms-file-btn") && !strings.Contains(focusedOn, "btn") {
+		t.Errorf("after Escape the focus is on %q, want the row that opened the dialog", focusedOn)
+	}
+	inspect("photo-clean.jpg")
+	p.click("#ms-inspector-close")
+	if dialogOpen() {
+		t.Error("the Close button left the dialog open")
+	}
+	inspect("photo-clean.jpg")
+	p.run(nil, `() => document.getElementById('ms-dialog').dispatchEvent(new MouseEvent('click', { bubbles: true }))`)
+	if dialogOpen() {
+		t.Error("clicking the backdrop left the dialog open")
 	}
 
 	// Individual download matches native Go output byte-for-byte.
@@ -767,8 +837,64 @@ func TestMetadataScrubber(t *testing.T) {
 	}
 
 	p.click("#ms-clear")
-	if left := rows(); len(left) != 0 || p.visible("#ms-clear") || p.visible("#ms-summary-panel") || p.visible("#ms-inspector") {
+	if left := rows(); len(left) != 0 || p.visible("#ms-clear") || p.visible("#ms-summary-panel") || p.visible("#ms-inspector") || p.visible("#ms-single") {
 		t.Errorf("after clearing, %d rows remain or panels still visible", len(left))
+	}
+}
+
+// One file is one result card: no queue, no dialog, no second status.
+func TestMetadataScrubberSingleFile(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/metadata-scrubber/")
+	golden := repoFile("pkg", "tools", "metadatascrubber", "testdata", "golden")
+	p.choose("#ms-drop", filepath.Join(golden, "photo-camera.jpg"))
+	p.waitScrubbed()
+
+	if p.visible("#ms-summary-panel") || p.visible("#ms-download-all") || p.visible("#ms-inspector-close") {
+		t.Error("a single file shows the queue")
+	}
+	if !p.visible("#ms-single") || p.text("#ms-inspector-name") != "photo-camera.jpg" {
+		t.Errorf("the result card is not shown for the file: %q", p.text("#ms-inspector-name"))
+	}
+	if message, _ := p.status("#ms-status"); message != "" {
+		t.Errorf("the status line repeats the result: %q", message)
+	}
+	if p.visible("#ms-inspector-pill") || p.visible("#ms-inspector-status") {
+		t.Error("a plainly cleaned file carries a pill or a banner")
+	}
+	if meta := p.text("#ms-inspector-meta"); !strings.HasPrefix(meta, "JPEG · ") || !strings.HasSuffix(meta, " cleared") {
+		t.Errorf("the result card meta line is %q", meta)
+	}
+	var texts struct {
+		Cleaned int  `json:"cleaned"`
+		Buttons int  `json:"buttons"`
+		Rows    int  `json:"rows"`
+		Filter  bool `json:"filter"`
+		Kept    bool `json:"kept"`
+	}
+	p.run(&texts, `() => {
+		const visibleText = (needle) => Array.from(document.querySelectorAll('main *'))
+			.filter((n) => n.children.length === 0 && n.getClientRects().length > 0 && n.textContent.includes(needle)).length;
+		return {
+			cleaned: visibleText('Cleaned') + visibleText('CLEANED') + visibleText('1 cleaned'),
+			buttons: Array.from(document.querySelectorAll('button')).filter((b) => b.getClientRects().length > 0 && b.textContent.startsWith('Download')).length,
+			rows: document.querySelectorAll('#ms-inspector-tbody tr').length,
+			filter: !document.getElementById('ms-inspector-filter-wrap').hidden,
+			kept: document.querySelectorAll('#ms-inspector-kept li').length > 0,
+		};
+	}`)
+	if texts.Cleaned != 0 || texts.Buttons != 1 || texts.Rows == 0 || !texts.Kept {
+		t.Errorf("single result card: %+v", texts)
+	}
+	if texts.Filter != (texts.Rows > 6) {
+		t.Errorf("the filter is shown=%v with %d rows, want it only above 6", texts.Filter, texts.Rows)
+	}
+
+	// A second file turns the card into a queue.
+	p.choose("#ms-drop", filepath.Join(golden, "photo-clean.jpg"))
+	p.waitScrubbed()
+	if p.visible("#ms-single") || !p.visible("#ms-summary-panel") {
+		t.Error("two files do not show the queue alone")
 	}
 }
 
@@ -903,8 +1029,9 @@ func TestDropzone(t *testing.T) {
 	if !slices.Equal(drag.Highlight, []bool{true, true, false, false}) || !drag.Allowed {
 		t.Errorf("dragging over the zone: highlighted %v (want on, on, off, off); dropping allowed: %v", drag.Highlight, drag.Allowed)
 	}
-	if message, kind := p.waitStatus("#ms-status"); message != "Done: 1 file cleaned." || kind != "ok" {
-		t.Errorf("after dropping a file: %q (%s)", message, kind)
+	p.waitScrubbed()
+	if message, _ := p.status("#ms-status"); message != "" {
+		t.Errorf("after dropping one file the status line says %q, want the result card alone", message)
 	}
 	// The foot of the zone names what was dropped, and its size.
 	if got, want := p.text("#ms-drop .dropzone-file"), "dropped.jpg"+formatSize(len(readFile(t, photo))); got != want {
@@ -933,7 +1060,7 @@ func TestDropzone(t *testing.T) {
 				t.Fatalf("pressing %q on the dropzone did not open a file chooser", key)
 			}
 		}
-		p.waitStatus("#ms-status")
+		p.waitScrubbed()
 		if len(p.choosers) != 0 {
 			t.Errorf("pressing %q opened more than one file chooser", key)
 		}
@@ -946,9 +1073,9 @@ func TestDropzone(t *testing.T) {
 
 	// Choosing the same file twice in a row works: the input is reset.
 	p.choose("#ms-drop", photo)
-	p.waitStatus("#ms-status")
+	p.waitScrubbed()
 	p.choose("#ms-drop", photo)
-	p.waitStatus("#ms-status")
+	p.waitScrubbed()
 	p.run(&results, `() => document.querySelectorAll('#ms-results tr.ms-row[data-state="cleaned"]').length`)
 	if results != 5 {
 		t.Errorf("%d files were cleaned, want 5", results)

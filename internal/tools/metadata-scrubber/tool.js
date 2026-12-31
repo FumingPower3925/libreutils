@@ -171,10 +171,16 @@ export async function packZipStore(files) {
 
 const STATE_LABELS = {
   cleaned: 'Cleaned',
-  clean: 'Clean',
+  clean: 'Already clean',
   partial: 'Partial',
   error: 'Error',
 };
+
+// The queue shows this many files until it is expanded.
+export const QUEUE_INITIAL = 10;
+export const QUEUE_STEP = 50;
+// The tag filter of the inspector only earns its place on long lists.
+export const FILTER_MIN_ENTRIES = 6;
 
 export function init(lu) {
   const { $, el } = lu;
@@ -185,11 +191,24 @@ export function init(lu) {
   const aggregate = $('#ms-aggregate');
   const downloadAll = $('#ms-download-all');
   const tableBody = $('#ms-results');
+  const queueSearchWrap = $('#ms-queue-search');
+  const queueSearch = $('#ms-search');
+  const emptyFilter = $('#ms-empty-filter');
+  const pager = $('#ms-pager');
+  const pagerNote = $('#ms-more');
+  const showMoreBtn = $('#ms-show-more');
+  const showAllBtn = $('#ms-show-all');
+  const collapseBtn = $('#ms-collapse');
 
+  const single = $('#ms-single');
+  const dialog = $('#ms-dialog');
   const inspector = $('#ms-inspector');
+  const inspLabel = $('#ms-inspector-label');
   const inspName = $('#ms-inspector-name');
+  const inspPill = $('#ms-inspector-pill');
   const inspMeta = $('#ms-inspector-meta');
   const inspDownload = $('#ms-inspector-download');
+  const inspClose = $('#ms-inspector-close');
   const inspStatus = $('#ms-inspector-status');
   const inspWarnings = $('#ms-inspector-warnings');
   const inspFilterWrap = $('#ms-inspector-filter-wrap');
@@ -200,42 +219,81 @@ export function init(lu) {
   const inspKept = $('#ms-inspector-kept');
 
   const records = [];
+  const rows = new Map();
   let nextId = 1;
   let selectedId = null;
+  let visibleRows = QUEUE_INITIAL;
+  // Files still to come in the drop being processed, so that the first file
+  // of a batch does not flash up as a single result.
+  let upcoming = 0;
+  let opener = null;
 
-  const updateAggregate = () => {
+  // The aggregate adds what the status line does not say; it is no second tally of states.
+  const aggregateText = () => {
+    const partial = records.filter((r) => r.state === 'partial').length;
+    const failed = records.filter((r) => r.state === 'error').length;
+    const removed = records.reduce((sum, r) => sum + r.removedCount, 0);
+    return [
+      count(records.length, 'file'),
+      partial && `${partial} partial`,
+      failed && `${failed} failed`,
+      `${count(removed, 'metadata field')} removed`,
+    ].filter(Boolean).join(' · ');
+  };
+
+  const filteredRecords = () => {
+    const q = queueSearch.value.trim().toLowerCase();
+    if (!q || records.length <= QUEUE_INITIAL) return records;
+    return records.filter((r) => r.file.name.toLowerCase().includes(q)
+      || r.formatLabel.toLowerCase().includes(q)
+      || STATE_LABELS[r.state].toLowerCase().includes(q));
+  };
+
+  const renderQueue = () => {
     const total = records.length;
-    summaryPanel.hidden = total === 0;
+    const searchable = total > QUEUE_INITIAL;
+    queueSearchWrap.hidden = !searchable;
+    const matched = filteredRecords();
+    const shown = Math.min(visibleRows, matched.length);
+    tableBody.replaceChildren(...matched.slice(0, shown).map((r) => rows.get(r.id)));
+    emptyFilter.hidden = matched.length > 0;
+
+    const remaining = matched.length - shown;
+    const showPager = matched.length > QUEUE_INITIAL;
+    pager.hidden = !showPager;
+    if (showPager) {
+      pagerNote.textContent = `Showing ${shown} of ${matched.length} files`;
+      showMoreBtn.hidden = remaining <= 0;
+      showAllBtn.hidden = remaining <= 0;
+      if (remaining > 0) {
+        showMoreBtn.textContent = `Show ${Math.min(QUEUE_STEP, remaining)} more`;
+        showAllBtn.textContent = `Show all ${matched.length}`;
+      }
+      collapseBtn.hidden = shown <= QUEUE_INITIAL;
+    }
+  };
+
+  // One file is a single result card, two or more a queue; the inspector of a
+  // queue row is a dialog, so there is never a third card at the foot of the page.
+  const render = () => {
+    const total = records.length;
     clear.hidden = total === 0;
+    const multi = total + upcoming >= 2;
+    summaryPanel.hidden = !multi || total === 0;
+    single.hidden = multi || total === 0;
     if (total === 0) {
-      inspector.hidden = true;
+      if (dialog.open) dialog.close();
       selectedId = null;
       return;
     }
-    let cleaned = 0;
-    let clean = 0;
-    let partial = 0;
-    let failed = 0;
-    let removedTotal = 0;
-    let downloadable = 0;
-    for (const r of records) {
-      if (r.state === 'cleaned') cleaned++;
-      else if (r.state === 'clean') clean++;
-      else if (r.state === 'partial') partial++;
-      else failed++;
-      removedTotal += r.removedCount;
-      if (r.blob) downloadable++;
+    if (multi) {
+      aggregate.textContent = aggregateText();
+      downloadAll.hidden = records.filter((r) => r.blob).length < 2;
+      renderQueue();
+    } else {
+      if (dialog.open) dialog.close();
+      showInspector(records[0], false);
     }
-    const segs = [
-      count(total, 'file'),
-      cleaned && `${cleaned} cleaned`,
-      clean && `${clean} clean`,
-      partial && `${partial} partial`,
-      failed && `${failed} failed`,
-      `${count(removedTotal, 'metadata field')} removed`,
-    ].filter(Boolean);
-    aggregate.textContent = segs.join(' · ');
-    downloadAll.hidden = downloadable < 2;
   };
 
   const renderMetaRows = (rec, query) => {
@@ -270,21 +328,27 @@ export function init(lu) {
     )));
   };
 
-  const selectRecord = (id) => {
-    const rec = records.find((r) => r.id === id);
-    if (!rec) return;
-    selectedId = id;
-    for (const row of tableBody.children) {
-      const active = Number(row.dataset.id) === id;
-      row.setAttribute('aria-selected', String(active));
-      if (active) row.scrollIntoView({ block: 'nearest' });
-    }
-
-    inspector.hidden = false;
+  // showInspector fills the inspector with one record. inDialog says where it
+  // lives: in the dialog of a queue, or in the single result card.
+  const showInspector = (rec, inDialog) => {
+    selectedId = rec.id;
+    const home = inDialog ? dialog : single;
+    if (inspector.parentElement !== home) home.append(inspector);
+    inspLabel.textContent = inDialog ? 'Metadata inspector' : 'Result';
+    inspClose.hidden = !inDialog;
     inspName.textContent = rec.file.name;
     inspMeta.textContent = rec.metaLine;
+
+    // The pill names only what needs attention; a plain cleaned file says nothing extra.
+    inspPill.hidden = rec.state === 'cleaned';
+    inspPill.textContent = STATE_LABELS[rec.state];
+    inspPill.dataset.state = rec.state;
+
+    // The line under the title is for trouble only, never a repeat of the pill.
+    const wordy = rec.state === 'partial' || rec.state === 'error';
+    inspStatus.hidden = !wordy;
     inspStatus.className = `status status-${rec.kind}`;
-    inspStatus.textContent = rec.headline;
+    inspStatus.textContent = wordy ? rec.headline : '';
 
     if (rec.blob) {
       inspDownload.hidden = false;
@@ -302,7 +366,7 @@ export function init(lu) {
     }
 
     inspFilter.value = '';
-    inspFilterWrap.hidden = rec.displayEntries.length < 6;
+    inspFilterWrap.hidden = rec.displayEntries.length <= FILTER_MIN_ENTRIES;
     renderMetaRows(rec, '');
 
     inspKept.replaceChildren();
@@ -318,6 +382,32 @@ export function init(lu) {
     }
   };
 
+  const openDialog = (rec, from) => {
+    opener = from ?? null;
+    showInspector(rec, true);
+    if (!dialog.open) dialog.showModal();
+    dialog.scrollTop = 0;
+    // Not the filter field: a search field swallows Escape, and the dialog should close on it.
+    inspClose.focus();
+  };
+
+  dialog.addEventListener('click', (event) => {
+    // The dialog has no padding of its own, so a click on it is a click on the backdrop.
+    if (event.target === dialog) dialog.close();
+  });
+  dialog.addEventListener('close', () => {
+    const back = opener?.isConnected ? opener : zone;
+    opener = null;
+    back.focus();
+  });
+  inspClose.addEventListener('click', () => dialog.close());
+  inspFilter.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && dialog.open) {
+      event.preventDefault();
+      dialog.close();
+    }
+  });
+
   inspFilter.addEventListener('input', () => {
     const rec = records.find((r) => r.id === selectedId);
     if (rec) renderMetaRows(rec, inspFilter.value);
@@ -329,12 +419,13 @@ export function init(lu) {
   });
 
   const buildRow = (rec) => {
-    const row = el('tr', { class: 'ms-row', data: { id: String(rec.id), state: rec.state }, 'aria-selected': 'false' },
+    const inspect = (event) => openDialog(rec, event.currentTarget);
+    const row = el('tr', { class: 'ms-row', data: { id: String(rec.id), state: rec.state } },
       el('td', {},
         el('button', {
           type: 'button',
           class: 'ms-file-btn',
-          on: { click: () => selectRecord(rec.id) },
+          on: { click: inspect },
         }, el('span', { class: 'ms-file-name', text: rec.file.name })),
       ),
       el('td', {}, el('span', { class: 'ms-format', text: rec.formatLabel })),
@@ -347,12 +438,14 @@ export function init(lu) {
             type: 'button',
             class: 'btn btn-quiet',
             text: 'Inspect',
-            on: { click: () => selectRecord(rec.id) },
+            'aria-label': `Inspect ${rec.file.name}`,
+            on: { click: inspect },
           }),
           rec.blob && el('button', {
             type: 'button',
             class: 'btn btn-secondary',
             text: 'Download',
+            'aria-label': `Download ${rec.file.name}`,
             on: {
               click: (event) => {
                 event.stopPropagation();
@@ -365,7 +458,7 @@ export function init(lu) {
     );
     row.addEventListener('click', (event) => {
       if (event.target.closest('button')) return;
-      selectRecord(rec.id);
+      openDialog(rec, row.querySelector('.ms-file-btn'));
     });
     return row;
   };
@@ -385,8 +478,15 @@ export function init(lu) {
     const sizeText = report.originalSize === report.scrubbedSize
       ? lu.formatBytes(report.originalSize)
       : `${lu.formatBytes(report.originalSize)} → ${lu.formatBytes(report.scrubbedSize)}`;
-    const streamedNote = report.streamed ? ' · streamed' : '';
-    const clearedNote = report.metadataBytesCleared > 0 ? ` · ${lu.formatBytes(report.metadataBytesCleared)} cleared` : '';
+    const cleared = report.metadataBytesCleared > 0
+      ? report.metadataBytesCleared
+      : Math.max(0, report.originalSize - report.scrubbedSize);
+    const metaLine = [
+      formatLabel,
+      lu.formatBytes(report.originalSize),
+      cleared > 0 && `${lu.formatBytes(cleared)} cleared`,
+      report.streamed && 'streamed',
+    ].filter(Boolean).join(' · ');
     return {
       id: nextId++,
       file,
@@ -399,7 +499,7 @@ export function init(lu) {
       removedCount,
       displayEntries: fallbackEntries,
       sizeCompact: report.streamed ? `${sizeText} (streamed)` : sizeText,
-      metaLine: `${formatLabel} · ${sizeText}${clearedNote}${streamedNote}`,
+      metaLine,
     };
   };
 
@@ -423,8 +523,7 @@ export function init(lu) {
     if (working) return;
     working = true;
     const tallyByState = { clean: 0, cleaned: 0, partial: 0, error: 0 };
-    let firstInterestingId = null;
-    let firstAddedId = null;
+    upcoming = files.length;
     try {
       await lu.busy([zone, clear, downloadAll], async () => {
         for (const [index, file] of files.entries()) {
@@ -439,21 +538,22 @@ export function init(lu) {
           }
           tallyByState[rec.state]++;
           records.push(rec);
-          tableBody.append(buildRow(rec));
-          firstAddedId ??= rec.id;
-          if (firstInterestingId == null && (rec.state === 'cleaned' || rec.state === 'partial')) {
-            firstInterestingId = rec.id;
-          }
-          updateAggregate();
+          rows.set(rec.id, buildRow(rec));
+          upcoming--;
+          render();
         }
       });
     } finally {
       working = false;
+      upcoming = 0;
     }
+    render();
 
-    if (firstInterestingId != null) selectRecord(firstInterestingId);
-    else if (firstAddedId != null) selectRecord(firstAddedId);
-
+    // A lone file is reported by its result card; the status line is for batches.
+    if (records.length < 2) {
+      lu.setStatus(status, '');
+      return;
+    }
     const { clean, cleaned, partial, error } = tallyByState;
     const parts = [
       cleaned && `${count(cleaned, 'file')} cleaned`,
@@ -480,11 +580,30 @@ export function init(lu) {
     }
   });
 
+  queueSearch.addEventListener('input', () => {
+    visibleRows = QUEUE_INITIAL;
+    renderQueue();
+  });
+  showMoreBtn.addEventListener('click', () => {
+    visibleRows += QUEUE_STEP;
+    renderQueue();
+  });
+  showAllBtn.addEventListener('click', () => {
+    visibleRows = filteredRecords().length;
+    renderQueue();
+  });
+  collapseBtn.addEventListener('click', () => {
+    visibleRows = QUEUE_INITIAL;
+    renderQueue();
+  });
+
   clear.addEventListener('click', () => {
     records.length = 0;
-    selectedId = null;
+    rows.clear();
+    visibleRows = QUEUE_INITIAL;
+    queueSearch.value = '';
     tableBody.replaceChildren();
-    updateAggregate();
+    render();
     lu.setStatus(status, '');
   });
 }

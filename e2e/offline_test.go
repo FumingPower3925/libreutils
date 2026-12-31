@@ -339,8 +339,9 @@ func TestUpgradeFromTheFirstRelease(t *testing.T) {
 
 	// And the tool it arrived at works.
 	p.choose("#ms-drop", repoFile("pkg", "tools", "metadatascrubber", "testdata", "golden", "photo-camera.jpg"))
-	if message, kind := p.waitStatus("#ms-status"); message != "Done: 1 file cleaned." || kind != "ok" {
-		t.Errorf("after the upgrade: %q (%s)", message, kind)
+	p.waitScrubbed()
+	if name := p.text("#ms-inspector-name"); name != "photo-camera.jpg" || !p.visible("#ms-single") {
+		t.Errorf("after the upgrade the result card shows %q", name)
 	}
 
 	// The worker of the first release may have been saving a file while it
