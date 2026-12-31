@@ -44,8 +44,9 @@ var colorTokens = []colorToken{
 	{"warn-text", "#7d4207", "#efc066"},
 	{"error-bg", "#f8e4e0", "#2f1614"},
 	{"error-text", "#a0241b", "#ff9d90"},
-	// The only colour with transparency: the tint of the update notice's shadow.
+	// Transparent overlays: the update notice's shadow and modal dialog backdrop.
 	{"shadow", "#1415171a", "#00000080"},
+	{"backdrop", "#14151773", "#000000b8"},
 }
 
 // textPairs lists every combination of text colour and background the style

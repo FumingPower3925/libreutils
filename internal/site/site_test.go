@@ -218,6 +218,7 @@ func TestPagesAreCompleteAndSafe(t *testing.T) {
 		"https://www.gnu.org/licenses/agpl-3.0.en.html",
 		"https://www.eff.org/deeplinks/2016/07/new-wordlists-random-passphrases",
 		"https://github.com/ulikunitz/xz",
+		"https://github.com/yeka/zip",
 		"https://github.com/klauspost/compress",
 		"https://github.com/bodgit/sevenzip",
 		"https://github.com/nwaples/rardecode",
@@ -474,8 +475,8 @@ func TestLegalAndAboutPages(t *testing.T) {
 		"wasi-libc", "Copyright (c) 2015-2017 Nuxi", "Copyright © 2005-2020 Rich Felker",
 		"Copyright (c) Maragu ApS", "MIT",
 		"EFF Large Wordlist", "CC-BY-3.0, Electronic Frontier Foundation", "Creative Commons Attribution 3.0",
-		"Ulrich Kunitz", "Klaus Post", "Matt Dainty", "Nicholas Waples", "Joe Tsai",
-		"Pierre Curto", "Brotli Authors", "Clayton Stangeland", "HashiCorp, Inc.", "MPL-2.0",
+		"Ulrich Kunitz", "Alex Mullins", "Klaus Post", "Matt Dainty", "Nicholas Waples", "Joe Tsai",
+		"Pierre Curto", "Brotli Authors", "Clayton Stangeland", "HashiCorp, Inc.", "MPL-2.0", "golang.org/x/crypto",
 		"no cookies", "They are not sent to this site or to anyone else", "Cloudflare Pages", "light or dark theme",
 	} {
 		if !strings.Contains(legal, want) {

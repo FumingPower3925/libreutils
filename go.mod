@@ -11,6 +11,7 @@ require (
 	github.com/nwaples/rardecode/v2 v2.4.7
 	github.com/pierrec/lz4/v4 v4.2.0
 	github.com/ulikunitz/xz v0.5.18
+	github.com/yeka/zip v0.0.0-20231116150916-03d6312748a9
 	golang.org/x/crypto v0.62.0
 	lukechampine.com/blake3 v1.5.3
 	maragu.dev/gomponents v1.4.0

@@ -191,6 +191,7 @@ var thirdParty = map[string][]string{
 		"github.com/nwaples/rardecode/v2",
 		"github.com/pierrec/lz4/v4",
 		"github.com/ulikunitz/xz",
+		"github.com/yeka/zip",
 	},
 	"pkg/tools/checksum": {
 		"github.com/cespare/xxhash/v2",

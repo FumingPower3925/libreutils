@@ -1453,23 +1453,47 @@ func TestArchiveManager(t *testing.T) {
 		t.Errorf("default largest-first listing = %v, want data.bin first", got)
 	}
 
-	// Single-file preview: text and image.
+	// Single-file preview in centered hovering <dialog> modal: text and image.
 	previewTxt := p.find(`() => Array.from(document.querySelectorAll('#am-entries tr'))
 		.find((row) => row.cells[0].textContent === 'notes.txt')?.querySelector('button[aria-label^="Preview"]')`)
 	p.click(previewTxt)
-	p.wait("text preview", `() => !document.getElementById('am-preview').hidden && document.querySelector('#am-preview-body pre')?.textContent.includes('remember the milk')`)
+	p.wait("text preview modal", `() => document.getElementById('am-preview').open && document.querySelector('#am-preview-body pre')?.textContent.includes('remember the milk')`)
+	var modalBox struct {
+		Open      bool    `json:"open"`
+		CenteredX float64 `json:"centeredX"`
+		CenteredY float64 `json:"centeredY"`
+	}
+	p.run(&modalBox, `() => {
+		const d = document.getElementById('am-preview');
+		const r = d.getBoundingClientRect();
+		return {
+			open: d.open,
+			centeredX: Math.abs((r.left + r.width / 2) - window.innerWidth / 2),
+			centeredY: Math.abs((r.top + r.height / 2) - window.innerHeight / 2),
+		};
+	}`)
+	if !modalBox.Open || modalBox.CenteredX > 16 || modalBox.CenteredY > 40 {
+		t.Errorf("preview modal geometry = %+v, want open and centered", modalBox)
+	}
+	// Escape closes the modal cleanly and restores focus to the triggering Preview button.
+	p.press("Escape")
+	p.wait("modal closed on Escape", `() => !document.getElementById('am-preview').open`)
+	var focusedLabel string
+	p.run(&focusedLabel, `() => document.activeElement?.getAttribute('aria-label') ?? ''`)
+	if focusedLabel != "Preview notes.txt" {
+		t.Errorf("after Escape focus = %q, want Preview notes.txt", focusedLabel)
+	}
 
 	previewImg := p.find(`() => Array.from(document.querySelectorAll('#am-entries tr'))
 		.find((row) => row.cells[0].textContent === 'photo.jpg')?.querySelector('button[aria-label^="Preview"]')`)
 	p.click(previewImg)
 	p.wait("image preview", `() => {
+		const d = document.getElementById('am-preview');
 		const img = document.querySelector('#am-preview-body img');
-		return Boolean(img && img.src.startsWith('blob:') && img.complete && img.naturalWidth > 0);
+		return Boolean(d.open && img && img.src.startsWith('blob:') && img.complete && img.naturalWidth > 0);
 	}`)
 	p.click("#am-preview-close")
-	if p.visible("#am-preview") {
-		t.Error("preview drawer stayed visible after Close")
-	}
+	p.wait("modal closed on Close", `() => !document.getElementById('am-preview').open`)
 
 	// Single-file extract directly from the row without extracting the whole archive.
 	dlTxt := p.find(`() => Array.from(document.querySelectorAll('#am-entries tr'))
@@ -1540,13 +1564,20 @@ func TestArchiveManager(t *testing.T) {
 		previewBtn := p.find(`() => Array.from(document.querySelectorAll('#am-entries tr'))
 			.find((row) => row.cells[0].textContent === 'docs/readme.txt')?.querySelector('button[aria-label^="Preview"]')`)
 		p.click(previewBtn)
-		p.wait(tc.file+" preview", `() => !document.getElementById('am-preview').hidden && document.querySelector('#am-preview-body pre')?.textContent.includes('LibreUtils sample archive fixture')`)
+		p.wait(tc.file+" preview", `() => document.getElementById('am-preview').open && document.querySelector('#am-preview-body pre')?.textContent.includes('LibreUtils sample archive fixture')`)
+		p.click("#am-preview-close")
+		p.wait(tc.file+" modal close", `() => !document.getElementById('am-preview').open`)
 	}
 
-	// Encrypted RAR reports a clean password-protected error.
+	// Encrypted RAR shows the interactive password unlock prompt instead of a dead-end error.
 	p.choose("#am-drop", repoFile("pkg", "tools", "archive", "testdata", "encrypted.rar"))
-	if message, kind := p.waitStatus("#am-status"); kind != "error" || !strings.Contains(strings.ToLower(message), "password") {
-		t.Errorf("encrypted.rar status = %q (%s)", message, kind)
+	p.wait("encrypted.rar unlock prompt", `() => !document.getElementById('am-unlock').hidden`)
+	if got := p.text("#am-unlock-title"); !strings.Contains(got, "encrypted.rar") {
+		t.Errorf("encrypted.rar unlock title = %q", got)
+	}
+	p.click("#am-unlock-cancel")
+	if p.visible("#am-unlock") {
+		t.Error("unlock prompt stayed visible after Clear")
 	}
 
 	// What is not an archive is refused, and nothing stale stays behind.
@@ -1658,7 +1689,7 @@ func TestArchiveManagerLargeArchiveBrowser(t *testing.T) {
 		t.Errorf("match count = %q, want 1 / 512", got)
 	}
 	p.click(`#am-entries tr button[aria-label^="Preview"]`)
-	p.wait("truncated text preview", `() => !document.getElementById('am-preview').hidden && !document.getElementById('am-preview-notice').hidden`)
+	p.wait("truncated text preview", `() => document.getElementById('am-preview').open && !document.getElementById('am-preview-notice').hidden`)
 	if got := p.text("#am-preview-notice"); !strings.Contains(got, "512.0 KB") {
 		t.Errorf("truncation notice = %q", got)
 	}
@@ -1666,24 +1697,32 @@ func TestArchiveManagerLargeArchiveBrowser(t *testing.T) {
 	if dlName != "huge-log.txt" || !bytes.Equal(dlBytes, hugeLog) {
 		t.Errorf("preview full download saved %q (%d bytes), want huge-log.txt (%d bytes)", dlName, len(dlBytes), len(hugeLog))
 	}
+	p.click("#am-preview-close")
+	p.wait("close text modal", `() => !document.getElementById('am-preview').open`)
 
 	// Image preview.
 	p.fill("#am-search", "badge.png")
 	p.click(`#am-entries tr button[aria-label^="Preview"]`)
 	p.wait("png preview", `() => {
 		const img = document.querySelector('#am-preview-body img');
-		return Boolean(img && img.src.startsWith('blob:') && img.complete && img.naturalWidth === 64);
+		return Boolean(document.getElementById('am-preview').open && img && img.src.startsWith('blob:') && img.complete && img.naturalWidth === 64);
 	}`)
+	p.click("#am-preview-close")
+	p.wait("close image modal", `() => !document.getElementById('am-preview').open`)
 
 	// Binary hex preview.
 	p.fill("#am-search", "firmware.bin")
 	p.click(`#am-entries tr button[aria-label^="Preview"]`)
-	p.wait("hex preview", `() => document.querySelector('#am-preview-body pre')?.textContent.includes('00 01 02 03')`)
+	p.wait("hex preview", `() => document.getElementById('am-preview').open && document.querySelector('#am-preview-body pre')?.textContent.includes('00 01 02 03')`)
+	p.click("#am-preview-close")
+	p.wait("close hex modal", `() => !document.getElementById('am-preview').open`)
 
 	// PDF preview (summary + Open in new tab, zero CSP errors).
 	p.fill("#am-search", "manual.pdf")
 	p.click(`#am-entries tr button[aria-label^="Preview"]`)
-	p.wait("pdf preview", `() => document.querySelector('#am-preview-body')?.textContent.includes('Open in new tab')`)
+	p.wait("pdf preview", `() => document.getElementById('am-preview').open && document.querySelector('#am-preview-body')?.textContent.includes('Open in new tab')`)
+	p.press("Escape")
+	p.wait("close pdf modal on Escape", `() => !document.getElementById('am-preview').open`)
 
 	// Clear search restores Top-5 view.
 	p.click("#am-search-clear")
@@ -1693,6 +1732,139 @@ func TestArchiveManagerLargeArchiveBrowser(t *testing.T) {
 	p.run(&rowCount, `() => document.querySelectorAll('#am-entries tr').length`)
 	if rowCount != 5 {
 		t.Errorf("after clear rows = %d, want 5", rowCount)
+	}
+}
+
+func TestArchiveManagerPasswordsAndCompressionLevels(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/archive-manager/")
+
+	const passphrase = "archival-vermilion-secret"
+	compressible := bytes.Repeat([]byte("LibreUtils archive compression benchmark line 0123456789\n"), 400)
+	secretNote := []byte("Top secret AES-256 note for modal preview verification.\n")
+
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "benchmark.log")
+	notePath := filepath.Join(dir, "vault-note.txt")
+	if err := os.WriteFile(logPath, compressible, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(notePath, secretNote, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	p.click("#am-tab-create-tab")
+	p.choose("#am-add-drop", logPath, notePath)
+	p.fill("#am-name", "levels-test")
+
+	// Format-aware controls: TAR disables compression level & password; TAR.GZ disables Store & password.
+	p.set("#am-format", "tar")
+	var tarState struct {
+		LevelDisabled  bool `json:"levelDisabled"`
+		LevelNoteShown bool `json:"levelNoteShown"`
+		PassDisabled   bool `json:"passDisabled"`
+		PassNoteShown  bool `json:"passNoteShown"`
+	}
+	p.run(&tarState, `() => ({
+		levelDisabled: document.getElementById('am-level').disabled,
+		levelNoteShown: !document.getElementById('am-level-note').hidden,
+		passDisabled: document.getElementById('am-create-password').disabled,
+		passNoteShown: !document.getElementById('am-password-note').hidden,
+	})`)
+	if !tarState.LevelDisabled || !tarState.LevelNoteShown || !tarState.PassDisabled || !tarState.PassNoteShown {
+		t.Errorf("TAR option state = %+v, want all true", tarState)
+	}
+
+	p.set("#am-format", "tar.gz")
+	var gzState struct {
+		StoreDisabled bool   `json:"storeDisabled"`
+		LevelValue    string `json:"levelValue"`
+		PassDisabled  bool   `json:"passDisabled"`
+	}
+	p.run(&gzState, `() => ({
+		storeDisabled: document.querySelector('#am-level option[value="store"]').disabled,
+		levelValue: document.getElementById('am-level').value,
+		passDisabled: document.getElementById('am-create-password').disabled,
+	})`)
+	if !gzState.StoreDisabled || gzState.LevelValue != "default" || !gzState.PassDisabled {
+		t.Errorf("TAR.GZ option state = %+v", gzState)
+	}
+
+	// Switch back to ZIP: compare Store vs Maximum sizes.
+	p.set("#am-format", "zip")
+	p.set("#am-level", "store")
+	_, storedZip := p.download(func() { p.click("#am-create") })
+	p.waitStatus("#am-status")
+
+	p.set("#am-level", "best")
+	_, bestZip := p.download(func() { p.click("#am-create") })
+	p.waitStatus("#am-status")
+	if len(storedZip) <= len(bestZip)*4 {
+		t.Errorf("expected Store ZIP (%d B) to be much larger than Maximum ZIP (%d B)", len(storedZip), len(bestZip))
+	}
+
+	// Create an AES-256 password-protected ZIP.
+	p.fill("#am-name", "protected")
+	p.set("#am-level", "default")
+	p.fill("#am-create-password", passphrase)
+	p.click("#am-create-password-show")
+	var inputType string
+	p.run(&inputType, `() => document.getElementById('am-create-password').type`)
+	if inputType != "text" {
+		t.Errorf("Show toggle did not reveal create password: type=%q", inputType)
+	}
+	p.click("#am-create-password-show")
+
+	encName, encZip := p.download(func() { p.click("#am-create") })
+	if message, kind := p.waitStatus("#am-status"); kind != "ok" || !strings.Contains(message, "AES-256 encrypted") {
+		t.Errorf("creating encrypted ZIP: %q (%s)", message, kind)
+	}
+	if encName != "protected.zip" {
+		t.Errorf("encrypted ZIP name = %q, want protected.zip", encName)
+	}
+
+	// Re-open the encrypted ZIP in Open tab -> interactive unlock prompt appears.
+	p.click("#am-tab-open-tab")
+	p.choose("#am-drop", tempFile(t, "protected.zip", encZip))
+	p.wait("unlock prompt & listing", `() => !document.getElementById('am-unlock').hidden && !document.getElementById('am-listing').hidden`)
+
+	// Wrong password fails cleanly with retry state without re-dropping.
+	p.fill("#am-unlock-password", "wrong-passphrase")
+	p.click("#am-unlock-submit")
+	p.wait("wrong password message", `() => !document.getElementById('am-unlock-error').hidden && document.getElementById('am-unlock-error').textContent.includes('Wrong password')`)
+	if !p.visible("#am-unlock") {
+		t.Error("unlock prompt disappeared after wrong password")
+	}
+
+	// Right password unlocks the archive cleanly and enables preview + extraction.
+	p.fill("#am-unlock-password", passphrase)
+	p.click("#am-unlock-submit")
+	p.wait("archive unlocked", `() => document.getElementById('am-unlock').hidden && !document.getElementById('am-extract').disabled`)
+	if message, kind := p.status("#am-status"); kind != "ok" || !strings.Contains(message, "unlocked") {
+		t.Errorf("unlock status = %q (%s)", message, kind)
+	}
+
+	// Open the hovering <dialog> preview modal on an encrypted entry.
+	previewNote := p.find(`() => Array.from(document.querySelectorAll('#am-entries tr'))
+		.find((row) => row.cells[0].textContent === 'vault-note.txt')?.querySelector('button[aria-label^="Preview"]')`)
+	p.click(previewNote)
+	p.wait("decrypted preview modal", `() => document.getElementById('am-preview').open && document.querySelector('#am-preview-body pre')?.textContent.includes('Top secret AES-256 note')`)
+	p.press("Escape")
+	p.wait("decrypted modal closed", `() => !document.getElementById('am-preview').open`)
+
+	// Single-file download of decrypted entry works.
+	dlNote := p.find(`() => Array.from(document.querySelectorAll('#am-entries tr'))
+		.find((row) => row.cells[0].textContent === 'vault-note.txt')?.querySelector('button[aria-label^="Download"]')`)
+	savedName, savedBytes := p.download(func() { p.click(dlNote) })
+	if savedName != "vault-note.txt" || !bytes.Equal(savedBytes, secretNote) {
+		t.Errorf("decrypted single download = %q (%dB)", savedName, len(savedBytes))
+	}
+	p.waitStatus("#am-status")
+
+	// Extract all works using the in-memory session password.
+	p.click("#am-extract")
+	if message, kind := p.waitStatus("#am-status"); kind != "ok" || message != "Extracted 2 files." {
+		t.Fatalf("extract all decrypted ZIP: %q (%s)", message, kind)
 	}
 }
 

@@ -104,6 +104,7 @@ pre,
 .ms-tag,
 .listing-title,
 .listing-summary,
+.unlock-title,
 .browser-tally,
 .entry-tag,
 .preview-title,
@@ -1188,6 +1189,11 @@ progress::-moz-progress-bar {
   color: var(--lu-text-muted);
 }
 
+.field-note {
+  margin: 0.125rem 0 0;
+  font-size: 0.75rem;
+}
+
 .row {
   display: flex;
   flex-wrap: wrap;
@@ -2204,16 +2210,83 @@ progress::-moz-progress-bar {
   font-size: 0.8125rem;
 }
 
-.preview-drawer {
-  margin: 1.25rem 0;
-  padding: 1.125rem 1.25rem 1.25rem;
+.unlock-box {
+  margin-top: 1.5rem;
+  padding: 1.25rem 1.375rem;
   border: 1px solid var(--lu-border-strong);
   border-top: 2px solid var(--lu-primary);
   border-radius: 4px;
   background: var(--lu-bg-subtle);
 }
 
+.unlock-head {
+  margin-bottom: 1rem;
+}
+
+.unlock-title {
+  margin: 0 0 0.25rem;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.unlock-head > .hint {
+  margin: 0;
+}
+
+.unlock-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.unlock-controls > .field {
+  margin-bottom: 0;
+}
+
+.unlock-box > .status {
+  margin: 0.875rem 0 0;
+}
+
+.preview-modal {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  padding: 0;
+  width: min(56rem, calc(100vw - 2rem));
+  max-width: calc(100vw - 2rem);
+  height: fit-content;
+  max-height: min(85dvh, 48rem);
+  border: 1px solid var(--lu-border-strong);
+  border-top: 2px solid var(--lu-primary);
+  border-radius: 4px;
+  background: var(--lu-bg-card);
+  color: var(--lu-text);
+  box-shadow: 0 24px 64px var(--lu-shadow);
+  overflow: hidden;
+}
+
+.preview-modal[open] {
+  display: flex;
+  flex-direction: column;
+  margin: auto;
+}
+
+.preview-modal::backdrop {
+  background: var(--lu-backdrop);
+}
+
+.preview-modal-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  padding: 1.25rem 1.375rem;
+}
+
 .preview-head {
+  flex: none;
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
@@ -2252,12 +2325,16 @@ progress::-moz-progress-bar {
   color: var(--lu-text-muted);
 }
 
-.preview-drawer > .status {
+.preview-modal-shell > .status {
+  flex: none;
   margin: 0 0 0.875rem;
 }
 
 .preview-body {
+  flex: 1 1 auto;
   min-width: 0;
+  min-height: 0;
+  overflow: auto;
 }
 
 .preview-body > .preview-frame {
@@ -2265,7 +2342,6 @@ progress::-moz-progress-bar {
 }
 
 .preview-code {
-  max-height: 26rem;
   margin: 0;
   padding: 0.875rem 1rem;
   overflow: auto;
@@ -2286,7 +2362,7 @@ progress::-moz-progress-bar {
   padding: 1rem;
   border: 1px solid var(--lu-border);
   border-radius: 3px;
-  background: var(--lu-bg-card);
+  background: var(--lu-bg-subtle);
 }
 
 .preview-audio {
@@ -2296,14 +2372,14 @@ progress::-moz-progress-bar {
 .preview-video {
   display: block;
   max-width: 100%;
-  max-height: 24rem;
+  max-height: 60dvh;
 }
 
 .preview-summary {
   padding: 0.875rem 1rem;
   border: 1px solid var(--lu-border);
   border-radius: 3px;
-  background: var(--lu-bg-card);
+  background: var(--lu-bg-subtle);
 }
 
 .preview-summary > .hint {
@@ -2952,8 +3028,15 @@ details.license > summary:hover {
     margin-left: auto;
   }
 
-  .preview-drawer {
-    padding: 0.875rem;
+  .preview-modal {
+    width: calc(100vw - 1.5rem);
+    max-width: calc(100vw - 1.5rem);
+    max-height: 88dvh;
+  }
+
+  .preview-modal-shell,
+  .unlock-box {
+    padding: 1rem;
   }
 
   .data-table td.mono {

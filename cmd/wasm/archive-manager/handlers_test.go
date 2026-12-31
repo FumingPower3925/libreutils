@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"strings"
@@ -264,5 +265,88 @@ func TestExtractedNamesAreSafeToShow(t *testing.T) {
 		if strings.ContainsRune(name, '\u202e') {
 			t.Errorf("extracted name %q still holds the override character", name)
 		}
+	}
+}
+
+func TestPasswordsAndCompressionLevels(t *testing.T) {
+	const pw = "wasm-secret-password"
+	payload := []byte(strings.Repeat("compressible-wasm-line-0123456789\n", 400))
+
+	// Compression levels: Store vs Best on ZIP.
+	stored, err := wasmrt.Invoke(handlers, "create", "zip", wasmrt.Object{"level": "store"}, "log.txt", payload)
+	if err != nil {
+		t.Fatalf("create store zip: %v", err)
+	}
+	best, err := wasmrt.Invoke(handlers, "create", "zip", wasmrt.Object{"level": "best"}, "log.txt", payload)
+	if err != nil {
+		t.Fatalf("create best zip: %v", err)
+	}
+	if len(wasmrt.GoBytes(stored.Get("data"))) <= len(wasmrt.GoBytes(best.Get("data")))*4 {
+		t.Fatalf("expected store zip (%dB) to be much larger than best (%dB)",
+			len(wasmrt.GoBytes(stored.Get("data"))), len(wasmrt.GoBytes(best.Get("data"))))
+	}
+
+	// XZ Maximum (16 MiB dict) works cleanly inside WASM memory bounds.
+	xzBest, err := wasmrt.Invoke(handlers, "create", "xz", wasmrt.Object{"level": "best"}, "log.txt", payload)
+	if err != nil {
+		t.Fatalf("create best xz: %v", err)
+	}
+	xzOut, err := wasmrt.Invoke(handlers, "extractOne", "log.txt.xz", wasmrt.GoBytes(xzBest.Get("data")), "log.txt")
+	if err != nil || !bytes.Equal(wasmrt.GoBytes(xzOut.Get("data")), payload) {
+		t.Fatalf("extractOne best xz: err=%v", err)
+	}
+
+	// Password-protected AES-256 ZIP round-trip via WASM handlers.
+	encRes, err := wasmrt.Invoke(handlers, "create", "zip", wasmrt.Object{"level": "default", "password": pw}, "secret.txt", []byte("vault contents"))
+	if err != nil {
+		t.Fatalf("create encrypted zip: %v", err)
+	}
+	encBlob := wasmrt.GoBytes(encRes.Get("data"))
+
+	// List without password reports encrypted=true, unlocked=false.
+	listed, err := wasmrt.Invoke(handlers, "list", "vault.zip", encBlob)
+	if err != nil || !listed.Get("encrypted").Bool() || listed.Get("unlocked").Bool() {
+		t.Fatalf("list encrypted zip: %v, %v", listed, err)
+	}
+	// Preview / extract without password return ERR_PASSWORD_REQUIRED.
+	if _, err := wasmrt.Invoke(handlers, "previewOne", "vault.zip", encBlob, "secret.txt", 1024); err == nil || !strings.HasPrefix(err.Error(), "ERR_PASSWORD_REQUIRED:") {
+		t.Fatalf("previewOne(no pw) err = %v, want ERR_PASSWORD_REQUIRED", err)
+	}
+	// Wrong password returns ERR_WRONG_PASSWORD.
+	if _, err := wasmrt.Invoke(handlers, "list", "vault.zip", encBlob, "wrong"); err == nil || !strings.HasPrefix(err.Error(), "ERR_WRONG_PASSWORD:") {
+		t.Fatalf("list(wrong pw) err = %v, want ERR_WRONG_PASSWORD", err)
+	}
+	// Right password lists, previews, extracts single, and extracts session cleanly.
+	unlocked, err := wasmrt.Invoke(handlers, "list", "vault.zip", encBlob, pw)
+	if err != nil || !unlocked.Get("unlocked").Bool() {
+		t.Fatalf("list(right pw): %v, %v", unlocked, err)
+	}
+	prev, err := wasmrt.Invoke(handlers, "previewOne", "vault.zip", encBlob, "secret.txt", 5, pw)
+	if err != nil || !prev.Get("truncated").Bool() || string(wasmrt.GoBytes(prev.Get("data"))) != "vault" {
+		t.Fatalf("previewOne(right pw): %v, %v", prev, err)
+	}
+	one, err := wasmrt.Invoke(handlers, "extractOne", "vault.zip", encBlob, "secret.txt", pw)
+	if err != nil || string(wasmrt.GoBytes(one.Get("data"))) != "vault contents" {
+		t.Fatalf("extractOne(right pw): %v, %v", one, err)
+	}
+
+	opened, err := wasmrt.Invoke(handlers, "extractOpen", "vault.zip", encBlob, pw)
+	if err != nil {
+		t.Fatalf("extractOpen(right pw): %v", err)
+	}
+	handle := opened.Get("handle").Int()
+	defer func() { _, _ = wasmrt.Invoke(handlers, "extractClose", handle) }()
+	step, err := wasmrt.Invoke(handlers, "extractNext", handle)
+	if err != nil || step.Get("done").Bool() || string(wasmrt.GoBytes(step.Get("data"))) != "vault contents" {
+		t.Fatalf("extractNext(right pw): %v, %v", step, err)
+	}
+
+	// Encrypted RAR reports structured ERR_PASSWORD_REQUIRED.
+	encRAR, err := os.ReadFile("../../../pkg/tools/archive/testdata/encrypted.rar")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := wasmrt.Invoke(handlers, "list", "encrypted.rar", encRAR); err == nil || !strings.HasPrefix(err.Error(), "ERR_PASSWORD_REQUIRED:") {
+		t.Fatalf("list(encrypted.rar) err = %v, want ERR_PASSWORD_REQUIRED", err)
 	}
 }

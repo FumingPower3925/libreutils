@@ -702,6 +702,7 @@ func TestModulesLeaveOutLargePackages(t *testing.T) {
 	}
 	archiveCodecs := []string{
 		"github.com/ulikunitz/xz",
+		"github.com/yeka/zip",
 		"github.com/klauspost/compress",
 		"github.com/bodgit/sevenzip",
 		"github.com/nwaples/rardecode/v2",
