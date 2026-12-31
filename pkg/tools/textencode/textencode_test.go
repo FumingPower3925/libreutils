@@ -1,6 +1,8 @@
 package textencode
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"os"
@@ -99,17 +101,152 @@ func TestSharedVectors(t *testing.T) {
 }
 
 func TestModes(t *testing.T) {
-	want := []string{"base64", "base64url", "url", "urlComponent", "html", "unicode", "hex", "binary"}
+	want := []string{
+		"base64", "base64url", "url", "urlComponent", "html", "unicode", "hex", "binary",
+		"json", "goc", "regex", "shell",
+	}
 	if !slices.Equal(Modes(), want) {
 		t.Fatalf("Modes() = %v, want %v", Modes(), want)
 	}
-	for _, mode := range []string{"", "bogus", "BASE64", " base64", "urlcomponent", "rot13"} {
+	for _, mode := range []string{"", "bogus", "BASE64", " base64", "urlcomponent", "rot13", "JSON"} {
 		if _, err := Encode(mode, "hi"); !errors.Is(err, ErrUnsupportedMode) {
 			t.Errorf("Encode(%q) err = %v, want ErrUnsupportedMode", mode, err)
 		}
 		if _, err := Decode(mode, "hi"); !errors.Is(err, ErrUnsupportedMode) {
 			t.Errorf("Decode(%q) err = %v, want ErrUnsupportedMode", mode, err)
 		}
+	}
+}
+
+func TestEncodeWithOptions(t *testing.T) {
+	// Base64URL with and without padding.
+	if got, err := EncodeWithOptions(ModeBase64URL, "Hello, World!", Options{Base64URLPadding: false}); err != nil || got != "SGVsbG8sIFdvcmxkIQ" {
+		t.Errorf("base64url unpadded = (%q, %v)", got, err)
+	}
+	if got, err := EncodeWithOptions(ModeBase64URL, "Hello, World!", Options{Base64URLPadding: true}); err != nil || got != "SGVsbG8sIFdvcmxkIQ==" {
+		t.Errorf("base64url padded = (%q, %v)", got, err)
+	}
+	if got, err := EncodeWithOptions(ModeBase64URL, ">>>???", Options{Base64URLPadding: true}); err != nil || got != "Pj4-Pz8_" {
+		t.Errorf("base64url padded exact multiple = (%q, %v)", got, err)
+	}
+	if back, err := Decode(ModeBase64URL, "SGVsbG8sIFdvcmxkIQ=="); err != nil || back != "Hello, World!" {
+		t.Errorf("decode padded base64url = (%q, %v)", back, err)
+	}
+
+	// HTML named, hex and decimal styles.
+	const sample = `<b>"A & B" — € 😀</b>`
+	named, err := EncodeWithOptions(ModeHTML, sample, Options{HTMLStyle: HTMLStyleNamed})
+	if err != nil || named != `&lt;b&gt;&#34;A &amp; B&#34; — € 😀&lt;/b&gt;` {
+		t.Errorf("html named = (%q, %v)", named, err)
+	}
+	hexOut, err := EncodeWithOptions(ModeHTML, sample, Options{HTMLStyle: HTMLStyleHex})
+	if err != nil || hexOut != `&#x3C;b&#x3E;&#x22;A &#x26; B&#x22; &#x2014; &#x20AC; &#x1F600;&#x3C;/b&#x3E;` {
+		t.Errorf("html hex = (%q, %v)", hexOut, err)
+	}
+	decOut, err := EncodeWithOptions(ModeHTML, sample, Options{HTMLStyle: HTMLStyleDecimal})
+	if err != nil || decOut != `&#60;b&#62;&#34;A &#38; B&#34; &#8212; &#8364; &#128512;&#60;/b&#62;` {
+		t.Errorf("html decimal = (%q, %v)", decOut, err)
+	}
+	for _, encoded := range []string{named, hexOut, decOut} {
+		if back, err := Decode(ModeHTML, encoded); err != nil || back != sample {
+			t.Errorf("Decode(html, %q) = (%q, %v), want %q", encoded, back, err, sample)
+		}
+	}
+	if _, err := EncodeWithOptions(ModeHTML, "hi", Options{HTMLStyle: "bogus"}); !errors.Is(err, ErrUnsupportedMode) {
+		t.Errorf("invalid HTML style err = %v, want ErrUnsupportedMode", err)
+	}
+}
+
+func TestDetectMIMEAndDataURI(t *testing.T) {
+	pngBytes := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 0, 0, 0, 13}
+	jpgBytes := []byte{0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10}
+	gifBytes := []byte("GIF89a\x01\x00\x01\x00")
+	webpBytes := []byte("RIFF\x10\x00\x00\x00WEBP")
+	pdfBytes := []byte("%PDF-1.7\n%...")
+	zipBytes := []byte{'P', 'K', 0x03, 0x04, 0x14, 0x00}
+	svgBytes := []byte("\uFEFF<!-- comment -->\n<?xml version=\"1.0\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>")
+	// SVG > 1024 bytes with a multi-byte character straddling offset 1024.
+	longSVG := append([]byte(`<svg xmlns="http://www.w3.org/2000/svg"><!--`), bytes.Repeat([]byte("a"), 980)...)
+	longSVG = append(longSVG, []byte("ééé--></svg>")...)
+	txtBytes := []byte("Hello, LibreUtils ✓")
+	binBytes := []byte{0x00, 0xFF, 0xFE, 0x01}
+
+	cases := []struct {
+		name     string
+		data     []byte
+		wantMIME string
+		wantExt  string
+	}{
+		{"png", pngBytes, "image/png", ".png"},
+		{"jpeg", jpgBytes, "image/jpeg", ".jpg"},
+		{"gif", gifBytes, "image/gif", ".gif"},
+		{"webp", webpBytes, "image/webp", ".webp"},
+		{"pdf", pdfBytes, "application/pdf", ".pdf"},
+		{"zip", zipBytes, "application/zip", ".zip"},
+		{"svg", svgBytes, "image/svg+xml", ".svg"},
+		{"long-svg", longSVG, "image/svg+xml", ".svg"},
+		{"text", txtBytes, "text/plain", ".txt"},
+		{"bin", binBytes, "application/octet-stream", ".bin"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mime, ext := DetectMIME(tc.data)
+			if mime != tc.wantMIME || ext != tc.wantExt {
+				t.Errorf("DetectMIME = (%q, %q), want (%q, %q)", mime, ext, tc.wantMIME, tc.wantExt)
+			}
+			// Round-trip through Data URI.
+			uri := EncodeDataURI(mime, tc.data)
+			decoded, err := DecodeDataInput(uri)
+			if err != nil {
+				t.Fatalf("DecodeDataInput(uri): %v", err)
+			}
+			if !bytes.Equal(decoded.Data, tc.data) || decoded.MIMEType != tc.wantMIME || decoded.Extension != tc.wantExt || decoded.MIMESource != "data-uri" || !decoded.IsDataURI {
+				t.Errorf("decoded URI = %+v", decoded)
+			}
+			// Round-trip through raw Base64 (magic detection).
+			rawB64 := base64.StdEncoding.EncodeToString(tc.data)
+			decodedRaw, err := DecodeDataInput(rawB64)
+			if err != nil {
+				t.Fatalf("DecodeDataInput(raw): %v", err)
+			}
+			if !bytes.Equal(decodedRaw.Data, tc.data) || decodedRaw.MIMEType != tc.wantMIME || decodedRaw.Extension != tc.wantExt || decodedRaw.MIMESource != "magic" || decodedRaw.IsDataURI {
+				t.Errorf("decoded raw = %+v", decodedRaw)
+			}
+			// Round-trip through raw Base64URL (magic detection).
+			rawB64URL := base64.RawURLEncoding.EncodeToString(tc.data)
+			decodedURL, err := DecodeDataInput(rawB64URL)
+			if err != nil {
+				t.Fatalf("DecodeDataInput(rawURL): %v", err)
+			}
+			if !bytes.Equal(decodedURL.Data, tc.data) || decodedURL.MIMEType != tc.wantMIME {
+				t.Errorf("decoded rawURL = %+v", decodedURL)
+			}
+		})
+	}
+
+	// Data URI with charset parameter and Data URI with omitted MIME type.
+	d1, err := DecodeDataInput("data:text/plain;charset=utf-8;base64,SGVsbG8=")
+	if err != nil || string(d1.Data) != "Hello" || d1.MIMEType != "text/plain" || d1.Extension != ".txt" {
+		t.Errorf("charset Data URI = (%+v, %v)", d1, err)
+	}
+	d2, err := DecodeDataInput("data:;base64," + base64.StdEncoding.EncodeToString(pngBytes))
+	if err != nil || !bytes.Equal(d2.Data, pngBytes) || d2.MIMEType != "image/png" || d2.MIMESource != "magic" {
+		t.Errorf("empty-MIME Data URI = (%+v, %v)", d2, err)
+	}
+	d3, err := DecodeDataInput("data:text/plain,Hello%20World%21")
+	if err != nil || string(d3.Data) != "Hello World!" || d3.MIMEType != "text/plain" {
+		t.Errorf("percent Data URI = (%+v, %v)", d3, err)
+	}
+
+	// Error cases.
+	for _, bad := range []string{"", "   ", "data:image/png;base64", "data:bad mime;base64,SGVsbG8=", "data:text/plain,%ZZ", "not!valid!base64"} {
+		if _, err := DecodeDataInput(bad); !errors.Is(err, ErrInvalidEncoding) {
+			t.Errorf("DecodeDataInput(%q) err = %v, want ErrInvalidEncoding", bad, err)
+		}
+	}
+	if _, err := DecodeDataInput("\xff"); !errors.Is(err, ErrInvalidText) {
+		t.Errorf("DecodeDataInput(invalid UTF-8) err = %v, want ErrInvalidText", err)
 	}
 }
 
@@ -130,7 +267,7 @@ func TestRejectsTextThatIsNotUnicode(t *testing.T) {
 
 	// Decoded bytes must be text too. Each input spells the lone byte 0xFF.
 	for mode, input := range map[string]string{
-		ModeBase64: "/w==", ModeBase64URL: "_w", ModeHex: "ff", ModeBinary: "11111111",
+		ModeBase64: "/w==", ModeBase64URL: "_w", ModeHex: "ff", ModeBinary: "11111111", ModeGoC: `\xff`,
 	} {
 		if _, err := Decode(mode, input); !errors.Is(err, ErrInvalidText) {
 			t.Errorf("Decode(%s, %q) err = %v, want ErrInvalidText", mode, input, err)
@@ -172,10 +309,28 @@ func TestRoundTripEveryCodePointClass(t *testing.T) {
 			t.Errorf("round trip through %s failed: err=%v", mode, err)
 		}
 	}
+	// Also test option variants.
+	for _, tc := range []struct {
+		mode string
+		opts Options
+	}{
+		{ModeBase64URL, Options{Base64URLPadding: true}},
+		{ModeHTML, Options{HTMLStyle: HTMLStyleHex}},
+		{ModeHTML, Options{HTMLStyle: HTMLStyleDecimal}},
+	} {
+		enc, err := EncodeWithOptions(tc.mode, sample, tc.opts)
+		if err != nil {
+			t.Fatalf("EncodeWithOptions(%s, %+v): %v", tc.mode, tc.opts, err)
+		}
+		dec, err := Decode(tc.mode, enc)
+		if err != nil || dec != sample {
+			t.Errorf("round trip through %s (%+v) failed: err=%v", tc.mode, tc.opts, err)
+		}
+	}
 }
 
 func FuzzRoundTrip(f *testing.F) {
-	for _, seed := range []string{"", "Hello, World!", "✓ 😀", "a%20b&amp;<>\\u0041", "\x00\x7f"} {
+	for _, seed := range []string{"", "Hello, World!", "✓ 😀", "a%20b&amp;<>\\u0041", "\x00\x7f", `it's a "test" $HOME (a+b)*\n`} {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, input string) {
