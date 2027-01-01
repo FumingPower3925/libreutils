@@ -9,8 +9,12 @@ package tools
 import (
 	"github.com/FumingPower3925/libreutils/internal/registry"
 	archivemanager "github.com/FumingPower3925/libreutils/internal/tools/archive-manager"
+	baseconverter "github.com/FumingPower3925/libreutils/internal/tools/base-converter"
+	byteconverter "github.com/FumingPower3925/libreutils/internal/tools/byte-converter"
 	certdecoder "github.com/FumingPower3925/libreutils/internal/tools/cert-decoder"
 	checksumgenerator "github.com/FumingPower3925/libreutils/internal/tools/checksum-generator"
+	chmodcalculator "github.com/FumingPower3925/libreutils/internal/tools/chmod-calculator"
+	cronparser "github.com/FumingPower3925/libreutils/internal/tools/cron-parser"
 	diffchecker "github.com/FumingPower3925/libreutils/internal/tools/diff-checker"
 	encryptiondecryption "github.com/FumingPower3925/libreutils/internal/tools/encryption-decryption"
 	imagecompressor "github.com/FumingPower3925/libreutils/internal/tools/image-compressor"
@@ -21,6 +25,7 @@ import (
 	passwordhasher "github.com/FumingPower3925/libreutils/internal/tools/password-hasher"
 	regextester "github.com/FumingPower3925/libreutils/internal/tools/regex-tester"
 	sshkeygen "github.com/FumingPower3925/libreutils/internal/tools/ssh-keygen"
+	subnetcalculator "github.com/FumingPower3925/libreutils/internal/tools/subnet-calculator"
 	textencoder "github.com/FumingPower3925/libreutils/internal/tools/text-encoder"
 	timestampconverter "github.com/FumingPower3925/libreutils/internal/tools/timestamp-converter"
 	totpauthenticator "github.com/FumingPower3925/libreutils/internal/tools/totp-authenticator"
@@ -31,8 +36,12 @@ import (
 // All is every tool, sorted by slug.
 var All = []registry.Tool{
 	archivemanager.Tool,
+	baseconverter.Tool,
+	byteconverter.Tool,
 	certdecoder.Tool,
 	checksumgenerator.Tool,
+	chmodcalculator.Tool,
+	cronparser.Tool,
 	diffchecker.Tool,
 	encryptiondecryption.Tool,
 	imagecompressor.Tool,
@@ -43,6 +52,7 @@ var All = []registry.Tool{
 	passwordhasher.Tool,
 	regextester.Tool,
 	sshkeygen.Tool,
+	subnetcalculator.Tool,
 	textencoder.Tool,
 	timestampconverter.Tool,
 	totpauthenticator.Tool,

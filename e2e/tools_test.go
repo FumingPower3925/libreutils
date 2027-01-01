@@ -43,6 +43,9 @@ import (
 
 	"github.com/FumingPower3925/libreutils/pkg/tools/archive"
 	"github.com/FumingPower3925/libreutils/pkg/tools/certtool"
+	"github.com/FumingPower3925/libreutils/pkg/tools/chmodtool"
+	"github.com/FumingPower3925/libreutils/pkg/tools/crontool"
+	"github.com/FumingPower3925/libreutils/pkg/tools/datasize"
 	"github.com/FumingPower3925/libreutils/pkg/tools/diffcheck"
 	"github.com/FumingPower3925/libreutils/pkg/tools/envelope"
 	envelopev2 "github.com/FumingPower3925/libreutils/pkg/tools/envelope/v2"
@@ -50,6 +53,8 @@ import (
 	"github.com/FumingPower3925/libreutils/pkg/tools/jsonfmt"
 	"github.com/FumingPower3925/libreutils/pkg/tools/jwttool"
 	"github.com/FumingPower3925/libreutils/pkg/tools/metadatascrubber"
+	"github.com/FumingPower3925/libreutils/pkg/tools/netcalc"
+	"github.com/FumingPower3925/libreutils/pkg/tools/numbase"
 	"github.com/FumingPower3925/libreutils/pkg/tools/passhash"
 	"github.com/FumingPower3925/libreutils/pkg/tools/password"
 	"github.com/FumingPower3925/libreutils/pkg/tools/regextool"
@@ -4752,4 +4757,1121 @@ func TestPasswordHasher(t *testing.T) {
 	if wide := overflow(p); wide != "" {
 		t.Errorf("Password Hasher at 320px: %s", wide)
 	}
+}
+
+// recordClipboard replaces the clipboard of the page with one that only
+// remembers what is written, and returns a function that gives the last text.
+func recordClipboard(t *testing.T, p *page) func() string {
+	t.Helper()
+	p.run(nil, `() => {
+		window.__copied = [];
+		Object.defineProperty(navigator, 'clipboard', {
+			value: { writeText: async (text) => { window.__copied.push(text); } },
+			configurable: true,
+		});
+	}`)
+	return func() string {
+		t.Helper()
+		var copied []string
+		p.run(&copied, `() => window.__copied`)
+		if len(copied) == 0 {
+			t.Fatal("nothing was copied")
+		}
+		return copied[len(copied)-1]
+	}
+}
+
+// count is how many elements match a selector.
+func (p *page) count(selector string) int {
+	p.t.Helper()
+	var n int
+	p.run(&n, `(selector) => document.querySelectorAll(selector).length`, selector)
+	return n
+}
+
+// texts are the text contents of the elements that match a selector.
+func (p *page) texts(selector string) []string {
+	p.t.Helper()
+	var out []string
+	p.run(&out, `(selector) => Array.from(document.querySelectorAll(selector), (node) => node.textContent)`, selector)
+	return out
+}
+
+// checked reports whether a checkbox is ticked.
+func (p *page) checked(selector string) bool {
+	p.t.Helper()
+	var on bool
+	p.run(&on, `(selector) => document.querySelector(selector).checked`, selector)
+	return on
+}
+
+// noInlineStyles fails the test if anything on the page carries a style attribute.
+func (p *page) noInlineStyles() {
+	p.t.Helper()
+	if n := p.count("[style]"); n != 0 {
+		p.t.Errorf("%d elements carry a style attribute", n)
+	}
+}
+
+func TestCronParser(t *testing.T) {
+	p := newPage(t)
+	// The browser reads times in New York, so that "my time zone" differs from UTC.
+	p.cmd("Emulation.setTimezoneOverride", map[string]any{"timezoneId": "America/New_York"})
+	p.open(baseURL + "/tools/cron-parser/")
+	lastCopied := recordClipboard(t, p)
+	york, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	verdict := func() (text, state string) { return p.text("#cr-verdict"), p.attribute("#cr-verdict", "data-state") }
+	type run struct{ UTC, Local string }
+	runs := func() []run {
+		var list []run
+		p.run(&list, `() => Array.from(document.querySelectorAll('#cr-runs-body > tr'), (tr) => ({ utc: tr.cells[1].textContent, local: tr.cells[2].textContent }))`)
+		return list
+	}
+	fieldValues := func() []string {
+		var values []string
+		p.run(&values, `() => ['minute', 'hour', 'dom', 'month', 'dow'].map((key) => document.querySelector('#cr-f-' + key).value)`)
+		return values
+	}
+	invalid := func(selector string) bool { return p.attribute(selector, "aria-invalid") == "true" }
+
+	if text, state := verdict(); text != "Empty" || state != "empty" {
+		t.Errorf("the page starts as %q (%s)", text, state)
+	}
+	var zoneLabel string
+	p.run(&zoneLabel, `() => document.querySelector('#cr-zone').options[1].textContent`)
+	if got := zoneLabel; got != "My time zone (America/New_York)" {
+		t.Errorf("the local zone is offered as %q", got)
+	}
+
+	// An expression is explained, broken into fields and listed in UTC and local time.
+	p.fill("#cr-from", "2027-01-01 10:00")
+	p.fill("#cr-expr", "*/15 9-17 * * 1-5")
+	expr := "*/15 9-17 * * 1-5"
+	schedule, err := crontool.Parse(expr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text, state := verdict(); text != "Valid schedule" || state != "ok" {
+		t.Errorf("the expression reads as %q (%s)", text, state)
+	}
+	if got := p.text("#cr-description"); got != schedule.Describe() || got != "Every 15 minutes, between 09:00 and 17:59, on Monday through Friday" {
+		t.Errorf("the description is %q", got)
+	}
+	if got := fieldValues(); !slices.Equal(got, []string{"*/15", "9-17", "*", "*", "1-5"}) {
+		t.Errorf("the fields are %v", got)
+	}
+	for i, key := range []string{"minute", "hour", "dom", "month", "dow"} {
+		if got := p.text("#cr-m-" + key); got != schedule.Fields[i].Label {
+			t.Errorf("the meaning of %s is %q, want %q", key, got, schedule.Fields[i].Label)
+		}
+	}
+	if got := p.text("#cr-m-minute"); got != "every 15 minutes" {
+		t.Errorf("the meaning of the minute is %q", got)
+	}
+	from := time.Date(2027, 1, 1, 10, 0, 0, 0, time.UTC)
+	want := schedule.Next(from, 10, time.UTC)
+	got := runs()
+	if len(got) != 10 {
+		t.Fatalf("%d runs listed", len(got))
+	}
+	for i, at := range want {
+		if wantUTC := at.Format("Mon 2006-01-02 15:04"); got[i].UTC != wantUTC {
+			t.Errorf("run %d in UTC is %q, want %q", i+1, got[i].UTC, wantUTC)
+		}
+		if wantLocal := at.In(york).Format("Mon 2006-01-02 15:04") + " (UTC-05:00)"; got[i].Local != wantLocal {
+			t.Errorf("run %d in local time is %q, want %q", i+1, got[i].Local, wantLocal)
+		}
+	}
+	if got[0].UTC != "Fri 2027-01-01 10:15" || got[0].Local != "Fri 2027-01-01 05:15 (UTC-05:00)" {
+		t.Errorf("the first run is %+v", got[0])
+	}
+	p.click("#cr-copy-runs")
+	if lines := strings.Split(lastCopied(), "\n"); len(lines) != 10 || lines[0] != "2027-01-01T10:15:00.000Z" {
+		t.Errorf("the copied runs are %v", lines)
+	}
+
+	// Read in the time zone of the browser, 09:00 is 14:00 UTC.
+	p.fill("#cr-expr", "0 9 * * *")
+	p.set("#cr-zone", "local")
+	got = runs()
+	if got[0].Local != "Fri 2027-01-01 09:00 (UTC-05:00)" || got[0].UTC != "Fri 2027-01-01 14:00" {
+		t.Errorf("09:00 read in New York is %+v", got[0])
+	}
+	// Across the change to daylight saving time, 09:00 stays 09:00 on the clock.
+	p.fill("#cr-from", "2027-03-12 00:00")
+	got = runs()
+	if got[2].Local != "Sun 2027-03-14 09:00 (UTC-04:00)" || got[2].UTC != "Sun 2027-03-14 13:00" || got[1].UTC != "Sat 2027-03-13 14:00" {
+		t.Errorf("runs across the change are %+v", got[:3])
+	}
+	p.set("#cr-zone", "utc")
+	if got := runs(); got[2].UTC != "Sun 2027-03-14 09:00" {
+		t.Errorf("read in UTC, the third run is %q", got[2].UTC)
+	}
+	p.fill("#cr-from", "2027-01-01 10:00")
+
+	// Presets and the macros.
+	p.click("#cr-preset-weekdays")
+	if got := p.value("#cr-expr"); got != "0 9 * * 1-5" {
+		t.Errorf("the weekday preset wrote %q", got)
+	}
+	p.click("#cr-preset-daily")
+	if got := p.value("#cr-expr"); got != "@daily" {
+		t.Errorf("the daily preset wrote %q", got)
+	}
+	if text, state := verdict(); text != "Valid schedule (@daily)" || state != "ok" {
+		t.Errorf("@daily reads as %q (%s)", text, state)
+	}
+	if got := fieldValues(); !slices.Equal(got, []string{"0", "0", "*", "*", "*"}) || p.text("#cr-description") != "At 00:00" {
+		t.Errorf("@daily has the fields %v and reads %q", got, p.text("#cr-description"))
+	}
+
+	// The field builder writes the expression.
+	p.fill("#cr-f-minute", "30")
+	if got := p.value("#cr-expr"); got != "30 0 * * *" {
+		t.Errorf("after the minute the expression is %q", got)
+	}
+	p.fill("#cr-f-dow", "MON-FRI")
+	if got := p.value("#cr-expr"); got != "30 0 * * MON-FRI" || p.text("#cr-description") != "At 00:30, on Monday through Friday" {
+		t.Errorf("after the weekdays the expression is %q and reads %q", got, p.text("#cr-description"))
+	}
+	p.fill("#cr-f-hour", "")
+	if got := p.value("#cr-expr"); got != "30 * * * MON-FRI" {
+		t.Errorf("an empty field is an asterisk: %q", got)
+	}
+	p.fill("#cr-f-minute", "99")
+	if text, _ := verdict(); text != "Invalid" || !invalid("#cr-f-minute") || invalid("#cr-expr") {
+		t.Errorf("a bad field is %q, minute invalid %v", text, invalid("#cr-f-minute"))
+	}
+	if text, kind := p.status("#cr-status"); kind != "error" || text != "Minute: 99 is out of range: use 0-59." {
+		t.Errorf("the bad minute gave %q (%s)", text, kind)
+	}
+
+	// Every mistake names the field and the value.
+	for _, tc := range []struct {
+		expr, message, flagged string
+	}{
+		{"60 * * * *", "Minute: 60 is out of range: use 0-59.", "#cr-f-minute"},
+		{"* 24 * * *", "Hour: 24 is out of range: use 0-23.", "#cr-f-hour"},
+		{"* * 0 * *", "Day of month: 0 is out of range: use 1-31.", "#cr-f-dom"},
+		{"* * * 13 *", "Month: 13 is out of range: use 1-12 or JAN-DEC.", "#cr-f-month"},
+		{"*/0 * * * *", "Minute: the step /0 is not allowed: a step must be 1 or more.", "#cr-f-minute"},
+		{"* * * * FUNDAY", `Day of week: "FUNDAY" is not a weekday name or number (use SUN, MON, TUE, WED, THU, FRI, SAT or 0-7).`, "#cr-f-dow"},
+		{"30-10 * * * *", "Minute: the range 30-10 runs backwards: the start must not be greater than the end.", "#cr-f-minute"},
+		{"0 0 ? * *", `Day of month: "?" uses Quartz syntax (?, L, W, #), which standard cron does not support.`, "#cr-f-dom"},
+		{"* * * *", "A cron expression has 5 fields (minute hour day-of-month month day-of-week), found 4.", "#cr-expr"},
+		{"@reboot", "@reboot runs once when the system starts, so it has no schedule of times.", "#cr-expr"},
+	} {
+		p.fill("#cr-expr", tc.expr)
+		if text, state := verdict(); text != "Invalid" || state != "error" {
+			t.Errorf("%q reads as %q (%s)", tc.expr, text, state)
+		}
+		if text, kind := p.status("#cr-status"); kind != "error" || text != tc.message {
+			t.Errorf("%q gave %q (%s), want %q", tc.expr, text, kind, tc.message)
+		}
+		if !invalid(tc.flagged) {
+			t.Errorf("%q did not flag %s", tc.expr, tc.flagged)
+		}
+		if p.count("#cr-runs-body > tr") != 0 || p.text("#cr-description") != "" {
+			t.Errorf("%q still shows a description or runs", tc.expr)
+		}
+	}
+	// A schedule that never runs, and a start that is not a time.
+	p.fill("#cr-expr", "0 0 31 2 *")
+	if text, state := verdict(); text != "Valid schedule" || state != "ok" {
+		t.Errorf("31 February reads as %q (%s)", text, state)
+	}
+	if note := p.text("#cr-runs-note"); !strings.Contains(note, "does not run in the next 100 years") || p.count("#cr-runs-body > tr") != 0 {
+		t.Errorf("31 February has the note %q and %d runs", note, p.count("#cr-runs-body > tr"))
+	}
+	p.fill("#cr-expr", "@hourly")
+	p.fill("#cr-from", "yesterday")
+	if note := p.text("#cr-runs-note"); !strings.Contains(note, "write the start as 2027-01-01 10:00") && !strings.Contains(note, "Write the start as 2027-01-01 10:00") {
+		t.Errorf("a bad start gave %q", note)
+	}
+	if !invalid("#cr-from") {
+		t.Error("the bad start is not flagged")
+	}
+	p.fill("#cr-from", "2027-02-30 10:00")
+	if note := p.text("#cr-runs-note"); !strings.Contains(note, "does not exist") {
+		t.Errorf("30 February gave %q", note)
+	}
+	p.fill("#cr-from", "")
+	if n := p.count("#cr-runs-body > tr"); n != 10 || invalid("#cr-from") {
+		t.Errorf("an empty start gave %d runs", n)
+	}
+	p.click("#cr-now")
+	if got := p.value("#cr-from"); len(got) != len("2027-01-01 10:00") {
+		t.Errorf("the current time is %q", got)
+	}
+	p.click(`[data-copy-target="cr-expr"]`)
+	if got := lastCopied(); got != "@hourly" {
+		t.Errorf("the expression copy gave %q", got)
+	}
+	p.click("#cr-clear")
+	if text, state := verdict(); text != "Empty" || state != "empty" || p.value("#cr-expr") != "" {
+		t.Errorf("clearing left %q (%s)", text, state)
+	}
+
+	// A whole crontab.
+	p.click("#cr-tab-crontab-tab")
+	if p.visible("#cr-expr") || !p.visible("#cr-crontab") {
+		t.Fatal("the crontab tab did not open")
+	}
+	p.click("#cr-cron-sample")
+	type row struct{ Line, State, Schedule, Meaning, Command string }
+	var rows []row
+	p.run(&rows, `() => Array.from(document.querySelectorAll('#cr-cron-body > tr'), (tr) => ({
+		line: tr.cells[0].textContent, state: tr.cells[1].textContent, schedule: tr.cells[2].textContent, meaning: tr.cells[3].textContent, command: tr.cells[4].textContent,
+	}))`)
+	if len(rows) != 7 {
+		t.Fatalf("the sample crontab has %d rows", len(rows))
+	}
+	wantRows := []row{
+		{"1", "Ignored", "# Example crontab", "Comment", ""},
+		{"2", "Ignored", "MAILTO=admin@example.com", "Environment variable", ""},
+		{"3", "Valid", "*/15 * * * *", "Every 15 minutes", "/usr/local/bin/sync --quiet"},
+		{"4", "Valid", "0 2 * * 1-5", "At 02:00, on Monday through Friday", "/opt/backup/run.sh > /dev/null 2>&1"},
+		{"5", "Valid", "@daily", "At 00:00", "/usr/local/bin/rotate-logs"},
+		{"6", "Error", "60 * * * *", "minute: 60 is out of range: use 0-59", "/bin/broken"},
+		{"7", "Error", "0 0 * * FUNDAY", `day of week: "FUNDAY" is not a weekday name or number (use SUN, MON, TUE, WED, THU, FRI, SAT or 0-7)`, "/bin/typo"},
+	}
+	for i, w := range wantRows {
+		if rows[i] != w {
+			t.Errorf("crontab row %d is %+v, want %+v", i+1, rows[i], w)
+		}
+	}
+	if got := p.text("#cr-cron-summary"); got != "3 valid jobs and 2 errors." {
+		t.Errorf("the summary is %q", got)
+	}
+	p.fill("#cr-crontab", "* * * * *\n\n@daily x")
+	if got := p.text("#cr-cron-summary"); got != "1 valid job and 1 error." || p.count("#cr-cron-body > tr") != 2 {
+		t.Errorf("the second crontab has the summary %q and %d rows", got, p.count("#cr-cron-body > tr"))
+	}
+	if got := p.texts("#cr-cron-body > tr > td:nth-child(4)")[0]; got != "the schedule has no command after it" {
+		t.Errorf("a schedule without a command says %q", got)
+	}
+	p.fill("#cr-crontab", "0 9 * * 1 echo hi")
+	if got := p.text("#cr-cron-summary"); got != "1 job, no errors." {
+		t.Errorf("a clean crontab says %q", got)
+	}
+	p.click("#cr-cron-clear")
+	if p.visible("#cr-cron-body") || p.text("#cr-cron-summary") != "" {
+		t.Error("clearing the crontab left its rows")
+	}
+	p.noInlineStyles()
+}
+
+func TestSubnetCalculator(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/subnet-calculator/")
+	lastCopied := recordClipboard(t, p)
+
+	verdict := func() (text, state string) { return p.text("#sn-verdict"), p.attribute("#sn-verdict", "data-state") }
+	results := func() map[string]string {
+		var pairs [][2]string
+		p.run(&pairs, `() => Array.from(document.querySelectorAll('#sn-results > div'), (row) => [row.children[0].textContent, row.children[1].textContent])`)
+		m := map[string]string{}
+		for _, pair := range pairs {
+			m[pair[0]] = pair[1]
+		}
+		return m
+	}
+	disabled := func(selector string) bool {
+		var off bool
+		p.run(&off, `(selector) => document.querySelector(selector).disabled`, selector)
+		return off
+	}
+
+	if text, state := verdict(); text != "Empty" || state != "empty" || !disabled("#sn-prefix") || !disabled("#sn-copy-all") {
+		t.Errorf("the page starts as %q (%s)", text, state)
+	}
+
+	// An IPv4 block, every row of the result.
+	p.click("#sn-sample-home")
+	if got := p.value("#sn-input"); got != "192.168.1.42/24" {
+		t.Fatalf("the sample is %q", got)
+	}
+	if text, state := verdict(); text != "Valid IPv4 block" || state != "ok" {
+		t.Errorf("the sample reads as %q (%s)", text, state)
+	}
+	r, err := netcalc.Calculate("192.168.1.42/24")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := results()
+	for term, want := range map[string]string{
+		"Address": r.Address, "Network (CIDR)": "192.168.1.0/24", "Network address": "192.168.1.0", "Broadcast address": "192.168.1.255", "Subnet mask": "255.255.255.0",
+		"Wildcard mask": "0.0.0.255", "First usable host": "192.168.1.1", "Last usable host": "192.168.1.254", "Total addresses": "256", "Usable hosts": "254",
+		"Address class": "Class C", "Scope": "RFC 1918 Private",
+	} {
+		if got[term] != want {
+			t.Errorf("%s is %q, want %q", term, got[term], want)
+		}
+	}
+	if got := p.texts("#sn-binary .sn-net"); len(got) != 3 || got[0] != "11000000.10101000.00000001" || got[1] != "11111111.11111111.11111111" {
+		t.Errorf("the network bits are %q", got)
+	}
+	if got := p.texts("#sn-binary .sn-host"); len(got) != 3 || got[0] != ".00101010" || got[1] != ".00000000" {
+		t.Errorf("the host bits are %q", got)
+	}
+	if p.value("#sn-prefix") != "24" || p.text("#sn-prefix-out") != "/24" || p.value("#sn-mask") != "255.255.255.0" {
+		t.Errorf("the selector shows /%s and %s", p.value("#sn-prefix"), p.value("#sn-mask"))
+	}
+
+	// The prefix slider and the mask field both rewrite the block.
+	p.set("#sn-prefix", "26")
+	if got := p.value("#sn-input"); got != "192.168.1.42/26" {
+		t.Errorf("after the slider the input is %q", got)
+	}
+	got = results()
+	if got["Network address"] != "192.168.1.0" || got["Broadcast address"] != "192.168.1.63" || got["Usable hosts"] != "62" || p.value("#sn-mask") != "255.255.255.192" {
+		t.Errorf("a /26 is %v", got)
+	}
+	p.fill("#sn-mask", "255.255.0.0")
+	if got := p.value("#sn-input"); got != "192.168.1.42/16" || p.text("#sn-prefix-out") != "/16" || results()["Network address"] != "192.168.0.0" {
+		t.Errorf("after the mask the input is %q", got)
+	}
+	p.fill("#sn-mask", "255.0.255.0")
+	if text, kind := p.status("#sn-status"); kind != "error" || text != "The mask 255.0.255.0 is not contiguous: a subnet mask is a run of 1 bits followed by 0 bits." {
+		t.Errorf("a broken mask gave %q (%s)", text, kind)
+	}
+	if p.attribute("#sn-mask", "aria-invalid") != "true" || p.value("#sn-input") != "192.168.1.42/16" {
+		t.Error("a broken mask was applied or not flagged")
+	}
+	p.fill("#sn-mask", "0.0.0.255")
+	if text, _ := p.status("#sn-status"); !strings.Contains(text, "wildcard mask, not a subnet mask") {
+		t.Errorf("a wildcard mask gave %q", text)
+	}
+
+	// Other forms of the same input.
+	p.fill("#sn-input", "10.0.0.0 255.0.0.0")
+	if got := results(); got["Network (CIDR)"] != "10.0.0.0/8" || got["Usable hosts"] != "16777214" || got["Total addresses"] != "16777216" || got["Address class"] != "Class A" {
+		t.Errorf("address and mask gave %v", got)
+	}
+	p.click("#sn-sample-p2p")
+	if got := results(); got["Broadcast address"] != "none for this prefix" || got["First usable host"] != "192.168.1.4" || got["Last usable host"] != "192.168.1.5" || got["Usable hosts"] != "2" {
+		t.Errorf("a /31 is %v", got)
+	}
+	p.fill("#sn-input", "8.8.8.8")
+	if text, _ := verdict(); text != "Valid IPv4 address" {
+		t.Errorf("a lone address reads as %q", text)
+	}
+	if got := results(); got["Scope"] != "Global Unicast (public)" || got["Usable hosts"] != "1" {
+		t.Errorf("a lone address is %v", got)
+	}
+	for input, scope := range map[string]string{"100.64.0.1/10": "CGNAT Shared Address Space (RFC 6598)", "127.0.0.1/8": "Loopback", "169.254.1.1/16": "Link-Local", "192.0.2.5/24": "Documentation (TEST-NET-1, RFC 5737)", "172.16.5.4/12": "RFC 1918 Private"} {
+		p.fill("#sn-input", input)
+		if got := results()["Scope"]; got != scope {
+			t.Errorf("%s is %q, want %q", input, got, scope)
+		}
+	}
+
+	// IPv6.
+	p.click("#sn-sample-ipv6")
+	if text, _ := verdict(); text != "Valid IPv6 block" {
+		t.Errorf("IPv6 reads as %q", text)
+	}
+	got = results()
+	for term, want := range map[string]string{
+		"Network (CIDR)": "2001:db8::/64", "Broadcast address": "none in IPv6", "Subnet mask": "ffff:ffff:ffff:ffff::", "Wildcard mask": "::ffff:ffff:ffff:ffff",
+		"First usable host": "2001:db8::1", "Last usable host": "2001:db8::ffff:ffff:ffff:ffff", "Total addresses": "18446744073709551616", "Address class": "none in IPv6",
+		"Scope": "Documentation (RFC 3849)",
+	} {
+		if got[term] != want {
+			t.Errorf("%s is %q, want %q", term, got[term], want)
+		}
+	}
+	var maskReadOnly bool
+	p.run(&maskReadOnly, `() => document.querySelector('#sn-mask').readOnly`)
+	if p.attribute("#sn-prefix", "max") != "128" || p.text("#sn-prefix-out") != "/64" || !maskReadOnly {
+		t.Errorf("the IPv6 selector has max %s and a read-only mask %v", p.attribute("#sn-prefix", "max"), maskReadOnly)
+	}
+	p.set("#sn-prefix", "48")
+	if got := p.value("#sn-input"); got != "2001:db8::1/48" || results()["Network (CIDR)"] != "2001:db8::/48" {
+		t.Errorf("an IPv6 slider gave %q", got)
+	}
+
+	// Mistakes are named.
+	for _, tc := range []struct{ input, message string }{
+		{"300.1.1.1", "Octet 300 is out of range: use 0 to 255."},
+		{"192.168.1.1/33", "The prefix /33 is out of range: IPv4 prefixes go from /0 to /32."},
+		{"2001:db8::/129", "The prefix /129 is out of range: IPv6 prefixes go from /0 to /128."},
+		{"192.168.01.1", `Octet "01" has a leading zero, which some tools read as octal: write 1 instead.`},
+		{"1.2.3", `"1.2.3" is not an IPv4 address: it has 3 parts separated by dots, and needs 4.`},
+		{"2001:db8::g", `Group "g" is not valid: use 1 to 4 hex digits.`},
+		{"10.0.0.1/abc", `The prefix "abc" is not a number.`},
+	} {
+		p.fill("#sn-input", tc.input)
+		if text, state := verdict(); text != "Invalid" || state != "error" {
+			t.Errorf("%q reads as %q (%s)", tc.input, text, state)
+		}
+		if text, kind := p.status("#sn-status"); kind != "error" || text != tc.message {
+			t.Errorf("%q gave %q (%s), want %q", tc.input, text, kind, tc.message)
+		}
+		if p.count("#sn-results > div") != 0 || !disabled("#sn-prefix") || !disabled("#sn-copy-all") {
+			t.Errorf("%q still shows a result", tc.input)
+		}
+	}
+
+	// The subnet splitter.
+	p.fill("#sn-input", "192.168.1.0/24")
+	if n := p.count("#sn-split-body > tr"); n != 4 {
+		t.Fatalf("the default split has %d subnets", n)
+	}
+	var cells [][]string
+	p.run(&cells, `() => Array.from(document.querySelectorAll('#sn-split-body > tr'), (tr) => Array.from(tr.cells, (cell) => cell.textContent))`)
+	if !slices.Equal(cells[1], []string{"2", "192.168.1.64/26", "192.168.1.65", "192.168.1.126", "192.168.1.127", "62"}) {
+		t.Errorf("the second subnet is %v", cells[1])
+	}
+	if got := p.text("#sn-split-note"); got != "4 subnets of /26, each with 64 addresses." {
+		t.Errorf("the split note is %q", got)
+	}
+	p.fill("#sn-split-count", "8")
+	if n := p.count("#sn-split-body > tr"); n != 8 || p.texts("#sn-split-body > tr > td:nth-child(2)")[7] != "192.168.1.224/27" {
+		t.Errorf("a split in 8 has %d rows", n)
+	}
+	p.click("#sn-split-copy")
+	if lines := strings.Split(lastCopied(), "\n"); len(lines) != 8 || lines[0] != "192.168.1.0/27" {
+		t.Errorf("the copied subnets are %v", lines)
+	}
+	for _, tc := range []struct{ count, message string }{
+		{"3", "3 is not a power of two: a block can only be split into 2, 4, 8, 16 ... equal subnets."},
+		{"512", "A /24 block cannot be split into 512 subnets: that would need a /33, and the longest prefix is /32."},
+		{"1", "Split into at least 2 subnets."},
+		{"8192", "Too many subnets to list: the limit is 4096."},
+		{"many", "Enter the number of subnets as a whole number, such as 4."},
+	} {
+		p.fill("#sn-split-count", tc.count)
+		if text, kind := p.status("#sn-split-status"); kind != "error" || text != tc.message {
+			t.Errorf("splitting in %s gave %q (%s), want %q", tc.count, text, kind, tc.message)
+		}
+		if p.count("#sn-split-body > tr") != 0 {
+			t.Errorf("splitting in %s left rows", tc.count)
+		}
+	}
+	p.fill("#sn-split-count", "4")
+
+	// Containment.
+	for _, tc := range []struct{ other, state string }{
+		{"192.168.1.77", "inside"},
+		{"192.168.2.5", "outside"},
+		{"192.168.1.128/25", "inside"},
+		{"192.168.0.0/16", "inside"},
+		{"10.0.0.0/8", "outside"},
+		{"::1", "error"},
+		{"999.1.1.1", "error"},
+	} {
+		p.fill("#sn-contains", tc.other)
+		want, err := netcalc.Compare("192.168.1.0/24", tc.other)
+		text := p.text("#sn-contains-result")
+		if state := p.attribute("#sn-contains-result", "data-state"); state != tc.state {
+			t.Errorf("%s is %q, want %q (%q)", tc.other, state, tc.state, text)
+		}
+		if err == nil && text != want.Message {
+			t.Errorf("%s says %q, want %q", tc.other, text, want.Message)
+		}
+	}
+	p.fill("#sn-contains", "192.168.1.77")
+	if got := p.text("#sn-contains-result"); got != "192.168.1.77 is inside 192.168.1.0/24, 77 addresses after the network address" {
+		t.Errorf("the containment says %q", got)
+	}
+	p.fill("#sn-contains", "")
+	if p.visible("#sn-contains-result") {
+		t.Error("an empty check still shows a result")
+	}
+
+	p.click("#sn-copy-all")
+	if got := lastCopied(); !strings.Contains(got, "Network address: 192.168.1.0") || !strings.Contains(got, "Usable hosts: 254") {
+		t.Errorf("the copied results are %q", got)
+	}
+	p.click("#sn-clear")
+	if text, state := verdict(); text != "Empty" || state != "empty" || p.value("#sn-input") != "" {
+		t.Errorf("clearing left %q (%s)", text, state)
+	}
+	p.noInlineStyles()
+}
+
+func TestChmodCalculator(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/chmod-calculator/")
+	lastCopied := recordClipboard(t, p)
+
+	warningCodes := func() []string {
+		var codes []string
+		p.run(&codes, `() => Array.from(document.querySelectorAll('#cm-warnings > li'), (li) => li.dataset.code)`)
+		return codes
+	}
+	grid := func() string {
+		var cells string
+		p.run(&cells, `() => ['u', 'g', 'o'].map((cls) => ['r', 'w', 'x'].map((perm) => document.querySelector('#cm-' + cls + '-' + perm).checked ? perm : '-').join('')).join('')`)
+		return cells
+	}
+
+	// It starts as a regular file, 644.
+	if p.value("#cm-octal") != "644" || p.value("#cm-symbolic") != "-rw-r--r--" || grid() != "rw-r--r--" {
+		t.Errorf("the start is %s, %s, %s", p.value("#cm-octal"), p.value("#cm-symbolic"), grid())
+	}
+	if got := p.text("#cm-describe"); !strings.Contains(got, "Ownerread and write") || !strings.Contains(got, "Publicread") || !strings.Contains(got, "Special bitsnone") {
+		t.Errorf("the description is %q", got)
+	}
+
+	// Ticking a box changes the octal and the symbolic mode.
+	p.click("#cm-g-w")
+	if p.value("#cm-octal") != "664" || p.value("#cm-symbolic") != "-rw-rw-r--" {
+		t.Errorf("after group write the mode is %s, %s", p.value("#cm-octal"), p.value("#cm-symbolic"))
+	}
+	p.click("#cm-o-x")
+	if p.value("#cm-octal") != "665" || p.value("#cm-symbolic") != "-rw-rw-r-x" || grid() != "rw-rw-r-x" {
+		t.Errorf("after public execute the mode is %s, %s", p.value("#cm-octal"), p.value("#cm-symbolic"))
+	}
+	p.click("#cm-o-x")
+	p.click("#cm-g-w")
+
+	// Typing an octal mode ticks the boxes.
+	p.fill("#cm-octal", "755")
+	if p.value("#cm-symbolic") != "-rwxr-xr-x" || grid() != "rwxr-xr-x" || len(warningCodes()) != 0 {
+		t.Errorf("755 is %s, %s with the warnings %v", p.value("#cm-symbolic"), grid(), warningCodes())
+	}
+	p.fill("#cm-octal", "4755")
+	if p.value("#cm-symbolic") != "-rwsr-xr-x" || !p.checked("#cm-setuid") || p.checked("#cm-setgid") || p.checked("#cm-sticky") || !slices.Equal(warningCodes(), []string{"setuid"}) {
+		t.Errorf("4755 is %s with the warnings %v", p.value("#cm-symbolic"), warningCodes())
+	}
+	p.fill("#cm-octal", "0755")
+	if p.value("#cm-symbolic") != "-rwxr-xr-x" || p.checked("#cm-setuid") {
+		t.Errorf("0755 is %s", p.value("#cm-symbolic"))
+	}
+	p.click("#cm-sticky")
+	p.click("#cm-setgid")
+	if p.value("#cm-octal") != "3755" || p.value("#cm-symbolic") != "-rwxr-sr-t" {
+		t.Errorf("setgid and sticky give %s, %s", p.value("#cm-octal"), p.value("#cm-symbolic"))
+	}
+	p.click("#cm-o-x")
+	if p.value("#cm-symbolic") != "-rwxr-sr-T" {
+		t.Errorf("sticky without execute is %s", p.value("#cm-symbolic"))
+	}
+
+	// Typing a symbolic mode, with a file type.
+	p.fill("#cm-symbolic", "drwxr-xr-x")
+	if p.value("#cm-octal") != "755" || p.value("#cm-type") != "d" || grid() != "rwxr-xr-x" {
+		t.Errorf("drwxr-xr-x is %s, type %s", p.value("#cm-octal"), p.value("#cm-type"))
+	}
+	p.fill("#cm-symbolic", "rw-------")
+	if p.value("#cm-octal") != "600" || p.value("#cm-type") != "d" {
+		t.Errorf("rw------- is %s, type %s", p.value("#cm-octal"), p.value("#cm-type"))
+	}
+	p.set("#cm-type", "-")
+	if p.value("#cm-symbolic") != "-rw-------" {
+		t.Errorf("a file of mode 600 is %s", p.value("#cm-symbolic"))
+	}
+
+	// Mistakes are named, and nothing else changes.
+	p.fill("#cm-octal", "755")
+	for _, tc := range []struct{ selector, input, message string }{
+		{"#cm-octal", "899", `"8" at position 1 is not an octal digit: use the digits 0 to 7.`},
+		{"#cm-octal", "75a", `"a" at position 3 is not an octal digit: use the digits 0 to 7.`},
+		{"#cm-octal", "75555", `"75555" has 5 digits: a mode has 3 digits, or 4 when it sets special bits.`},
+		{"#cm-octal", "", "Enter an octal mode such as 755 or 4755."},
+		{"#cm-symbolic", "rwxr-xr-q", `"q" at position 9 is not valid for others execute: use x, t, T or -.`},
+		{"#cm-symbolic", "rwx", `"rwx" has 3 characters: write 9 permission characters like rwxr-xr-x, or 10 with a file type in front like drwxr-xr-x.`},
+		{"#cm-symbolic", "zrwxr-xr-x", `The file type "z" at position 1 is not valid: use - (file), d (directory), l (link), c, b, p or s.`},
+		{"#cm-symbolic", "rwsr-xr-S", `"S" at position 9 is not valid for others execute: use x, t, T or -.`},
+	} {
+		p.fill(tc.selector, tc.input)
+		if text, kind := p.status("#cm-status"); kind != "error" || text != tc.message {
+			t.Errorf("%q in %s gave %q (%s), want %q", tc.input, tc.selector, text, kind, tc.message)
+		}
+		if p.attribute(tc.selector, "aria-invalid") != "true" {
+			t.Errorf("%q in %s is not flagged", tc.input, tc.selector)
+		}
+		if grid() != "rwxr-xr-x" {
+			t.Errorf("%q in %s changed the boxes to %s", tc.input, tc.selector, grid())
+		}
+		p.fill("#cm-octal", "755")
+		if text, _ := p.status("#cm-status"); text != "" || p.attribute("#cm-octal", "aria-invalid") == "true" {
+			t.Errorf("a valid mode left the message %q", text)
+		}
+	}
+
+	// Common modes, and the warning for 777.
+	p.click("#cm-preset-ssh-key")
+	if p.value("#cm-octal") != "600" || p.value("#cm-symbolic") != "-rw-------" || len(warningCodes()) != 0 || !strings.Contains(p.text("#cm-preset-note"), "SSH refuses a private key") {
+		t.Errorf("the SSH key preset gave %s, %s, %v", p.value("#cm-octal"), p.value("#cm-symbolic"), warningCodes())
+	}
+	p.click("#cm-preset-open")
+	if p.value("#cm-octal") != "777" || !slices.Equal(warningCodes(), []string{"777"}) || p.attribute("#cm-warnings > li", "data-level") != "danger" {
+		t.Errorf("777 gave %s and the warnings %v", p.value("#cm-octal"), warningCodes())
+	}
+	if text := p.text("#cm-warnings > li"); !strings.Contains(text, "Anyone on the system can read, change and run this") {
+		t.Errorf("the 777 warning says %q", text)
+	}
+	p.click("#cm-preset-tmp")
+	if p.value("#cm-octal") != "1777" || p.value("#cm-symbolic") != "drwxrwxrwt" || !slices.Equal(warningCodes(), []string{"sticky"}) {
+		t.Errorf("the /tmp preset gave %s, %s, %v", p.value("#cm-octal"), p.value("#cm-symbolic"), warningCodes())
+	}
+	p.click("#cm-preset-file")
+	p.fill("#cm-octal", "666")
+	if !slices.Equal(warningCodes(), []string{"world-writable"}) {
+		t.Errorf("666 gave the warnings %v", warningCodes())
+	}
+	p.click("#cm-preset-dir")
+	if p.value("#cm-octal") != "755" || p.value("#cm-symbolic") != "drwxr-xr-x" {
+		t.Errorf("the directory preset gave %s, %s", p.value("#cm-octal"), p.value("#cm-symbolic"))
+	}
+
+	// The commands, for a path, with -R, and copied.
+	commands := func() []string { return p.texts("#cm-commands .cm-command-text") }
+	if got := commands(); !slices.Equal(got, []string{"chmod 755 file", "chmod u=rwx,g=rx,o=rx file"}) {
+		t.Errorf("the commands are %v", got)
+	}
+	p.fill("#cm-path", "my site/index.html")
+	p.click("#cm-recursive")
+	want := chmodtool.Commands(0o755, "my site/index.html", true)
+	if got := commands(); !slices.Equal(got, []string{want[0].Text, want[1].Text}) || got[0] != "chmod -R 755 'my site/index.html'" {
+		t.Errorf("the commands are %v, want %v", got, want)
+	}
+	p.click("#cm-commands > li:nth-child(1) button")
+	if got := lastCopied(); got != "chmod -R 755 'my site/index.html'" {
+		t.Errorf("the command copy gave %q", got)
+	}
+	p.click("#cm-commands > li:nth-child(2) button")
+	if got := lastCopied(); got != "chmod -R u=rwx,g=rx,o=rx 'my site/index.html'" {
+		t.Errorf("the symbolic command copy gave %q", got)
+	}
+	p.fill("#cm-path", "")
+	if got := commands(); got[0] != "chmod -R 755 file" {
+		t.Errorf("an empty path gives %v", got)
+	}
+	p.click(`[data-copy-target="cm-octal"]`)
+	if got := lastCopied(); got != "755" {
+		t.Errorf("the octal copy gave %q", got)
+	}
+	p.click(`[data-copy-target="cm-symbolic"]`)
+	if got := lastCopied(); got != "drwxr-xr-x" {
+		t.Errorf("the symbolic copy gave %q", got)
+	}
+	if !strings.Contains(p.text("#cm-describe"), "Owner") || !strings.Contains(p.text("#cm-describe"), "022") {
+		t.Errorf("the description is %q", p.text("#cm-describe"))
+	}
+	p.noInlineStyles()
+}
+
+func TestBaseConverter(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/base-converter/")
+	lastCopied := recordClipboard(t, p)
+
+	fields := func() [5]string {
+		return [5]string{p.value("#nb-bin"), p.value("#nb-oct"), p.value("#nb-dec"), p.value("#nb-hex"), p.value("#nb-custom")}
+	}
+	pressed := func() int { return p.count(`#nb-bits .nb-bit[aria-pressed="true"]`) }
+	invalid := func(selector string) bool { return p.attribute(selector, "aria-invalid") == "true" }
+	readouts := func() [4]string {
+		return [4]string{p.text("#nb-unsigned"), p.text("#nb-signed"), p.text("#nb-be"), p.text("#nb-le")}
+	}
+
+	if got := fields(); got != [5]string{} || p.count("#nb-bits .nb-bit") != 0 {
+		t.Errorf("the page starts with %v", got)
+	}
+
+	// Typing in one base fills the others.
+	p.fill("#nb-dec", "255")
+	if got := fields(); got != [5]string{"11111111", "377", "255", "FF", "73"} {
+		t.Errorf("255 is %v", got)
+	}
+	if p.count("#nb-bits .nb-bit") != 32 || pressed() != 8 {
+		t.Errorf("255 shows %d bits, %d set", p.count("#nb-bits .nb-bit"), pressed())
+	}
+	if got := readouts(); got != [4]string{"255", "255", "00 00 00 FF", "FF 00 00 00"} {
+		t.Errorf("the register of 255 reads %v", got)
+	}
+	p.fill("#nb-hex", "0xDEADBEEF")
+	dead, _ := numbase.Parse("DEADBEEF", 16)
+	if got := fields(); got != [5]string{numbase.Format(dead, 2), numbase.Format(dead, 8), "3735928559", "0xDEADBEEF", numbase.Format(dead, 36)} {
+		t.Errorf("0xDEADBEEF is %v", got)
+	}
+	if got := readouts(); got != [4]string{"3735928559", "-559038737", "DE AD BE EF", "EF BE AD DE"} {
+		t.Errorf("the register of 0xDEADBEEF reads %v", got)
+	}
+	p.fill("#nb-bin", "1010 0101")
+	if got := fields(); got[2] != "165" || got[3] != "A5" {
+		t.Errorf("1010 0101 is %v", got)
+	}
+	p.fill("#nb-oct", "-17")
+	if got := fields(); got[2] != "-15" || got[3] != "-F" || got[0] != "-1111" {
+		t.Errorf("-17 in octal is %v", got)
+	}
+	if got := readouts(); got[0] != "4294967281" || got[1] != "-15" {
+		t.Errorf("-15 in a 32-bit register reads %v", got)
+	}
+
+	// A custom base.
+	p.fill("#nb-custom", "zz")
+	if got := fields(); got[2] != "1295" || got[3] != "50F" {
+		t.Errorf("zz in base 36 is %v", got)
+	}
+	p.set("#nb-base", "16")
+	if got := p.value("#nb-custom"); got != "50F" {
+		t.Errorf("the custom field in base 16 is %q", got)
+	}
+	p.set("#nb-base", "2")
+	if got := p.value("#nb-custom"); got != "10100001111" {
+		t.Errorf("the custom field in base 2 is %q", got)
+	}
+	p.fill("#nb-custom", "2")
+	if text, kind := p.status("#nb-status"); kind != "error" || text != `"2" is not a valid digit in base 2 (allowed: 0 and 1), at position 1.` {
+		t.Errorf("a 2 in base 2 gave %q (%s)", text, kind)
+	}
+	p.set("#nb-base", "37")
+	if text, kind := p.status("#nb-status"); kind != "error" || text != "Base 37 is out of range: choose a base from 2 to 36." || !invalid("#nb-base") {
+		t.Errorf("base 37 gave %q (%s)", text, kind)
+	}
+	p.set("#nb-base", "36")
+	if invalid("#nb-base") {
+		t.Error("base 36 is still flagged")
+	}
+
+	// Numbers of any size.
+	p.click("#nb-sample-u128")
+	want128 := "340282366920938463463374607431768211455"
+	if got := fields(); got[2] != want128 || got[3] != strings.Repeat("F", 32) || got[0] != strings.Repeat("1", 128) {
+		t.Errorf("2^128-1 is %v", got)
+	}
+	if note := p.text("#nb-note"); !strings.Contains(note, "does not fit in 32 bits") || !p.visible("#nb-note") {
+		t.Errorf("the overflow note is %q", note)
+	}
+	p.set("#nb-width", "64")
+	if got := readouts(); got[0] != "18446744073709551615" || got[1] != "-1" || !strings.Contains(p.text("#nb-note"), "does not fit in 64 bits") {
+		t.Errorf("2^128-1 in 64 bits reads %v", got)
+	}
+	p.click("#nb-sample-u64")
+	if got := fields(); got[3] != "FFFFFFFFFFFFFFFF" || p.visible("#nb-note") || p.count("#nb-bits .nb-bit") != 64 || pressed() != 64 {
+		t.Errorf("2^64-1 is %v with %d bits set", got, pressed())
+	}
+	p.click("#nb-sample-negative")
+	p.set("#nb-width", "8")
+	if got := fields(); got[2] != "-1" || got[3] != "-1" || pressed() != 8 {
+		t.Errorf("-1 is %v with %d bits set", got, pressed())
+	}
+	if got := readouts(); got != [4]string{"255", "-1", "FF", "FF"} {
+		t.Errorf("-1 in 8 bits reads %v", got)
+	}
+	p.click("#nb-sample-magic")
+	if got := p.value("#nb-dec"); got != "3735928559" {
+		t.Errorf("the magic sample is %q", got)
+	}
+
+	// Mistakes name the digit and the position, and leave the other fields.
+	for _, tc := range []struct{ selector, input, message string }{
+		{"#nb-bin", "1021", `"2" is not a valid digit in base 2 (allowed: 0 and 1), at position 3.`},
+		{"#nb-hex", "12G4", `"G" is not a valid digit in base 16 (allowed: 0-9, A-F), at position 3.`},
+		{"#nb-oct", "789", `"8" is not a valid digit in base 8 (allowed: 0-7), at position 2.`},
+		{"#nb-dec", "12.5", `"." is not a valid digit in base 10 (allowed: 0-9), at position 3.`},
+		{"#nb-dec", "12a", `"a" is not a valid digit in base 10 (allowed: 0-9), at position 3.`},
+		{"#nb-hex", "0x", "There are no digits to convert."},
+	} {
+		before := fields()
+		p.fill(tc.selector, tc.input)
+		if text, kind := p.status("#nb-status"); kind != "error" || text != tc.message {
+			t.Errorf("%q in %s gave %q (%s), want %q", tc.input, tc.selector, text, kind, tc.message)
+		}
+		if !invalid(tc.selector) {
+			t.Errorf("%q in %s is not flagged", tc.input, tc.selector)
+		}
+		for _, other := range []string{"#nb-bin", "#nb-oct", "#nb-dec", "#nb-hex"} {
+			if other != tc.selector && p.value(other) != before[map[string]int{"#nb-bin": 0, "#nb-oct": 1, "#nb-dec": 2, "#nb-hex": 3}[other]] {
+				t.Errorf("%q in %s changed %s", tc.input, tc.selector, other)
+			}
+		}
+	}
+	p.fill("#nb-dec", "5")
+	if text, _ := p.status("#nb-status"); text != "" || invalid("#nb-dec") {
+		t.Errorf("a valid number left the message %q", text)
+	}
+
+	// The bit visualizer.
+	if p.count("#nb-bits .nb-bit") != 8 || pressed() != 2 {
+		t.Fatalf("5 in 8 bits shows %d cells, %d set", p.count("#nb-bits .nb-bit"), pressed())
+	}
+	p.click(`#nb-bits [data-bit="1"]`)
+	if got := fields(); got[2] != "7" || got[0] != "111" {
+		t.Errorf("after flipping bit 1 the number is %v", got)
+	}
+	p.click(`#nb-bits [data-bit="7"]`)
+	if got := fields(); got[2] != "135" || got[3] != "87" {
+		t.Errorf("after flipping bit 7 the number is %v", got)
+	}
+	if got := readouts(); got[0] != "135" || got[1] != "-121" {
+		t.Errorf("135 in 8 bits reads %v", got)
+	}
+	p.set("#nb-amount", "2")
+	p.click("#nb-op-shl")
+	if got := p.value("#nb-dec"); got != "28" {
+		t.Errorf("135 << 2 is %s", got)
+	}
+	if text, _ := p.status("#nb-status"); text != "Shifted left by 2: the register now holds 1C in hexadecimal." {
+		t.Errorf("the shift says %q", text)
+	}
+	p.click("#nb-op-not")
+	if got := p.value("#nb-dec"); got != "227" {
+		t.Errorf("NOT 28 is %s", got)
+	}
+	p.click("#nb-op-shr")
+	if got := p.value("#nb-dec"); got != "56" {
+		t.Errorf("227 >> 2 is %s", got)
+	}
+	p.fill("#nb-dec", "135")
+	p.set("#nb-amount", "1")
+	p.click("#nb-op-sar")
+	if got := p.value("#nb-dec"); got != "195" {
+		t.Errorf("135 >> 1 keeping the sign is %s", got)
+	}
+	p.click("#nb-op-rol")
+	if got := p.value("#nb-dec"); got != "135" {
+		t.Errorf("rotating 195 left by 1 gives %s", got)
+	}
+	p.click("#nb-op-ror")
+	if got := p.value("#nb-dec"); got != "195" {
+		t.Errorf("rotating 135 right by 1 gives %s", got)
+	}
+	p.set("#nb-amount", "99")
+	p.click("#nb-op-shl")
+	if text, kind := p.status("#nb-status"); kind != "error" || text != "Shift amount 99 is out of range: use 0 to 8 for a 8-bit value." {
+		t.Errorf("a shift by 99 gave %q (%s)", text, kind)
+	}
+	if got := p.value("#nb-dec"); got != "195" {
+		t.Errorf("a refused shift changed the number to %s", got)
+	}
+
+	// Grouping, copying, clearing.
+	p.click("#nb-group")
+	if got := p.value("#nb-bin"); got != "1100 0011" || p.value("#nb-hex") != "C3" {
+		t.Errorf("grouped, 195 is %q and %q", got, p.value("#nb-hex"))
+	}
+	p.click("#nb-group")
+	p.click(`[data-copy-target="nb-hex"]`)
+	if got := lastCopied(); got != "C3" {
+		t.Errorf("the hexadecimal copy gave %q", got)
+	}
+	p.click("#nb-clear")
+	if got := fields(); got != [5]string{} || p.count("#nb-bits .nb-bit") != 0 {
+		t.Errorf("clearing left %v", got)
+	}
+	p.click("#nb-op-shl")
+	if text, kind := p.status("#nb-status"); kind != "error" || text != "Enter a number first." {
+		t.Errorf("an operation without a number gave %q (%s)", text, kind)
+	}
+	p.noInlineStyles()
+}
+
+func TestByteConverter(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/byte-converter/")
+	lastCopied := recordClipboard(t, p)
+
+	cells := func() map[string]string {
+		var list [][2]string
+		p.run(&list, `() => Array.from(document.querySelectorAll('#bc-body td[data-unit]'), (td) => [td.dataset.unit, td.textContent])`)
+		m := map[string]string{}
+		for _, pair := range list {
+			m[pair[0]] = pair[1]
+		}
+		return m
+	}
+	current := func() []string {
+		var units []string
+		p.run(&units, `() => Array.from(document.querySelectorAll('#bc-body td[data-current="true"]'), (td) => td.dataset.unit)`)
+		return units
+	}
+	invalid := func(selector string) bool { return p.attribute(selector, "aria-invalid") == "true" }
+
+	if p.visible("#bc-body") || p.text("#bc-time") != "" {
+		t.Error("the page starts with a result")
+	}
+
+	// Every unit at once, as exact as the engine.
+	p.fill("#bc-size", "1 GB")
+	size, err := datasize.Parse("1 GB", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := cells()
+	if len(got) != 16 {
+		t.Fatalf("%d units are shown", len(got))
+	}
+	for _, row := range size.Convert() {
+		if want := row.Value + " " + row.Unit; got[row.Unit] != want {
+			t.Errorf("1 GB in %s is %q, want %q", row.Unit, got[row.Unit], want)
+		}
+	}
+	for unit, want := range map[string]string{"GB": "1 GB", "GiB": "0.931323 GiB", "MB": "1000 MB", "KiB": "976562.5 KiB", "Gb": "8 Gb", "B": "1000000000 B", "b": "8000000000 b"} {
+		if got[unit] != want {
+			t.Errorf("1 GB in %s is %q, want %q", unit, got[unit], want)
+		}
+	}
+	if units := current(); !slices.Equal(units, []string{"GB"}) {
+		t.Errorf("the highlighted unit is %v", units)
+	}
+	if n := p.count("#bc-body > tr"); n != 6 {
+		t.Errorf("the table has %d rows", n)
+	}
+	p.fill("#bc-size", "1 GiB")
+	if got := cells(); got["GB"] != "1.073742 GB" || got["MiB"] != "1024 MiB" || got["Gb"] != "8.589935 Gb" || !slices.Equal(current(), []string{"GiB"}) {
+		t.Errorf("1 GiB is %v", got)
+	}
+	p.fill("#bc-size", "100Mb")
+	if got := cells(); got["MB"] != "12.5 MB" || got["b"] != "100000000 b" || !slices.Equal(current(), []string{"Mb"}) {
+		t.Errorf("100 Mb is %v", got)
+	}
+	p.fill("#bc-size", "0.5 kB")
+	if got := cells(); got["B"] != "500 B" || got["b"] != "4000 b" {
+		t.Errorf("0.5 kB is %v", got)
+	}
+	p.fill("#bc-size", "12 bits")
+	if got := cells(); got["B"] != "1.5 B" || got["Kb"] != "0.012 Kb" {
+		t.Errorf("12 bits is %v", got)
+	}
+
+	// A size without a unit takes the unit that is chosen, and choosing replaces the typed one.
+	p.fill("#bc-size", "5")
+	if got := cells(); got["MB"] != "5 MB" || !slices.Equal(current(), []string{"MB"}) {
+		t.Errorf("5 with no unit is %v", got)
+	}
+	p.set("#bc-unit", "GiB")
+	if got := cells(); got["GiB"] != "5 GiB" || !slices.Equal(current(), []string{"GiB"}) || p.value("#bc-size") != "5" {
+		t.Errorf("5 GiB chosen is %v, the field %q", got, p.value("#bc-size"))
+	}
+	p.fill("#bc-size", "7 TB")
+	p.set("#bc-unit", "PB")
+	if got := cells(); got["PB"] != "7 PB" || p.value("#bc-size") != "7" {
+		t.Errorf("7 PB chosen is %v", got)
+	}
+	p.set("#bc-unit", "MB")
+
+	// Mistakes.
+	for _, tc := range []struct{ input, message string }{
+		{"-5 MB", "A size cannot be negative."},
+		{"abc", `"abc" is not a number.`},
+		{"MB", `"MB" is not a number.`},
+		{"5 GBB", `"GBB" is not a unit: use B, KB, MB, GB, TB, PB, KiB, MiB, GiB, TiB, PiB, b, Kb, Mb, Gb or Tb.`},
+		{"5 mb", `"mb" is ambiguous: write MB for bytes or Mb for bits.`},
+		{"1,5 GB", `"1,5 GB" is not a number: write the decimal point as a dot and leave out thousands separators.`},
+		{"1.2.3", `"1.2.3" is not a number.`},
+	} {
+		p.fill("#bc-size", tc.input)
+		if text, kind := p.status("#bc-status"); kind != "error" || text != tc.message {
+			t.Errorf("%q gave %q (%s), want %q", tc.input, text, kind, tc.message)
+		}
+		if !invalid("#bc-size") || p.visible("#bc-body") || p.text("#bc-time") != "" {
+			t.Errorf("%q is not flagged or still shows a result", tc.input)
+		}
+	}
+	p.fill("#bc-size", "1 MB")
+	if text, _ := p.status("#bc-status"); text != "" || invalid("#bc-size") {
+		t.Errorf("a valid size left the message %q", text)
+	}
+
+	// The gap between 1000 and 1024 grows with every step.
+	var gap [][]string
+	p.run(&gap, `() => Array.from(document.querySelectorAll('#bc-gap-body > tr'), (tr) => Array.from(tr.children, (cell) => cell.textContent))`)
+	if len(gap) != 5 {
+		t.Fatalf("the gap table has %d rows", len(gap))
+	}
+	for i, want := range [][]string{
+		{"Kilo", "1 KB = 1000 B", "1 KiB = 1024 B", "+2.40%"},
+		{"Mega", "1 MB = 1000000 B", "1 MiB = 1048576 B", "+4.86%"},
+		{"Giga", "1 GB = 1000000000 B", "1 GiB = 1073741824 B", "+7.37%"},
+		{"Tera", "1 TB = 1000000000000 B", "1 TiB = 1099511627776 B", "+9.95%"},
+		{"Peta", "1 PB = 1000000000000000 B", "1 PiB = 1125899906842624 B", "+12.59%"},
+	} {
+		if !slices.Equal(gap[i], want) {
+			t.Errorf("gap row %d is %v, want %v", i+1, gap[i], want)
+		}
+	}
+
+	// Transfer time.
+	p.fill("#bc-size", "1 GB")
+	p.fill("#bc-speed", "1 Gbps")
+	if got := p.text("#bc-time"); got != "8 s" {
+		t.Errorf("1 GB at 1 Gbps takes %q", got)
+	}
+	p.fill("#bc-speed", "100 Mbps")
+	if got := p.text("#bc-time"); got != "1 min 20 s" {
+		t.Errorf("1 GB at 100 Mbps takes %q", got)
+	}
+	p.click("#bc-speed-d")
+	if got := p.value("#bc-speed"); got != "10 Gbps" || p.text("#bc-time") != "800 ms" {
+		t.Errorf("the 10 Gbps chip gave %q, %q", got, p.text("#bc-time"))
+	}
+	p.fill("#bc-speed", "12.5 MB/s")
+	if got := p.text("#bc-time"); got != "1 min 20 s" {
+		t.Errorf("1 GB at 12.5 MB/s takes %q", got)
+	}
+	p.fill("#bc-size", "1 GiB")
+	p.fill("#bc-speed", "1 Gbps")
+	if got := p.text("#bc-time"); got != "8.59 s" {
+		t.Errorf("1 GiB at 1 Gbps takes %q", got)
+	}
+	p.fill("#bc-size", "1 TB")
+	p.fill("#bc-speed", "100 Mbps")
+	if got := p.text("#bc-time"); got != "22 h 13 min 20 s" {
+		t.Errorf("1 TB at 100 Mbps takes %q", got)
+	}
+	p.fill("#bc-eff", "50")
+	if got := p.text("#bc-time"); got != "1 d 20 h 26 min 40 s" {
+		t.Errorf("1 TB at 100 Mbps and 50%% takes %q", got)
+	}
+	p.fill("#bc-eff", "100")
+	var times [][]string
+	p.run(&times, `() => Array.from(document.querySelectorAll('#bc-times-body > tr'), (tr) => Array.from(tr.children, (cell) => cell.textContent))`)
+	if len(times) != 4 || times[0][0] != "10 Mbps" || times[0][1] != "9 d 6 h 13 min 20 s" || times[3][0] != "10 Gbps" || times[3][1] != "13 min 20 s" {
+		t.Errorf("the transfer table is %v", times)
+	}
+	for _, tc := range []struct{ selector, input, message string }{
+		{"#bc-speed", "100", "Add a speed unit, such as Mbps, Gbps or MB/s."},
+		{"#bc-speed", "0 Mbps", "The speed must be greater than zero."},
+		{"#bc-speed", "fast", `"fast" is not a number.`},
+		{"#bc-speed", "-5 Mbps", "A size cannot be negative."},
+		{"#bc-eff", "0", "The efficiency must be a number above 0 and up to 100 percent."},
+		{"#bc-eff", "150", "The efficiency must be a number above 0 and up to 100 percent."},
+		{"#bc-eff", "abc", "The efficiency must be a number above 0 and up to 100 percent."},
+	} {
+		p.fill("#bc-speed", "100 Mbps")
+		p.fill("#bc-eff", "100")
+		p.fill(tc.selector, tc.input)
+		if text, kind := p.status("#bc-transfer-status"); kind != "error" || text != tc.message {
+			t.Errorf("%q in %s gave %q (%s), want %q", tc.input, tc.selector, text, kind, tc.message)
+		}
+		if tc.selector == "#bc-speed" && p.text("#bc-time") != "" {
+			t.Errorf("%q still shows the time %q", tc.input, p.text("#bc-time"))
+		}
+	}
+	p.fill("#bc-speed", "")
+	p.fill("#bc-eff", "100")
+	if text, _ := p.status("#bc-transfer-status"); text != "" || p.text("#bc-time") != "" {
+		t.Errorf("an empty speed gave %q and %q", text, p.text("#bc-time"))
+	}
+
+	// Samples, copying, clearing.
+	p.click("#bc-sample-dvd")
+	if got := p.value("#bc-size"); got != "4.7 GB" || cells()["GB"] != "4.7 GB" {
+		t.Errorf("the DVD sample is %q", got)
+	}
+	p.click("#bc-copy-all")
+	lines := strings.Split(lastCopied(), "\n")
+	if len(lines) != 16 || lines[0] != "4700000000 B" || lines[15] != "0.0376 Tb" {
+		t.Errorf("the copied units are %v", lines)
+	}
+	p.click("#bc-clear")
+	if p.value("#bc-size") != "" || p.visible("#bc-body") {
+		t.Error("clearing left the size or its table")
+	}
+	p.click("#bc-copy-all")
+	if text, kind := p.status("#bc-status"); kind != "error" || text != "Enter a size first." {
+		t.Errorf("copying nothing gave %q (%s)", text, kind)
+	}
+	p.noInlineStyles()
 }

@@ -110,9 +110,10 @@ libreutils/
 │   ├── devserver/             # Local server that behaves like the hosting
 │   └── jstest/                # Runs browser scripts under Node.js for Go tests
 ├── pkg/tools/                 # The engines: plain Go, no syscall/js
-│   ├── archive/  checksum/  diffcheck/  envelope/  imagecompress/
-│   ├── jsonfmt/  jwttool/  metadatascrubber/  password/  regextool/
-│   └── textencode/  timestamp/  urltool/  uuidulid/
+│   ├── archive/  checksum/  chmodtool/  crontool/  datasize/  diffcheck/
+│   ├── envelope/  imagecompress/  jsonfmt/  jwttool/  metadatascrubber/
+│   ├── netcalc/  numbase/  password/  regextool/  textencode/  timestamp/
+│   └── urltool/  uuidulid/
 ├── e2e/                       # End-to-end tests in headless Chromium, standard library only
 ├── magefiles/                 # Build, test, lint and check targets (own go.mod)
 └── docs/assets/               # README images and demo GIFs; not part of the site build

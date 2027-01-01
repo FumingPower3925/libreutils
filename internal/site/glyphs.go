@@ -14,10 +14,18 @@ import (
 var toolGlyphs = map[string]glyphPath{
 	// A crate with its lid lifted.
 	"archive-manager": {"M3.5 8.5h17V20h-17zM2.5 4.5h19v4h-19zM10 12.5h4"},
+	// A grid of four bit cells, holding ones and zeros.
+	"base-converter": {"M3.5 3.5h7v7h-7zM13.5 3.5h7v7h-7zM3.5 13.5h7v7h-7zM13.5 13.5h7v7h-7zM7 5.75v2.5M17 5.5c-.75 0-1.25.75-1.25 2s.5 2 1.25 2 1.25-.75 1.25-2-.5-2-1.25-2zM7 15.5c-.75 0-1.25.75-1.25 2s.5 2 1.25 2 1.25-.75 1.25-2-.5-2-1.25-2zM17 15.75v2.5"},
+	// A ruler marked in bytes.
+	"byte-converter": {"M3 8.5h18v7H3zM6.5 8.5v3M10 8.5v4.5M13.5 8.5v3M17 8.5v4.5"},
 	// A certificate document with a wax seal and ribbon tails.
 	"cert-decoder": {"M4 4.5h16v12H4zM7.5 8.5h9M7.5 11.5h5M15.5 13a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM14.25 17.5V21l1.25-1 1.25 1v-3.5"},
 	// The number sign, as in a digest.
 	"checksum-generator": {"M10 3.5 8 20.5M16 3.5l-2 17M4.5 8.75h16M3.5 15.25h16"},
+	// A three by three grid of permission boxes: read, write and execute for three classes of users.
+	"chmod-calculator": {"M4 4h4.5v4.5H4zM9.75 4h4.5v4.5h-4.5zM15.5 4H20v4.5h-4.5zM4 9.75h4.5v4.5H4zM9.75 9.75h4.5v4.5h-4.5zM15.5 9.75H20v4.5h-4.5zM4 15.5h4.5V20H4zM9.75 15.5h4.5V20h-4.5zM15.5 15.5H20V20h-4.5z"},
+	// A calendar page with marked days.
+	"cron-parser": {"M3.5 5.5h17v15h-17zM3.5 10h17M8 3.5v4M16 3.5v4M7.5 13.5h2M14.5 13.5h2M7.5 16.75h2"},
 	// A split comparison frame: minus on the left, plus on the right.
 	"diff-checker": {"M3.5 4.5h17v15h-17zM12 4.5v15M5.75 12h4M14.25 12h4M16.25 10v4"},
 	// A padlock.
@@ -38,6 +46,8 @@ var toolGlyphs = map[string]glyphPath{
 	"regex-tester": {"M6.5 4.5l-3.5 15M21 4.5l-3.5 15M8.5 15.25a1 1 0 1 0 0 2 1 1 0 1 0 0-2zM14 7v7M11 8.75l6 3.5M11 12.25l6-3.5"},
 	// A key with a bow ring and notched bit.
 	"ssh-keygen": {"M7.5 8a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9zM7.5 11.25a1.25 1.25 0 1 0 0 2.5 1.25 1.25 0 0 0 0-2.5zM12 12.5h9M17.5 12.5V16M20.5 12.5V15"},
+	// A network tree: one block that branches into three subnets.
+	"subnet-calculator": {"M9.5 3.5h5v5h-5zM12 8.5v4M5.5 12.5h13M5.5 12.5v3M18.5 12.5v3M12 12.5v3M3 15.5h5v5H3zM9.5 15.5h5v5h-5zM16 15.5h5v5h-5z"},
 	// Angle brackets around a slash.
 	"text-encoder": {"M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 4.5l-3 15"},
 	// A clock dial with ticks at the quarter hours and its hands.

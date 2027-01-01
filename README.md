@@ -57,18 +57,23 @@
 
 ## Tools
 
-Fourteen tools, all running on your device. The runtime column says what does the work.
+Nineteen tools, all running on your device. The runtime column says what does the work.
 
 | Tool | What it does | Runtime |
 |------|--------------|---------|
 | [**Archive Manager**](https://libreutils.org/tools/archive-manager/) | Open, search, preview and extract 15 archive formats, or create password-protected ones. | Go WASM |
 | [**Checksum Generator**](https://libreutils.org/tools/checksum-generator/) | 25 hashes of text or files of any size, and a one-paste verifier. | TinyGo WASM |
+| [**Chmod Permissions Calculator**](https://libreutils.org/tools/chmod-calculator/) | Tick permissions or type an octal or symbolic mode, read it back in every form, and copy the chmod commands. | JavaScript |
+| [**Cron Expression and Crontab Validator**](https://libreutils.org/tools/cron-parser/) | Explain a cron expression in plain English, build it field by field and list the next 10 runs in UTC and local time. | JavaScript |
+| [**Data Size and Byte Converter**](https://libreutils.org/tools/byte-converter/) | Convert between SI, IEC and bit units, see the 1000 vs 1024 gap and estimate transfer times. | JavaScript |
 | [**Diff Checker**](https://libreutils.org/tools/diff-checker/) | Compare two texts side by side or unified, and export a `.patch`. | JavaScript |
 | [**Encryption / Decryption**](https://libreutils.org/tools/encryption-decryption/) | Encrypt text and files with a password, key or keyfile. | Web Crypto + TinyGo WASM |
 | [**Image Compressor**](https://libreutils.org/tools/image-compressor/) | Shrink, resize and convert images, animated GIFs included. | Browser Canvas + TinyGo WASM |
+| [**IP and Subnet CIDR Calculator**](https://libreutils.org/tools/subnet-calculator/) | Calculate IPv4 and IPv6 blocks, split them into subnets and check whether one contains another. | JavaScript |
 | [**JSON Formatter, Validator and Path Query**](https://libreutils.org/tools/json-formatter/) | Format and validate JSON, browse it as a tree and query it with JSONPath. | JavaScript |
 | [**JWT Inspector & Signer**](https://libreutils.org/tools/jwt-inspector/) | Decode, verify and sign JSON Web Tokens, and read exp, nbf and iat in plain time. | Web Crypto |
 | [**Metadata Scrubber**](https://libreutils.org/tools/metadata-scrubber/) | Strip location, camera and author data from photos, media and documents. | TinyGo WASM |
+| [**Number Base Converter and Bit Visualizer**](https://libreutils.org/tools/base-converter/) | Convert between bases 2 to 36 without size limits, and flip bits in an 8, 16, 32 or 64-bit register. | JavaScript |
 | [**Password Generator**](https://libreutils.org/tools/password-generator/) | Random passwords and passphrases, with their exact entropy. | Web Crypto |
 | [**Regex Tester and Explainer**](https://libreutils.org/tools/regex-tester/) | Test and replace with live match and group highlights, and read any pattern in plain English. | JavaScript |
 | [**Text Encoder / Decoder**](https://libreutils.org/tools/text-encoder/) | Base64, URL, HTML entities, Unicode, hex and binary, plus JSON, Go, regex and shell escaping, File ↔ Base64 / Data URI conversion and a searchable HTML entity reference. | JavaScript |
