@@ -299,7 +299,11 @@ function initTheme() {
   const root = document.documentElement;
   const system = matchMedia('(prefers-color-scheme: dark)');
   const isDark = () => (root.dataset.theme ? root.dataset.theme === 'dark' : system.matches);
-  const sync = () => button.setAttribute('aria-pressed', String(isDark()));
+  const sync = () => {
+    const label = isDark() ? 'Switch to light theme' : 'Switch to dark theme';
+    button.setAttribute('aria-label', label);
+    button.setAttribute('title', label);
+  };
   sync();
   system.addEventListener('change', sync);
   button.addEventListener('click', () => {

@@ -356,6 +356,8 @@ func TestHeadScripts(t *testing.T) {
 		{Storage: map[string]string{}},
 		{Storage: map[string]string{"libreutils-theme": "dark"}},
 		{Storage: map[string]string{"libreutils-theme": "light"}},
+		{Storage: map[string]string{"libreutils-theme": "auto"}},
+		{Storage: map[string]string{"libreutils-theme": "system"}},
 		{Storage: map[string]string{"lu-theme": "dark"}},                              // the first release's key
 		{Storage: map[string]string{"lu-theme": "light", "libreutils-theme": "dark"}}, // the new key wins
 		{Storage: map[string]string{"lu-theme": "sepia"}},
@@ -370,6 +372,8 @@ func TestHeadScripts(t *testing.T) {
 		{"", map[string]string{}},
 		{"dark", map[string]string{"libreutils-theme": "dark"}},
 		{"light", map[string]string{"libreutils-theme": "light"}},
+		{"", map[string]string{"libreutils-theme": "auto"}},
+		{"", map[string]string{"libreutils-theme": "system"}},
 		{"dark", map[string]string{"libreutils-theme": "dark"}},
 		{"dark", map[string]string{"libreutils-theme": "dark"}},
 		{"", map[string]string{}},

@@ -245,13 +245,19 @@ func TestPagesAreCompleteAndSafe(t *testing.T) {
 		for _, want := range []string{
 			`<meta name="viewport" content="width=device-width, initial-scale=1">`,
 			`<a class="skip-link" href="#main">`, `<main id="main"`, `<noscript>`, `id="theme-toggle"`,
-			`aria-pressed="false">Dark mode</button>`, `<div id="update-toast" class="toast" hidden>`,
+			`class="theme-toggle" aria-label="Switch to dark theme" title="Switch to dark theme"><svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" aria-hidden="true" focusable="false">`,
+			`<svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">`,
+			`</svg></button>`,
+			`<div id="update-toast" class="toast" hidden>`,
 			`<p id="update-status" class="sr-only" role="status"></p>`, `<link rel="manifest" href="/manifest.json">`,
 			`<link rel="apple-touch-icon" href="/apple-touch-icon.png">`, `<link rel="icon" href="/favicon.svg"`,
 		} {
 			if !strings.Contains(html, want) {
 				t.Errorf("%s: lacks %s", address, want)
 			}
+		}
+		if strings.Contains(html, `>Dark mode</button>`) {
+			t.Errorf("%s: theme toggle still renders visible text", address)
 		}
 		if n := len(headingPattern.FindAllString(html, -1)); n != 1 {
 			t.Errorf("%s: %d first-level headings", address, n)
