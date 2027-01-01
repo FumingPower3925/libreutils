@@ -9,9 +9,11 @@ package tools
 import (
 	"github.com/FumingPower3925/libreutils/internal/registry"
 	archivemanager "github.com/FumingPower3925/libreutils/internal/tools/archive-manager"
+	aspectratio "github.com/FumingPower3925/libreutils/internal/tools/aspect-ratio"
 	baseconverter "github.com/FumingPower3925/libreutils/internal/tools/base-converter"
 	binarydecoder "github.com/FumingPower3925/libreutils/internal/tools/binary-decoder"
 	byteconverter "github.com/FumingPower3925/libreutils/internal/tools/byte-converter"
+	caseconverter "github.com/FumingPower3925/libreutils/internal/tools/case-converter"
 	certdecoder "github.com/FumingPower3925/libreutils/internal/tools/cert-decoder"
 	checksumgenerator "github.com/FumingPower3925/libreutils/internal/tools/checksum-generator"
 	chmodcalculator "github.com/FumingPower3925/libreutils/internal/tools/chmod-calculator"
@@ -19,6 +21,7 @@ import (
 	colorstudio "github.com/FumingPower3925/libreutils/internal/tools/color-studio"
 	cronparser "github.com/FumingPower3925/libreutils/internal/tools/cron-parser"
 	csseffects "github.com/FumingPower3925/libreutils/internal/tools/css-effects"
+	cssunits "github.com/FumingPower3925/libreutils/internal/tools/css-units"
 	diffchecker "github.com/FumingPower3925/libreutils/internal/tools/diff-checker"
 	encodingconverter "github.com/FumingPower3925/libreutils/internal/tools/encoding-converter"
 	encryptiondecryption "github.com/FumingPower3925/libreutils/internal/tools/encryption-decryption"
@@ -26,6 +29,7 @@ import (
 	favicongenerator "github.com/FumingPower3925/libreutils/internal/tools/favicon-generator"
 	globtester "github.com/FumingPower3925/libreutils/internal/tools/glob-tester"
 	htmljsxtool "github.com/FumingPower3925/libreutils/internal/tools/html-jsx"
+	httpheaders "github.com/FumingPower3925/libreutils/internal/tools/http-headers"
 	imagecompressor "github.com/FumingPower3925/libreutils/internal/tools/image-compressor"
 	jsonformatter "github.com/FumingPower3925/libreutils/internal/tools/json-formatter"
 	jwtinspector "github.com/FumingPower3925/libreutils/internal/tools/jwt-inspector"
@@ -47,14 +51,17 @@ import (
 	unicodeinspector "github.com/FumingPower3925/libreutils/internal/tools/unicode-inspector"
 	urlparser "github.com/FumingPower3925/libreutils/internal/tools/url-parser"
 	uuidulidtool "github.com/FumingPower3925/libreutils/internal/tools/uuid-ulid"
+	wordcounter "github.com/FumingPower3925/libreutils/internal/tools/word-counter"
 )
 
 // All is every tool, sorted by slug.
 var All = []registry.Tool{
 	archivemanager.Tool,
+	aspectratio.Tool,
 	baseconverter.Tool,
 	binarydecoder.Tool,
 	byteconverter.Tool,
+	caseconverter.Tool,
 	certdecoder.Tool,
 	checksumgenerator.Tool,
 	chmodcalculator.Tool,
@@ -62,6 +69,7 @@ var All = []registry.Tool{
 	colorstudio.Tool,
 	cronparser.Tool,
 	csseffects.Tool,
+	cssunits.Tool,
 	diffchecker.Tool,
 	encodingconverter.Tool,
 	encryptiondecryption.Tool,
@@ -69,6 +77,7 @@ var All = []registry.Tool{
 	favicongenerator.Tool,
 	globtester.Tool,
 	htmljsxtool.Tool,
+	httpheaders.Tool,
 	imagecompressor.Tool,
 	jsonformatter.Tool,
 	jwtinspector.Tool,
@@ -90,4 +99,5 @@ var All = []registry.Tool{
 	unicodeinspector.Tool,
 	urlparser.Tool,
 	uuidulidtool.Tool,
+	wordcounter.Tool,
 }

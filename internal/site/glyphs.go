@@ -14,12 +14,16 @@ import (
 var toolGlyphs = map[string]glyphPath{
 	// A crate with its lid lifted.
 	"archive-manager": {"M3.5 8.5h17V20h-17zM2.5 4.5h19v4h-19zM10 12.5h4"},
+	// A frame with a smaller frame set inside it, the shape of a ratio.
+	"aspect-ratio": {"M3.5 5.5h17v13h-17zM7.5 9.5h9v5h-9z"},
 	// A grid of four bit cells, holding ones and zeros.
 	"base-converter": {"M3.5 3.5h7v7h-7zM13.5 3.5h7v7h-7zM3.5 13.5h7v7h-7zM13.5 13.5h7v7h-7zM7 5.75v2.5M17 5.5c-.75 0-1.25.75-1.25 2s.5 2 1.25 2 1.25-.75 1.25-2-.5-2-1.25-2zM7 15.5c-.75 0-1.25.75-1.25 2s.5 2 1.25 2 1.25-.75 1.25-2-.5-2-1.25-2zM17 15.75v2.5"},
 	// A wire frame of binary packets: zero and one cells across two rows.
 	"binary-decoder": {"M3.5 4.5h17v15h-17zM12 4.5v15M3.5 12h17M6.5 7.25h2.5v2.25H6.5zM16 7v2.75M7.75 14.25V17M15 14.5h2.5v2.25H15z"},
 	// A ruler marked in bytes.
 	"byte-converter": {"M3 8.5h18v7H3zM6.5 8.5v3M10 8.5v4.5M13.5 8.5v3M17 8.5v4.5"},
+	// A capital A beside a small a: the same letter in two cases.
+	"case-converter": {"M3 18.5l4.5-13 4.5 13M4.8 14h5.4M17.5 11.5a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM20.5 11v7.5"},
 	// A certificate document with a wax seal and ribbon tails.
 	"cert-decoder": {"M4 4.5h16v12H4zM7.5 8.5h9M7.5 11.5h5M15.5 13a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM14.25 17.5V21l1.25-1 1.25 1v-3.5"},
 	// The number sign, as in a digest.
@@ -34,6 +38,8 @@ var toolGlyphs = map[string]glyphPath{
 	"cron-parser": {"M3.5 5.5h17v15h-17zM3.5 10h17M8 3.5v4M16 3.5v4M7.5 13.5h2M14.5 13.5h2M7.5 16.75h2"},
 	// Layered offset cards for box shadows and gradients.
 	"css-effects": {"M4 4h11v11H4zM9 15v5h11V9h-5M6.5 7.5l6 6M10 6.5l3.5 3.5"},
+	// A ruler with its tick marks.
+	"css-units": {"M2.5 8h19v8h-19zM6.5 8v3M10.5 8v4M14.5 8v3M18.5 8v4"},
 	// A split comparison frame: minus on the left, plus on the right.
 	"diff-checker": {"M3.5 4.5h17v15h-17zM12 4.5v15M5.75 12h4M14.25 12h4M16.25 10v4"},
 	// A document with bidirectional encoding-conversion arrows.
@@ -48,6 +54,8 @@ var toolGlyphs = map[string]glyphPath{
 	"glob-tester": {"M4 17.5 8.5 6.5M14.5 6v7M11.5 7.75l6 3.5M11.5 11.25l6-3.5M10 17.5h10"},
 	// HTML angle bracket paired with a JSX curly brace.
 	"html-jsx": {"M9.5 7 4.5 12l5 5M14.5 5.5c2 0 2.5 1 2.5 2.75v1.75c0 1 .65 2 2 2-1.35 0-2 1-2 2v1.75c0 1.75-.5 2.75-2.5 2.75"},
+	// A panel of header lines: names on the left, values on the right.
+	"http-headers": {"M3.5 4.5h17v15h-17zM7 9h3M12 9h5M7 12h3M12 12h5M7 15h3M12 15h3"},
 	// A picture frame with a horizon and a sun.
 	"image-compressor": {"M3.5 5h17v14h-17zM3.5 15.5l5-5 5 5 2.5-2.5 4.5 4.5M15.5 7.75a1.25 1.25 0 1 0 0 2.5 1.25 1.25 0 0 0 0-2.5z"},
 	// Curly braces, as around an object.
@@ -90,6 +98,8 @@ var toolGlyphs = map[string]glyphPath{
 	"url-parser": {"M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM3.5 12h17M12 3.5c-2.4 2.3-3.6 5.1-3.6 8.5s1.2 6.2 3.6 8.5M12 3.5c2.4 2.3 3.6 5.1 3.6 8.5s-1.2 6.2-3.6 8.5"},
 	// An identifier card with segmented hexadecimal groups.
 	"uuid-ulid": {"M3 5.5h18v13H3zM6 10h4.5M12.5 10h2M16.5 10h1.5M6 14h2M10 14h4.5M16.5 14h1.5"},
+	// Lines of text, the last one short, and the caret after it.
+	"word-counter": {"M4 6.5h16M4 11h16M4 15.5h8M15.5 13.5v4.5"},
 }
 
 // glyphPath is the d attribute of an SVG path.

@@ -7085,3 +7085,512 @@ func TestEncodingConverter(t *testing.T) {
 		t.Errorf("%d elements carry a style attribute", styled)
 	}
 }
+
+func noInlineStyles(p *page) {
+	p.t.Helper()
+	var styled int
+	p.run(&styled, `() => document.querySelectorAll('[style]').length`)
+	if styled != 0 {
+		p.t.Errorf("%d elements carry a style attribute", styled)
+	}
+}
+
+// recordCopies makes the clipboard write into window.__copied, and returns
+// a function that gives the last text written.
+func recordCopies(p *page) func() string {
+	p.t.Helper()
+	p.run(nil, `() => {
+		window.__copied = [];
+		Object.defineProperty(navigator, 'clipboard', {
+			value: { writeText: async (text) => { window.__copied.push(text); } },
+			configurable: true,
+		});
+	}`)
+	return func() string {
+		p.t.Helper()
+		p.wait("a copy", `() => window.__copied.length > 0`)
+		var copied []string
+		p.run(&copied, `() => window.__copied`)
+		return copied[len(copied)-1]
+	}
+}
+
+func TestCSSUnits(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/css-units/")
+	lastCopied := recordCopies(p)
+	out := func(unit string) string { return p.text("#cu-out-" + unit) }
+
+	// The default context: 16px is 1rem, 12pt, 1in minus a third...
+	if out("rem") != "1" || out("pt") != "12" || out("pc") != "1" || out("em") != "1" || out("percent") != "100" {
+		t.Errorf("16px reads rem=%q pt=%q pc=%q em=%q percent=%q", out("rem"), out("pt"), out("pc"), out("em"), out("percent"))
+	}
+
+	// 1.5rem at the default root font is 24px and 18pt.
+	p.fill("#cu-value", "1.5")
+	p.set("#cu-unit", "rem")
+	if out("px") != "24" || out("pt") != "18" || out("vw") != "1.6667" {
+		t.Errorf("1.5rem reads px=%q pt=%q vw=%q", out("px"), out("pt"), out("vw"))
+	}
+	if p.attribute("#cu-row-rem", "data-source") != "true" || p.attribute("#cu-row-px", "data-source") != "false" {
+		t.Error("the row of the unit that was typed is not marked")
+	}
+	if note := p.text("#cu-note"); !strings.Contains(note, "24px") {
+		t.Errorf("the note says %q", note)
+	}
+
+	// The context changes the answer in both directions.
+	p.fill("#cu-root", "10")
+	if out("px") != "15" {
+		t.Errorf("1.5rem with a 10px root is %spx", out("px"))
+	}
+	p.fill("#cu-root", "16")
+	p.set("#cu-unit", "vw")
+	p.fill("#cu-value", "50")
+	if out("px") != "720" {
+		t.Errorf("50vw is %spx at a 1440px viewport", out("px"))
+	}
+	p.click("#cu-row-px button")
+	if got := lastCopied(); got != "720" {
+		t.Errorf("copied %q", got)
+	}
+
+	// A bad number or context empties the results and says why.
+	p.fill("#cu-value", "abc")
+	if text, kind := p.status("#cu-status"); kind != "error" || !strings.Contains(text, "not a number") {
+		t.Errorf("a bad value shows %q (%s)", text, kind)
+	}
+	if out("px") != "–" {
+		t.Errorf("a bad value leaves %q in the results", out("px"))
+	}
+	p.fill("#cu-value", "10")
+	p.fill("#cu-dpi", "0")
+	if text, kind := p.status("#cu-status"); kind != "error" || !strings.Contains(text, "DPI") {
+		t.Errorf("a zero DPI shows %q (%s)", text, kind)
+	}
+	p.click("#cu-reset")
+	if p.value("#cu-dpi") != "96" {
+		t.Errorf("reset left dpi %q", p.value("#cu-dpi"))
+	}
+	if text, _ := p.status("#cu-status"); text != "" {
+		t.Errorf("reset left the message %q", text)
+	}
+
+	// The fluid clamp() tab.
+	p.click("#cu-tab-clamp-tab")
+	p.fill("#cu-cmin", "16")
+	p.fill("#cu-cmax", "24")
+	p.fill("#cu-cvmin", "320")
+	p.fill("#cu-cvmax", "1280")
+	if got := p.value("#cu-clamp-value"); got != "clamp(1rem, 0.8333rem + 0.8333vw, 1.5rem)" {
+		t.Errorf("the rule is %q", got)
+	}
+	if got := p.value("#cu-clamp-rule"); got != "font-size: clamp(1rem, 0.8333rem + 0.8333vw, 1.5rem);" {
+		t.Errorf("the declaration is %q", got)
+	}
+	var rows []string
+	p.run(&rows, `() => Array.from(document.querySelectorAll('#cu-clamp-body > tr'), (tr) => tr.cells[0].textContent + '=' + tr.cells[1].textContent)`)
+	if len(rows) != 6 || rows[0] != "320px=16px" || rows[5] != "1920px=24px" {
+		t.Errorf("the preview is %v", rows)
+	}
+	p.click("button[data-copy-target='cu-clamp-value']")
+	if got := lastCopied(); got != "clamp(1rem, 0.8333rem + 0.8333vw, 1.5rem)" {
+		t.Errorf("copied %q", got)
+	}
+	p.fill("#cu-cmin", "30")
+	if text, kind := p.status("#cu-clamp-status"); kind != "error" || !strings.Contains(text, "minimum font size") {
+		t.Errorf("a minimum above the maximum shows %q (%s)", text, kind)
+	}
+	if p.value("#cu-clamp-value") != "" {
+		t.Error("a bad range leaves a rule")
+	}
+	p.fill("#cu-cmin", "16")
+	p.fill("#cu-cvmin", "2000")
+	if text, kind := p.status("#cu-clamp-status"); kind != "error" || !strings.Contains(text, "viewport") {
+		t.Errorf("a reversed viewport range shows %q (%s)", text, kind)
+	}
+	noInlineStyles(p)
+}
+
+func TestAspectRatio(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/aspect-ratio/")
+	lastCopied := recordCopies(p)
+
+	p.fill("#ar-width", "1920")
+	p.fill("#ar-height", "1080")
+	if p.text("#ar-ratio") != "16:9" || p.text("#ar-decimal") != "1.778" || p.text("#ar-orientation") != "Landscape" || p.text("#ar-gcd") != "120" {
+		t.Errorf("1920×1080 reads %q %q %q %q", p.text("#ar-ratio"), p.text("#ar-decimal"), p.text("#ar-orientation"), p.text("#ar-gcd"))
+	}
+	if got := p.text("#ar-megapixels"); got != "2.074 MP" {
+		t.Errorf("megapixels read %q", got)
+	}
+	if got := p.value("#ar-css"); got != "aspect-ratio: 16 / 9;" {
+		t.Errorf("the CSS is %q", got)
+	}
+	if !strings.Contains(p.text("#ar-closest"), "16:9") {
+		t.Errorf("the closest ratio is %q", p.text("#ar-closest"))
+	}
+	p.click("button[data-copy-target='ar-css']")
+	if got := lastCopied(); got != "aspect-ratio: 16 / 9;" {
+		t.Errorf("copied %q", got)
+	}
+
+	// The canvas is drawn, not empty.
+	var drawn bool
+	p.run(&drawn, `() => {
+		const c = document.querySelector('#ar-canvas');
+		const data = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+		return data.some((v, i) => i % 4 === 3 && v > 0);
+	}`)
+	if !drawn {
+		t.Error("nothing is drawn on the canvas")
+	}
+
+	// A proportional resize in both directions.
+	p.fill("#ar-new-width", "1280")
+	if got := p.value("#ar-new-height"); got != "720" {
+		t.Errorf("1280 wide gives %q high", got)
+	}
+	if !strings.Contains(p.text("#ar-resize-hint"), "exactly") {
+		t.Errorf("the hint says %q", p.text("#ar-resize-hint"))
+	}
+	p.fill("#ar-new-height", "334")
+	if got := p.value("#ar-new-width"); got != "594" {
+		t.Errorf("334 high gives %q wide", got)
+	}
+	if !strings.Contains(p.text("#ar-resize-hint"), "rounded") {
+		t.Errorf("the hint says %q", p.text("#ar-resize-hint"))
+	}
+	p.fill("#ar-new-width", "12.5")
+	if text, kind := p.status("#ar-resize-status"); kind != "error" || !strings.Contains(text, "whole number") {
+		t.Errorf("a fractional size shows %q (%s)", text, kind)
+	}
+
+	// Swap and presets.
+	p.click("#ar-swap")
+	if p.value("#ar-width") != "1080" || p.text("#ar-ratio") != "9:16" || p.text("#ar-orientation") != "Portrait" {
+		t.Errorf("swap gives %q, %q", p.value("#ar-width"), p.text("#ar-ratio"))
+	}
+	p.click("#ar-preset-21-9")
+	if p.value("#ar-width") != "2560" || p.value("#ar-height") != "1080" || p.text("#ar-ratio") != "64:27" {
+		t.Errorf("the 21:9 preset gives %qx%q, %q", p.value("#ar-width"), p.value("#ar-height"), p.text("#ar-ratio"))
+	}
+	if !strings.Contains(p.text("#ar-closest"), "21:9") {
+		t.Errorf("the closest ratio is %q", p.text("#ar-closest"))
+	}
+	p.click("#ar-preset-1-1")
+	if p.text("#ar-orientation") != "Square" || p.value("#ar-css") != "aspect-ratio: 1 / 1;" {
+		t.Errorf("the square preset gives %q, %q", p.text("#ar-orientation"), p.value("#ar-css"))
+	}
+
+	// Bad sizes are named.
+	for _, c := range []struct{ width, height, want string }{
+		{"0", "1080", "greater than zero"},
+		{"abc", "1080", "not a number"},
+		{"1920", "", "Enter the height"},
+		{"1920.5", "1080", "whole number"},
+		{"2000000", "1080", "at most"},
+	} {
+		p.fill("#ar-width", c.width)
+		p.fill("#ar-height", c.height)
+		if text, kind := p.status("#ar-status"); kind != "error" || !strings.Contains(text, c.want) {
+			t.Errorf("%q×%q shows %q (%s), want %q", c.width, c.height, text, kind, c.want)
+		}
+		if p.text("#ar-ratio") != "–" || p.value("#ar-css") != "" {
+			t.Errorf("%q×%q leaves results behind", c.width, c.height)
+		}
+	}
+	noInlineStyles(p)
+}
+
+func TestHTTPHeaders(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/http-headers/")
+	verdict := func() (text, state string) { return p.text("#hh-verdict"), p.attribute("#hh-verdict", "data-state") }
+	problems := func() []string {
+		var lines []string
+		p.run(&lines, `() => Array.from(document.querySelectorAll('#hh-problems > li'), (li) => li.dataset.line + ': ' + li.textContent)`)
+		return lines
+	}
+
+	// Nothing pasted yet.
+	if text, state := verdict(); text != "Empty" || state != "empty" {
+		t.Errorf("the page starts as %q (%s)", text, state)
+	}
+	if !p.visible("#hh-audit-note") || p.visible("#hh-audit") || p.visible("#hh-headers-box") {
+		t.Error("the empty page shows results")
+	}
+	if text, kind := p.status("#hh-status"); kind != "info" || !strings.Contains(text, "Paste HTTP headers") {
+		t.Errorf("the empty page says %q (%s)", text, kind)
+	}
+
+	// The hardened sample earns the top grade.
+	p.click("#hh-sample-hardened")
+	if text, state := verdict(); state != "ok" || !strings.Contains(text, "Grade A+, 100 of 100") {
+		t.Errorf("the hardened sample reads %q (%s)", text, state)
+	}
+	if !p.visible("#hh-audit") || p.visible("#hh-audit-note") || !p.visible("#hh-headers-box") {
+		t.Error("the audit and the explained headers are not shown")
+	}
+	var present, missing int
+	p.run(&present, `() => document.querySelectorAll('#hh-present > li').length`)
+	p.run(&missing, `() => document.querySelectorAll('#hh-missing > li').length`)
+	if present != 7 || missing != 0 {
+		t.Errorf("present %d, missing %d", present, missing)
+	}
+	var cspParts int
+	p.run(&cspParts, `() => {
+		const item = Array.from(document.querySelectorAll('#hh-headers > li')).find((li) => li.querySelector('.hh-header-name').textContent.toLowerCase() === 'content-security-policy');
+		return item ? item.querySelectorAll('.hh-part').length : -1;
+	}`)
+	if cspParts < 3 {
+		t.Errorf("the CSP is explained in %d parts", cspParts)
+	}
+
+	// The insecure sample fails, with findings marked bad and headers missing.
+	p.click("#hh-sample-insecure")
+	if text, state := verdict(); state != "bad" || !strings.Contains(text, "Grade F, 16 of 100") {
+		t.Errorf("the insecure sample reads %q (%s)", text, state)
+	}
+	p.run(&missing, `() => document.querySelectorAll('#hh-missing > li').length`)
+	var badFindings int
+	p.run(&badFindings, `() => document.querySelectorAll('#hh-findings > li[data-level="bad"]').length`)
+	if missing != 7 || badFindings == 0 {
+		t.Errorf("missing %d, bad findings %d", missing, badFindings)
+	}
+
+	// The CORS sample is explained header by header.
+	p.click("#hh-sample-cors")
+	if text, _ := verdict(); !strings.Contains(text, "Grade F, 25 of 100") {
+		t.Errorf("the CORS sample reads %q", text)
+	}
+	if count := p.text("#hh-count"); !strings.Contains(count, "headers") {
+		t.Errorf("the count reads %q", count)
+	}
+
+	// A malformed line is reported by its line number and the rest still read.
+	p.fill("#hh-input", "HTTP/1.1 200 OK\nServer nginx\nContent-Type: text/html\nX-Content-Type-Options: nosniff\n")
+	if list := problems(); len(list) != 1 || !strings.HasPrefix(list[0], "2: ") || !strings.Contains(list[0], "no colon") {
+		t.Errorf("problems: %v", list)
+	}
+	if !p.visible("#hh-problems") || !strings.Contains(p.text("#hh-count"), "2 headers") {
+		t.Errorf("the count reads %q", p.text("#hh-count"))
+	}
+
+	// Plain Name: Value lines are accepted, and so is a request.
+	p.fill("#hh-input", "Cache-Control: max-age=60\nETag: \"abc\"")
+	if !strings.HasPrefix(p.text("#hh-count"), "Headers.") {
+		t.Errorf("plain lines read %q", p.text("#hh-count"))
+	}
+	p.fill("#hh-input", "GET /index.html HTTP/1.1\nHost: example.com\nAccept: text/html")
+	if text, state := verdict(); state != "info" || !strings.Contains(text, "Request") {
+		t.Errorf("a request reads %q (%s)", text, state)
+	}
+
+	// Input with no header at all, and clearing.
+	p.fill("#hh-input", "just some words")
+	if text, state := verdict(); state != "bad" || text != "No headers found" {
+		t.Errorf("no headers reads %q (%s)", text, state)
+	}
+	p.click("#hh-clear")
+	if p.value("#hh-input") != "" {
+		t.Error("clear left the text")
+	}
+	if text, state := verdict(); text != "Empty" || state != "empty" {
+		t.Errorf("after clear the page reads %q (%s)", text, state)
+	}
+	noInlineStyles(p)
+}
+
+func TestWordCounter(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/word-counter/")
+	lastCopied := recordCopies(p)
+	tile := func(id string) string { return p.text("#wc-" + id) }
+	state := func(key string) string { return p.attribute("#wc-limit-"+key+"-row", "data-state") }
+
+	// Empty.
+	if !p.visible("#wc-empty") || tile("words") != "0" || tile("chars") != "0" {
+		t.Error("the page does not start empty")
+	}
+	if tile("flesch-label") != "Needs a sentence" {
+		t.Errorf("the empty readability says %q", tile("flesch-label"))
+	}
+	if !p.visible("#wc-keywords-empty") || state("sms") != "ok" {
+		t.Error("the empty keyword table or limit bars are wrong")
+	}
+
+	// Live metrics.
+	p.fill("#wc-input", "Hello world. This is a test!\n\nSecond paragraph here.")
+	for id, want := range map[string]string{
+		"words": "9", "chars": "52", "chars-nospace": "43", "bytes": "52", "graphemes": "52",
+		"sentences": "3", "paragraphs": "2", "lines": "3", "reading": "2 sec", "speaking": "4 sec",
+		"flesch": "81.6", "flesch-label": "Easy", "grade": "2.6",
+	} {
+		if got := tile(id); got != want {
+			t.Errorf("%s reads %q, want %q", id, got, want)
+		}
+	}
+	if p.visible("#wc-empty") {
+		t.Error("the empty state is shown with text")
+	}
+
+	// Bytes, graphemes and runes differ for non-ASCII text.
+	p.fill("#wc-input", "café 👍🏽")
+	if tile("bytes") != "14" || tile("graphemes") != "6" || tile("runes") != "7" {
+		t.Errorf("bytes %q graphemes %q runes %q", tile("bytes"), tile("graphemes"), tile("runes"))
+	}
+
+	// Keywords, with and without the stop words.
+	p.fill("#wc-input", "the apple and the pear and the apple tree")
+	keywords := func() []string {
+		var rows []string
+		p.run(&rows, `() => Array.from(document.querySelectorAll('#wc-keywords-body > tr'), (tr) => tr.cells[1].textContent + ' ' + tr.cells[2].textContent)`)
+		return rows
+	}
+	if got := keywords(); len(got) == 0 || got[0] != "apple 2" {
+		t.Errorf("keywords with stop words hidden: %v", got)
+	}
+	p.click("#wc-stopwords")
+	if got := keywords(); len(got) == 0 || got[0] != "the 3" {
+		t.Errorf("keywords with stop words shown: %v", got)
+	}
+	p.click("#wc-stopwords")
+
+	// The limit bars change state at 90% and over the limit.
+	p.fill("#wc-input", strings.Repeat("a", 150))
+	if state("sms") != "near" || state("x-post") != "ok" {
+		t.Errorf("150 characters: sms %s, x-post %s", state("sms"), state("x-post"))
+	}
+	p.fill("#wc-input", strings.Repeat("a", 170))
+	if state("sms") != "over" || state("meta-description") != "over" || state("x-post") != "ok" {
+		t.Errorf("170 characters: sms %s, meta-description %s, x-post %s", state("sms"), state("meta-description"), state("x-post"))
+	}
+	if got := p.text("#wc-limit-sms-text"); got != "170 / 160" {
+		t.Errorf("the SMS bar reads %q", got)
+	}
+	var bar struct{ Value, Max float64 }
+	p.run(&bar, `() => { const b = document.querySelector('#wc-limit-sms'); return { value: b.value, max: b.max }; }`)
+	if bar.Value != 160 || bar.Max != 160 {
+		t.Errorf("the SMS bar is %v", bar)
+	}
+
+	// Sample, copy and clear.
+	p.click("#wc-sample")
+	if tile("words") == "0" || p.visible("#wc-empty") {
+		t.Error("the sample did not load")
+	}
+	words := tile("words")
+	p.click("#wc-copy")
+	if got := lastCopied(); !strings.Contains(got, words) {
+		t.Errorf("the summary %q does not give the %s words", got, words)
+	}
+	p.click("#wc-clear")
+	if p.value("#wc-input") != "" || tile("words") != "0" || !p.visible("#wc-empty") {
+		t.Error("clear did not reset the tool")
+	}
+	noInlineStyles(p)
+}
+
+func TestCaseConverter(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/case-converter/")
+	lastCopied := recordCopies(p)
+	out := func(key string) string { return p.value("#cc-out-" + key) }
+	warnings := func() []string {
+		var list []string
+		p.run(&list, `() => Array.from(document.querySelectorAll('#cc-warnings > li'), (li) => li.textContent)`)
+		return list
+	}
+
+	// Empty.
+	if !p.visible("#cc-empty") || out("slug") != "" {
+		t.Error("the page does not start empty")
+	}
+
+	// A slug drops accents and punctuation.
+	p.fill("#cc-input", "Café naïve!")
+	if got := out("slug"); got != "cafe-naive" {
+		t.Errorf("the slug is %q", got)
+	}
+	if p.visible("#cc-empty") {
+		t.Error("the empty state is shown with text")
+	}
+	p.set("#cc-sep", "_")
+	if got := out("slug"); got != "cafe_naive" {
+		t.Errorf("the underscore slug is %q", got)
+	}
+	p.set("#cc-sep", "-")
+	p.fill("#cc-max", "6")
+	if got := out("slug"); got != "cafe-n" && got != "cafe" {
+		t.Errorf("the short slug is %q", got)
+	}
+	p.fill("#cc-max", "")
+
+	// Acronym boundaries, line by line.
+	p.fill("#cc-input", "parseHTMLString\nuserID\ngetHTTPResponseCode")
+	if got := out("snake"); got != "parse_html_string\nuser_id\nget_http_response_code" {
+		t.Errorf("snake_case is %q", got)
+	}
+	for key, want := range map[string]string{
+		"camel":     "parseHtmlString\nuserId\ngetHttpResponseCode",
+		"pascal":    "ParseHtmlString\nUserId\nGetHttpResponseCode",
+		"screaming": "PARSE_HTML_STRING\nUSER_ID\nGET_HTTP_RESPONSE_CODE",
+		"kebab":     "parse-html-string\nuser-id\nget-http-response-code",
+		"cobol":     "PARSE-HTML-STRING\nUSER-ID\nGET-HTTP-RESPONSE-CODE",
+		"dot":       "parse.html.string\nuser.id\nget.http.response.code",
+		"path":      "parse/html/string\nuser/id\nget/http/response/code",
+		"title":     "Parse Html String\nUser Id\nGet Http Response Code",
+		"sentence":  "Parse html string\nUser id\nGet http response code",
+		"lower":     "parsehtmlstring\nuserid\ngethttpresponsecode",
+		"upper":     "PARSEHTMLSTRING\nUSERID\nGETHTTPRESPONSECODE",
+	} {
+		if got := out(key); got != want {
+			t.Errorf("%s is %q, want %q", key, got, want)
+		}
+	}
+
+	// Copy an output.
+	p.click("button[data-copy-target='cc-out-snake']")
+	if got := lastCopied(); got != "parse_html_string\nuser_id\nget_http_response_code" {
+		t.Errorf("copied %q", got)
+	}
+
+	// A slug that collapses to nothing warns.
+	p.fill("#cc-input", "!!!")
+	if list := warnings(); len(list) != 1 || !strings.Contains(list[0], "slug is empty") {
+		t.Errorf("warnings: %v", list)
+	}
+	if !p.visible("#cc-warnings") {
+		t.Error("the warning is hidden")
+	}
+	p.fill("#cc-input", "fine")
+	if p.visible("#cc-warnings") {
+		t.Error("the warning stays")
+	}
+
+	// A bad maximum length is reported.
+	p.fill("#cc-max", "abc")
+	if text, kind := p.status("#cc-status"); kind != "error" || !strings.Contains(text, "maximum length") {
+		t.Errorf("a bad maximum shows %q (%s)", text, kind)
+	}
+	if out("slug") != "" {
+		t.Error("a bad maximum leaves an output")
+	}
+	p.fill("#cc-max", "")
+	if text, _ := p.status("#cc-status"); text != "" {
+		t.Errorf("the message stays: %q", text)
+	}
+
+	// Sample and clear.
+	p.click("#cc-sample")
+	if !strings.HasPrefix(out("slug"), "cafe-naive-the-quick-brown-fox") {
+		t.Errorf("the sample slug is %q", out("slug"))
+	}
+	p.click("#cc-clear")
+	if p.value("#cc-input") != "" || out("slug") != "" || !p.visible("#cc-empty") {
+		t.Error("clear did not reset the tool")
+	}
+	noInlineStyles(p)
+}
