@@ -155,6 +155,13 @@ Add `libreutils` to your MCP client configuration (all 57 tools are registered d
 
 All 45 text/data/crypto tools and 6 file tools (`pdf-tools`, `document-converter`, `spreadsheet-converter`, `archive-manager`, `qr-code`, `metadata-scrubber`) run completely natively in pure Go. Five media/document tools (`audio-converter`, `image-compressor`, `image-converter`, `pdf-converter`, `favicon-generator`) expose their native Go operations and return a structured `unsupported_in_native` error for browser-only codecs (WebP/AVIF output, MP3/Ogg/M4A decode, Opus/AAC encode, PDF-to-image rasterization, SVG/monogram Canvas rendering). `video-converter` is inspect-only natively (`MP4`, `MOV`, `WebM`, `MKV`, `GIF`) and returns `unsupported_in_native` for transcoding.
 
+### Browser WebMCP
+
+LibreUtils also progressively enhances its static web pages with browser-native WebMCP whenever the browser exposes `document.modelContext`, `window.toolManager`, or `navigator.modelContext` (and is a silent no-op on other browsers, with zero CSP relaxations):
+
+- Every page registers `search_tools` (keyword/category lookup against `tools-index.json`) and `open_tool` (strict slug-validated navigation to `/tools/<slug>/`).
+- All 45 pure text/data tool pages automatically register their page-level operations directly from the shared `registry.Tool.Ops` schemas after initialization, aborting registrations on `pagehide` and restoring them on bfcache `pageshow`.
+
 ## Run it
 
 You need [Go](https://go.dev/dl/) 1.27.5 or newer. Nothing else is installed: Go runs the pinned [Mage](https://magefile.org/) for you.
