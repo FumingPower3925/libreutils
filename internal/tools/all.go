@@ -9,6 +9,7 @@ package tools
 import (
 	"github.com/FumingPower3925/libreutils/internal/registry"
 	archivemanager "github.com/FumingPower3925/libreutils/internal/tools/archive-manager"
+	asciiarttool "github.com/FumingPower3925/libreutils/internal/tools/ascii-art"
 	aspectratio "github.com/FumingPower3925/libreutils/internal/tools/aspect-ratio"
 	baseconverter "github.com/FumingPower3925/libreutils/internal/tools/base-converter"
 	binarydecoder "github.com/FumingPower3925/libreutils/internal/tools/binary-decoder"
@@ -34,6 +35,8 @@ import (
 	jsonformatter "github.com/FumingPower3925/libreutils/internal/tools/json-formatter"
 	jwtinspector "github.com/FumingPower3925/libreutils/internal/tools/jwt-inspector"
 	linetoolkit "github.com/FumingPower3925/libreutils/internal/tools/line-toolkit"
+	loremtool "github.com/FumingPower3925/libreutils/internal/tools/lorem-ipsum"
+	mdtabletool "github.com/FumingPower3925/libreutils/internal/tools/markdown-table"
 	metadatascrubber "github.com/FumingPower3925/libreutils/internal/tools/metadata-scrubber"
 	ogpreview "github.com/FumingPower3925/libreutils/internal/tools/og-preview"
 	passwordgenerator "github.com/FumingPower3925/libreutils/internal/tools/password-generator"
@@ -57,6 +60,7 @@ import (
 // All is every tool, sorted by slug.
 var All = []registry.Tool{
 	archivemanager.Tool,
+	asciiarttool.Tool,
 	aspectratio.Tool,
 	baseconverter.Tool,
 	binarydecoder.Tool,
@@ -82,6 +86,8 @@ var All = []registry.Tool{
 	jsonformatter.Tool,
 	jwtinspector.Tool,
 	linetoolkit.Tool,
+	loremtool.Tool,
+	mdtabletool.Tool,
 	metadatascrubber.Tool,
 	ogpreview.Tool,
 	passwordgenerator.Tool,

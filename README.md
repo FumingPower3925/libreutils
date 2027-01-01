@@ -57,17 +57,20 @@
 
 ## Tools
 
-Thirty-nine tools, all running on your device. The runtime column says what does the work.
+Forty-seven tools, all running on your device. The runtime column says what does the work.
 
 | Tool | What it does | Runtime |
 |------|--------------|---------|
 | [**.env File Comparator**](https://libreutils.org/tools/env-compare/) | Compare two .env files for missing, extra and changed keys, with masked values and a template export. | JavaScript |
 | [**Archive Manager**](https://libreutils.org/tools/archive-manager/) | Open, search, preview and extract 15 archive formats, or create password-protected ones. | Go WASM |
+| [**ASCII Art & Box Drawing Generator**](https://libreutils.org/tools/ascii-art/) | Turn text into FIGlet-style banners and draw boxes and tables with Unicode or ASCII borders, ready to paste into code comments. | JavaScript |
+| [**Aspect Ratio Calculator**](https://libreutils.org/tools/aspect-ratio/) | Simplify a width and height to an exact ratio such as 16:9, see megapixels and orientation, resize proportionally and copy the CSS `aspect-ratio` rule. | JavaScript |
 | [**Checksum Generator**](https://libreutils.org/tools/checksum-generator/) | 25 hashes of text or files of any size, and a one-paste verifier. | TinyGo WASM |
 | [**Chmod Permissions Calculator**](https://libreutils.org/tools/chmod-calculator/) | Tick permissions or type an octal or symbolic mode, read it back in every form, and copy the chmod commands. | JavaScript |
 | [**Color Studio**](https://libreutils.org/tools/color-studio/) | Convert HEX, RGB, HSL, HSV, CMYK and OKLCH, check WCAG contrast and extract palettes from images. | Browser Canvas |
 | [**Cron Expression and Crontab Validator**](https://libreutils.org/tools/cron-parser/) | Explain a cron expression in plain English, build it field by field and list the next 10 runs in UTC and local time. | JavaScript |
 | [**CSS Box Shadow & Gradient**](https://libreutils.org/tools/css-effects/) | Build layered box shadows and linear, radial or conic gradients with live previews and copy-ready CSS. | Browser Canvas |
+| [**CSS Unit Converter and Fluid clamp() Calculator**](https://libreutils.org/tools/css-units/) | Convert px, rem, em, %, pt, pc, cm, mm, in, vw, vh, vmin and vmax in both directions for your own root size, viewport and DPI, and build a fluid `clamp()` font size rule. | JavaScript |
 | [**Data Size and Byte Converter**](https://libreutils.org/tools/byte-converter/) | Convert between SI, IEC and bit units, see the 1000 vs 1024 gap and estimate transfer times. | JavaScript |
 | [**Diff Checker**](https://libreutils.org/tools/diff-checker/) | Compare two texts side by side or unified, and export a `.patch`. | JavaScript |
 | [**Encoding Detector and Converter**](https://libreutils.org/tools/encoding-converter/) | Detect BOMs, UTF-8 validity, Windows-1252, ISO-8859 and UTF-16/32, inspect byte offsets and convert text files. | JavaScript |
@@ -75,12 +78,15 @@ Thirty-nine tools, all running on your device. The runtime column says what does
 | [**Favicon Generator**](https://libreutils.org/tools/favicon-generator/) | Make favicon.ico, PNG and Apple and Android icons, a web manifest and the HTML link tags from an image or monogram. | Browser Canvas |
 | [**Glob Pattern & .gitignore Tester**](https://libreutils.org/tools/glob-tester/) | Test glob patterns and ordered .gitignore rules against file paths, with the matching rule shown. | JavaScript |
 | [**HTML to JSX Converter**](https://libreutils.org/tools/html-jsx/) | Convert between HTML and React JSX: attributes, style objects, SVG props, void elements and comments. | JavaScript |
+| [**HTTP Header Inspector and Security Audit**](https://libreutils.org/tools/http-headers/) | Explain every header of a pasted response or request, directive by directive for CSP, HSTS, Cache-Control, cookies and CORS, and grade the security headers out of 100. | JavaScript |
 | [**Image Compressor**](https://libreutils.org/tools/image-compressor/) | Shrink, resize and convert images, animated GIFs included. | Browser Canvas + TinyGo WASM |
 | [**IP and Subnet CIDR Calculator**](https://libreutils.org/tools/subnet-calculator/) | Calculate IPv4 and IPv6 blocks, split them into subnets and check whether one contains another. | JavaScript |
 | [**JavaScript, CSS & HTML Formatter**](https://libreutils.org/tools/code-formatter/) | Beautify or minify HTML, CSS and JavaScript with lexer-safe handling of strings, templates and regexes. | JavaScript |
 | [**JSON Formatter, Validator and Path Query**](https://libreutils.org/tools/json-formatter/) | Format and validate JSON, browse it as a tree and query it with JSONPath. | JavaScript |
 | [**JWT Inspector & Signer**](https://libreutils.org/tools/jwt-inspector/) | Decode, verify and sign JSON Web Tokens, and read exp, nbf and iat in plain time. | Web Crypto |
 | [**Line-Based Text Toolkit**](https://libreutils.org/tools/line-toolkit/) | Sort, deduplicate, count, filter with regex, trim, wrap, number, split and join lines with live before and after stats. | JavaScript |
+| [**Lorem Ipsum & Placeholder Data Generator**](https://libreutils.org/tools/lorem-ipsum/) | Generate lorem ipsum paragraphs and sentences or placeholder names, emails and other sample data, with a seed for repeatable output. | JavaScript |
+| [**Markdown Table Generator**](https://libreutils.org/tools/markdown-table/) | Build Markdown tables from a grid, CSV, TSV or JSON, set column alignment and prettify the pipes. | JavaScript |
 | [**Metadata Scrubber**](https://libreutils.org/tools/metadata-scrubber/) | Strip location, camera and author data from photos, media and documents. | TinyGo WASM |
 | [**Number Base Converter and Bit Visualizer**](https://libreutils.org/tools/base-converter/) | Convert between bases 2 to 36 without size limits, and flip bits in an 8, 16, 32 or 64-bit register. | JavaScript |
 | [**Open Graph Previewer**](https://libreutils.org/tools/og-preview/) | Parse, edit and validate Open Graph and Twitter Card tags and preview the social card without network calls. | JavaScript |
@@ -90,6 +96,7 @@ Thirty-nine tools, all running on your device. The runtime column says what does
 | [**Protobuf & MessagePack Decoder**](https://libreutils.org/tools/binary-decoder/) | Decode schemaless Protobuf payloads into a field tree and JSON, and decode or encode MessagePack from hex, Base64 or files. | JavaScript |
 | [**QR Code Generator & Reader**](https://libreutils.org/tools/qr-code/) | Generate QR codes for URLs, Wi-Fi, vCards and email as SVG or PNG, and decode QR images offline. | Browser Canvas |
 | [**Regex Tester and Explainer**](https://libreutils.org/tools/regex-tester/) | Test and replace with live match and group highlights, and read any pattern in plain English. | JavaScript |
+| [**Slug and Case Converter**](https://libreutils.org/tools/case-converter/) | Turn text into a URL slug, camelCase, snake_case, kebab-case, Title Case and every other case at once, line by line, with acronyms handled and accents transliterated. | JavaScript |
 | [**SQL Formatter & Minifier**](https://libreutils.org/tools/sql-formatter/) | Format or minify Standard SQL, PostgreSQL, MySQL and SQLite with keyword casing and indent options. | JavaScript |
 | [**SSH Key Generator & Fingerprint**](https://libreutils.org/tools/ssh-keygen/) | Generate Ed25519, ECDSA and RSA SSH keypairs, or inspect a public key for its fingerprints and randomart. | Web Crypto |
 | [**SSL/TLS Certificate Decoder**](https://libreutils.org/tools/cert-decoder/) | Decode X.509 PEM and DER certificates or chains: subject, issuer, SANs, validity countdown and fingerprints. | Web Crypto |
@@ -100,6 +107,7 @@ Thirty-nine tools, all running on your device. The runtime column says what does
 | [**Unix Timestamp and Time Zone Converter**](https://libreutils.org/tools/timestamp-converter/) | Convert Unix timestamps and dates in any time zone, with a live clock and a world clock. | JavaScript |
 | [**URL Parser and Builder**](https://libreutils.org/tools/url-parser/) | Split a URL into its parts, edit any of them live and manage query parameters in a table. | JavaScript |
 | [**UUID / ULID Generator**](https://libreutils.org/tools/uuid-ulid/) | Generate UUID v4, v5 and v7 and ULIDs in bulk, then inspect and convert any UUID or ULID. | Web Crypto |
+| [**Word and Character Counter**](https://libreutils.org/tools/word-counter/) | Words, characters, UTF-8 bytes, graphemes, sentences and reading time, a Flesch readability estimate, top keywords and bars for SMS, meta and post length limits. | JavaScript |
 
 ## Run it
 

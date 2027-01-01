@@ -14,6 +14,8 @@ import (
 var toolGlyphs = map[string]glyphPath{
 	// A crate with its lid lifted.
 	"archive-manager": {"M3.5 8.5h17V20h-17zM2.5 4.5h19v4h-19zM10 12.5h4"},
+	// A framed uppercase A representing ASCII banners and box drawing.
+	"ascii-art": {"M3.5 4.5h17v15h-17zM8 15.5l4-7.5 4 7.5M9.5 13h5"},
 	// A frame with a smaller frame set inside it, the shape of a ratio.
 	"aspect-ratio": {"M3.5 5.5h17v13h-17zM7.5 9.5h9v5h-9z"},
 	// A grid of four bit cells, holding ones and zeros.
@@ -64,6 +66,10 @@ var toolGlyphs = map[string]glyphPath{
 	"jwt-inspector": {"M3.5 6.5h17v11h-17zM9.25 6.5v11M14.75 6.5v11M5.25 12h2.25M10.875 12h2.25M16.5 12h2.25"},
 	// Text lines beside an up-and-down sort arrow.
 	"line-toolkit": {"M4 6.5h10M4 12h10M4 17.5h7M18 5.5v13M15.5 8 18 5.5 20.5 8M15.5 16 18 18.5 20.5 16"},
+	// A placeholder document layout with text lines and an inset image box.
+	"lorem-ipsum": {"M4 4.5h16v15H4zM7 8.5h5M7 11.5h5M7 15h10M14.5 8h2.5v4h-2.5z"},
+	// A three-column, three-row table grid.
+	"markdown-table": {"M3.5 5h17v14h-17zM3.5 9.5h17M3.5 14.25h17M9.25 5v14M14.75 5v14"},
 	// An eye, struck through.
 	"metadata-scrubber": {"M2.5 12S6 6.5 12 6.5s9.5 5.5 9.5 5.5-3.5 5.5-9.5 5.5S2.5 12 2.5 12zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM4.5 19.5l15-15"},
 	// A social share card with cover frame and headline lines.

@@ -76,6 +76,10 @@ import (
 
 	"encoding/binary"
 	"github.com/FumingPower3925/libreutils/pkg/tools/colortool"
+
+	"github.com/FumingPower3925/libreutils/pkg/tools/asciiart"
+	"github.com/FumingPower3925/libreutils/pkg/tools/loremgen"
+	"github.com/FumingPower3925/libreutils/pkg/tools/mdtable"
 )
 
 // repoFile returns the path of a file of this repository.
@@ -7593,4 +7597,320 @@ func TestCaseConverter(t *testing.T) {
 		t.Error("clear did not reset the tool")
 	}
 	noInlineStyles(p)
+}
+
+func TestASCIIArt(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/ascii-art/")
+
+	// Initial render matches Go engine.
+	wantInit, err := asciiart.RenderBanner("LIBRE", asciiart.BannerOptions{Font: "standard", Comment: "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.text("#aa-banner-output"); got != wantInit.Output {
+		t.Errorf("initial banner mismatch:\ngot:\n%s\nwant:\n%s", got, wantInit.Output)
+	}
+
+	// Test all 3 fonts and comment wrappers against Go engine.
+	p.fill("#aa-banner-input", "HI 2027!")
+	for _, tc := range []struct{ font, comment string }{
+		{"standard", "slash"},
+		{"slant", "hash"},
+		{"double", "block"},
+	} {
+		p.set("#aa-font", tc.font)
+		p.set("#aa-comment", tc.comment)
+		want, err := asciiart.RenderBanner("HI 2027!", asciiart.BannerOptions{Font: tc.font, Comment: tc.comment})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := p.text("#aa-banner-output"); got != want.Output {
+			t.Errorf("banner (%s/%s) mismatch:\ngot:\n%s\nwant:\n%s", tc.font, tc.comment, got, want.Output)
+		}
+	}
+
+	// Unsupported non-ASCII triggers warning while still rendering cleanly.
+	p.set("#aa-font", "standard")
+	p.set("#aa-comment", "none")
+	p.fill("#aa-banner-input", "Café 中")
+	if msg, kind := p.status("#aa-banner-status"); kind != "warn" || !strings.Contains(msg, "2 unsupported non-ASCII") {
+		t.Errorf("non-ASCII status = %q (%s), want warn", msg, kind)
+	}
+
+	// Download banner output.
+	dlName, dlBytes := p.download(func() { p.click("#aa-banner-download") })
+	if dlName != "ascii-banner.txt" || len(dlBytes) == 0 {
+		t.Errorf("banner download = %q (%d B)", dlName, len(dlBytes))
+	}
+
+	// Clear triggers empty-input diagnostic error.
+	p.click("#aa-banner-clear")
+	if msg, kind := p.status("#aa-banner-status"); kind != "error" || !strings.Contains(msg, "Enter some text") {
+		t.Errorf("empty banner status = %q (%s), want error", msg, kind)
+	}
+	if got := p.text("#aa-banner-output"); got != "" {
+		t.Errorf("empty banner left output %q", got)
+	}
+
+	// Switch to Box Drawing & Tree tab.
+	p.click("#aa-tab-box-tab")
+	p.fill("#aa-box-input", "Alpha\nLibreUtils")
+	p.set("#aa-box-style", "rounded")
+	p.set("#aa-box-align", "center")
+	p.fill("#aa-box-title", "Status")
+	p.fill("#aa-box-pad", "2")
+	p.fill("#aa-box-vpad", "1")
+	wantBox, err := asciiart.RenderBox("Alpha\nLibreUtils", asciiart.BoxOptions{
+		Style: "rounded", Align: "center", Title: "Status", Padding: 2, VPadding: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.text("#aa-box-output"); got != wantBox.Output {
+		t.Errorf("box mismatch:\ngot:\n%s\nwant:\n%s", got, wantBox.Output)
+	}
+
+	// Empty box triggers error.
+	p.click("#aa-box-clear")
+	if msg, kind := p.status("#aa-box-status"); kind != "error" || !strings.Contains(msg, "Enter text") {
+		t.Errorf("empty box status = %q (%s)", msg, kind)
+	}
+
+	// Directory Tree sub-mode.
+	p.click("#aa-mode-tree")
+	treeIn := "app/\n  cmd/\n    main.go\n  README.md"
+	p.fill("#aa-box-input", treeIn)
+	wantTree, err := asciiart.RenderTree(treeIn, asciiart.TreeOptions{Style: "unicode"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.text("#aa-box-output"); got != wantTree.Output {
+		t.Errorf("tree mismatch:\ngot:\n%s\nwant:\n%s", got, wantTree.Output)
+	}
+	p.set("#aa-tree-style", "ascii")
+	wantAsciiTree, _ := asciiart.RenderTree(treeIn, asciiart.TreeOptions{Style: "ascii"})
+	if got := p.text("#aa-box-output"); got != wantAsciiTree.Output {
+		t.Errorf("ascii tree mismatch:\ngot:\n%s\nwant:\n%s", got, wantAsciiTree.Output)
+	}
+
+	if calls := p.wasmCalls(); len(calls) != 0 {
+		t.Errorf("ascii-art made unexpected WASM calls: %+v", calls)
+	}
+	var styled int
+	p.run(&styled, `() => document.querySelectorAll('[style]').length`)
+	if styled != 0 {
+		t.Errorf("ascii-art has %d inline style attributes", styled)
+	}
+}
+
+func TestMarkdownTable(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/markdown-table/")
+
+	// Default preset renders matching Go engine.
+	presets := mdtable.Presets()
+	wantInit, err := mdtable.Export(presets[0].Table, "markdown-pretty")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.text("#mt-output"); got != wantInit {
+		t.Errorf("initial markdown table mismatch:\ngot:\n%s\nwant:\n%s", got, wantInit)
+	}
+
+	// Switch to Comparison Matrix preset.
+	p.click(`[data-mt-preset="comparison"]`)
+	wantComp, _ := mdtable.Export(presets[1].Table, "markdown-pretty")
+	if got := p.text("#mt-output"); got != wantComp {
+		t.Errorf("comparison preset mismatch:\ngot:\n%s\nwant:\n%s", got, wantComp)
+	}
+
+	// Edit a cell with a pipe and newline, toggle alignment, add/remove row & column.
+	p.fill(`#mt-grid-body tr:first-child td:first-child textarea`, "Offline | Local\nMode")
+	if got := p.text("#mt-output"); !strings.Contains(got, `Offline \| Local<br>Mode`) {
+		t.Errorf("pipe and newline were not escaped in Markdown output:\n%s", got)
+	}
+
+	// Toggle column 1 alignment (left -> center -> right).
+	p.click(`[data-col-align="0"]`)
+	if got := p.text("#mt-output"); !strings.Contains(got, "| :----------------------: |") {
+		t.Errorf("toggling col 1 alignment did not center column:\n%s", got)
+	}
+
+	// Add & remove row/column.
+	p.click("#mt-add-row")
+	p.click("#mt-add-col")
+	if meta := p.text("#mt-output-meta"); meta != "5 columns × 5 rows" {
+		t.Errorf("after add row+col meta = %q, want 5 columns × 5 rows", meta)
+	}
+	p.click("#mt-del-col")
+	p.click("#mt-del-row")
+	if meta := p.text("#mt-output-meta"); meta != "4 columns × 4 rows" {
+		t.Errorf("after del row+col meta = %q, want 4 columns × 4 rows", meta)
+	}
+
+	// Export formats: compact Markdown, HTML <table>, CSV, and Download.
+	p.set("#mt-export-format", "markdown-compact")
+	if got := p.text("#mt-output"); !strings.Contains(got, "| :---: |") {
+		t.Errorf("compact markdown missing separator:\n%s", got)
+	}
+	p.set("#mt-export-format", "html")
+	if got := p.text("#mt-output"); !strings.Contains(got, "<table>") || !strings.Contains(got, "Offline | Local<br>Mode") {
+		t.Errorf("HTML export unexpected:\n%s", got)
+	}
+	p.set("#mt-export-format", "csv")
+	if got := p.text("#mt-output"); !strings.Contains(got, "\"Offline | Local\nMode\"") {
+		t.Errorf("CSV export unexpected:\n%s", got)
+	}
+	dlName, dlBytes := p.download(func() { p.click("#mt-download") })
+	if dlName != "table.csv" || len(dlBytes) == 0 {
+		t.Errorf("table download = %q (%d B)", dlName, len(dlBytes))
+	}
+
+	// Import tab: malformed inputs produce clear errors; valid CSV/TSV/MD import cleanly.
+	p.click("#mt-tab-import-tab")
+	p.fill("#mt-import-input", "   ")
+	p.click("#mt-import-run")
+	if msg, kind := p.status("#mt-import-status"); kind != "error" || !strings.Contains(msg, "Paste a CSV") {
+		t.Errorf("empty import status = %q (%s)", msg, kind)
+	}
+
+	p.set("#mt-import-format", "markdown")
+	p.fill("#mt-import-input", "| A | B |\n| invalid | sep |")
+	p.click("#mt-import-run")
+	if msg, kind := p.status("#mt-import-status"); kind != "error" || !strings.Contains(msg, "separator") {
+		t.Errorf("bad markdown import status = %q (%s)", msg, kind)
+	}
+
+	p.set("#mt-import-format", "auto")
+	p.fill("#mt-import-input", "Service,Port,Protocol\nGateway,443,\"HTTPS, HTTP/3\"\nWorker,8080,gRPC")
+	p.click("#mt-import-run")
+	// Switches back to Editor tab automatically.
+	if p.attribute("#mt-tab-editor-tab", "aria-selected") != "true" {
+		t.Error("successful import did not switch back to Editor tab")
+	}
+	if msg, kind := p.status("#mt-status"); kind != "ok" || !strings.Contains(msg, "Imported 2 rows and 3 columns from CSV") {
+		t.Errorf("import ok status = %q (%s)", msg, kind)
+	}
+	p.set("#mt-export-format", "markdown-compact")
+	if got := p.text("#mt-output"); !strings.Contains(got, "| Gateway | 443 | HTTPS, HTTP/3 |") {
+		t.Errorf("imported CSV output mismatch:\n%s", got)
+	}
+
+	if calls := p.wasmCalls(); len(calls) != 0 {
+		t.Errorf("markdown-table made unexpected WASM calls: %+v", calls)
+	}
+	var styled int
+	p.run(&styled, `() => document.querySelectorAll('[style]').length`)
+	if styled != 0 {
+		t.Errorf("markdown-table has %d inline style attributes", styled)
+	}
+}
+
+func TestLoremIpsum(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/lorem-ipsum/")
+
+	// Deterministic seeded generation matches Go engine identically across units & options.
+	p.fill("#li-seed", "e2e-seed")
+	p.fill("#li-count", "3")
+	wantPara, err := loremgen.GenerateText(loremgen.TextOptions{
+		Corpus: "lorem", Unit: "paragraphs", Count: 3, StartClassic: true, WrapHTML: false, Seed: "e2e-seed",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.value("#li-text-output"); got != wantPara.Output {
+		t.Errorf("seeded lorem paragraphs mismatch:\ngot:\n%s\nwant:\n%s", got, wantPara.Output)
+	}
+
+	// Switch to Plain English + Bullet List + HTML wrapping.
+	p.set("#li-corpus", "english")
+	p.set("#li-unit", "bullets")
+	p.fill("#li-count", "4")
+	p.click("#li-wrap-html")
+	wantBullets, err := loremgen.GenerateText(loremgen.TextOptions{
+		Corpus: "english", Unit: "bullets", Count: 4, StartClassic: true, WrapHTML: true, Seed: "e2e-seed",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.value("#li-text-output"); got != wantBullets.Output {
+		t.Errorf("seeded english HTML bullets mismatch:\ngot:\n%s\nwant:\n%s", got, wantBullets.Output)
+	}
+
+	// Validation errors on out-of-range counts (0 and > 500).
+	p.fill("#li-count", "0")
+	if msg, kind := p.status("#li-text-status"); kind != "error" || !strings.Contains(msg, "Count must be between") {
+		t.Errorf("count=0 status = %q (%s)", msg, kind)
+	}
+	if got := p.value("#li-text-output"); got != "" {
+		t.Errorf("count=0 left output %q", got)
+	}
+	p.set("#li-unit", "words")
+	p.fill("#li-count", "501")
+	if msg, kind := p.status("#li-text-status"); kind != "error" || !strings.Contains(msg, "500") {
+		t.Errorf("count=501 status = %q (%s)", msg, kind)
+	}
+
+	// Restore valid count and test download.
+	p.fill("#li-count", "12")
+	dlTextName, dlTextBytes := p.download(func() { p.click("#li-text-download") })
+	if dlTextName != "placeholder.html" || !strings.Contains(string(dlTextBytes), "<p>") {
+		t.Errorf("text download = %q (%q)", dlTextName, string(dlTextBytes))
+	}
+
+	// Placeholder SVG Image tab.
+	p.click("#li-tab-image-tab")
+	p.wait("SVG preview image loads", `() => {
+		const img = document.getElementById('li-img-preview');
+		return Boolean(img && !img.hidden && img.src.startsWith('blob:') && img.complete && img.naturalWidth > 0);
+	}`)
+
+	// Choose 400x400 preset, Signal color preset, custom label.
+	p.click(`[data-li-size="400x400"]`)
+	p.click(`[data-li-palette="signal"]`)
+	p.fill("#li-img-label", "Hero & Card")
+	wantSVG, err := loremgen.GenerateSVG(loremgen.SVGOptions{
+		Width: 400, Height: 400, Label: "Hero & Card", Background: "#c84326", Foreground: "#ffffff", Guides: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotURI := p.value("#li-img-uri"); gotURI != wantSVG.DataURI {
+		t.Errorf("SVG Data URI mismatch:\ngot:  %s\nwant: %s", gotURI, wantSVG.DataURI)
+	}
+
+	// Download SVG and Download PNG (prove PNG decodes to exact 400x400!).
+	svgName, svgBytes := p.download(func() { p.click("#li-img-dl-svg") })
+	if svgName != "placeholder-400x400.svg" || string(svgBytes) != wantSVG.SVG {
+		t.Errorf("SVG download = %q (%d B), want exact SVG (%d B)", svgName, len(svgBytes), len(wantSVG.SVG))
+	}
+	pngName, pngBytes := p.download(func() { p.click("#li-img-dl-png") })
+	if pngName != "placeholder-400x400.png" {
+		t.Errorf("PNG download name = %q, want placeholder-400x400.png", pngName)
+	}
+	cfg, err := png.DecodeConfig(bytes.NewReader(pngBytes))
+	if err != nil || cfg.Width != 400 || cfg.Height != 400 {
+		t.Errorf("downloaded PNG config = %+v, err=%v; want 400x400", cfg, err)
+	}
+
+	// Invalid image dimensions produce clear error.
+	p.fill("#li-img-w", "0")
+	if msg, kind := p.status("#li-img-status"); kind != "error" || !strings.Contains(msg, "Width must be between") {
+		t.Errorf("width=0 status = %q (%s)", msg, kind)
+	}
+	p.fill("#li-img-w", "5000")
+	if msg, kind := p.status("#li-img-status"); kind != "error" || !strings.Contains(msg, "Width must be between") {
+		t.Errorf("width=5000 status = %q (%s)", msg, kind)
+	}
+
+	if calls := p.wasmCalls(); len(calls) != 0 {
+		t.Errorf("lorem-ipsum made unexpected WASM calls: %+v", calls)
+	}
+	var styled int
+	p.run(&styled, `() => document.querySelectorAll('[style]').length`)
+	if styled != 0 {
+		t.Errorf("lorem-ipsum has %d inline style attributes", styled)
+	}
 }

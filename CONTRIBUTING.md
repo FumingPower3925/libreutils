@@ -110,14 +110,15 @@ libreutils/
 │   ├── devserver/             # Local server that behaves like the hosting
 │   └── jstest/                # Runs browser scripts under Node.js for Go tests
 ├── pkg/tools/                 # The engines: plain Go, no syscall/js
-│   ├── archive/  bindec/  certtool/  checksum/  chmodtool/  codefmt/
-│   ├── colortool/  crontool/  csseffects/  datasize/  diffcheck/
+│   ├── archive/  asciiart/  aspectratio/  bindec/  caseconv/
+│   ├── certtool/  checksum/  chmodtool/  codefmt/  colortool/
+│   ├── crontool/  csseffects/  cssunit/  datasize/  diffcheck/
 │   ├── encodingconv/  envcmp/  envelope/  favicon/  globtool/
-│   ├── htmljsx/  imagecompress/  jsonfmt/  jwttool/  linetool/
-│   ├── metadatascrubber/  netcalc/  numbase/  ogmeta/  passhash/
-│   ├── password/  pdftool/  qrcode/  regextool/  sqlfmt/  sshkey/
-│   ├── svgopt/  textencode/  timestamp/  totptool/  unicodeinfo/
-│   └── urltool/  uuidulid/
+│   ├── htmljsx/  httpheaders/  imagecompress/  jsonfmt/  jwttool/
+│   ├── linetool/  loremgen/  mdtable/  metadatascrubber/  netcalc/
+│   ├── numbase/  ogmeta/  passhash/  password/  pdftool/  qrcode/
+│   ├── regextool/  sqlfmt/  sshkey/  svgopt/  textencode/  timestamp/
+│   └── totptool/  unicodeinfo/  urltool/  uuidulid/  wordcount/
 ├── e2e/                       # End-to-end tests in headless Chromium, standard library only
 ├── magefiles/                 # Build, test, lint and check targets (own go.mod)
 └── docs/assets/               # README images and demo GIFs; not part of the site build
