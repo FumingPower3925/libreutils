@@ -23,6 +23,7 @@ import (
 	cronparser "github.com/FumingPower3925/libreutils/internal/tools/cron-parser"
 	csseffects "github.com/FumingPower3925/libreutils/internal/tools/css-effects"
 	cssunits "github.com/FumingPower3925/libreutils/internal/tools/css-units"
+	csvjsonconverter "github.com/FumingPower3925/libreutils/internal/tools/csv-json"
 	diffchecker "github.com/FumingPower3925/libreutils/internal/tools/diff-checker"
 	encodingconverter "github.com/FumingPower3925/libreutils/internal/tools/encoding-converter"
 	encryptiondecryption "github.com/FumingPower3925/libreutils/internal/tools/encryption-decryption"
@@ -74,6 +75,7 @@ var All = []registry.Tool{
 	cronparser.Tool,
 	csseffects.Tool,
 	cssunits.Tool,
+	csvjsonconverter.Tool,
 	diffchecker.Tool,
 	encodingconverter.Tool,
 	encryptiondecryption.Tool,

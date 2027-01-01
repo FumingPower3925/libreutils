@@ -80,6 +80,8 @@ import (
 	"github.com/FumingPower3925/libreutils/pkg/tools/asciiart"
 	"github.com/FumingPower3925/libreutils/pkg/tools/loremgen"
 	"github.com/FumingPower3925/libreutils/pkg/tools/mdtable"
+
+	"github.com/FumingPower3925/libreutils/pkg/tools/csvjson"
 )
 
 // repoFile returns the path of a file of this repository.
@@ -7912,5 +7914,226 @@ func TestLoremIpsum(t *testing.T) {
 	p.run(&styled, `() => document.querySelectorAll('[style]').length`)
 	if styled != 0 {
 		t.Errorf("lorem-ipsum has %d inline style attributes", styled)
+	}
+}
+
+func TestCSVJSON(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/csv-json/")
+	p.run(nil, `() => {
+		window.__copied = [];
+		Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { window.__copied.push(text); } }, configurable: true });
+	}`)
+	lastCopied := func() string {
+		t.Helper()
+		var copied []string
+		p.run(&copied, `() => window.__copied`)
+		if len(copied) == 0 {
+			t.Fatal("nothing was copied")
+		}
+		return copied[len(copied)-1]
+	}
+	disabled := func(selector string) bool {
+		var off bool
+		p.run(&off, `(selector) => document.querySelector(selector).disabled`, selector)
+		return off
+	}
+	checked := func(selector string) bool {
+		var on bool
+		p.run(&on, `(selector) => document.querySelector(selector).checked`, selector)
+		return on
+	}
+	waitOutput := func(want string) {
+		t.Helper()
+		p.wait("the output", `(want) => document.querySelector('#cj-output').value === want`, want)
+	}
+	previewRows := func() [][]string {
+		var rows [][]string
+		p.run(&rows, `() => Array.from(document.querySelectorAll('#cj-preview-body > tr'), (tr) => Array.from(tr.cells, (td) => td.textContent))`)
+		return rows
+	}
+	previewHead := func() []string {
+		var head []string
+		p.run(&head, `() => Array.from(document.querySelectorAll('#cj-preview-head th'), (th) => th.textContent)`)
+		return head
+	}
+
+	// Nothing to convert yet.
+	if p.value("#cj-output") != "" || !disabled("#cj-download") || !disabled("#cj-swap") || p.visible("#cj-preview") || p.visible("#cj-summary") {
+		t.Error("an empty page shows a result")
+	}
+	if !checked("#cj-header") || !checked("#cj-infer") || !checked("#cj-pretty") {
+		t.Error("the options do not start checked")
+	}
+
+	// A sample is read as typed JSON, and previewed as a table.
+	p.click("#cj-sample-people")
+	people := p.value("#cj-input")
+	want, table, err := csvjson.ToJSON(people, csvjson.Options{Header: true, Infer: true, Pretty: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitOutput(want)
+	if got := p.text("#cj-summary"); got != "4 rows · 6 columns · delimiter: comma" {
+		t.Errorf("the summary reads %q", got)
+	}
+	if head := previewHead(); !slices.Equal(head, table.Headers) {
+		t.Errorf("the preview header is %v, want %v", head, table.Headers)
+	}
+	rows := previewRows()
+	if len(rows) != 4 || !slices.Equal(rows[0], table.Rows[0]) || !slices.Equal(rows[3], table.Rows[3]) {
+		t.Errorf("the preview rows are %v", rows)
+	}
+	if !strings.Contains(want, `"age": 36`) || !strings.Contains(want, `"active": true`) || !strings.Contains(want, `"email": null`) {
+		t.Errorf("the sample is not typed:\n%s", want)
+	}
+
+	// The options change the output.
+	p.click("#cj-infer")
+	textual, _, _ := csvjson.ToJSON(people, csvjson.Options{Header: true, Pretty: true})
+	waitOutput(textual)
+	p.click("#cj-pretty")
+	compact, _, _ := csvjson.ToJSON(people, csvjson.Options{Header: true})
+	waitOutput(compact)
+	p.click("#cj-header")
+	bare, table, _ := csvjson.ToJSON(people, csvjson.Options{})
+	waitOutput(bare)
+	if head := previewHead(); !slices.Equal(head, []string{"1", "2", "3", "4", "5", "6"}) || len(previewRows()) != 5 {
+		t.Errorf("without a header the preview is %v over %d rows", head, len(previewRows()))
+	}
+	p.click("#cj-header")
+	p.click("#cj-infer")
+	p.click("#cj-pretty")
+	waitOutput(want)
+
+	// The copy button copies the output, and the download saves it.
+	p.click(`[data-copy-target="cj-output"]`)
+	if got := lastCopied(); got != want {
+		t.Errorf("copied %q", got)
+	}
+	name, saved := p.download(func() { p.click("#cj-download") })
+	if name != "data.json" || string(saved) != want {
+		t.Errorf("the download is %q with %d bytes", name, len(saved))
+	}
+
+	// A semicolon file is detected; choosing another delimiter changes the reading.
+	p.click("#cj-sample-european")
+	european := p.value("#cj-input")
+	wantEU, table, _ := csvjson.ToJSON(european, csvjson.Options{Header: true, Infer: true, Pretty: true})
+	waitOutput(wantEU)
+	if table.Delimiter != ';' || p.text("#cj-summary") != "3 rows · 4 columns · delimiter: semicolon" {
+		t.Errorf("the European sample reads as %q with %q", table.Delimiter, p.text("#cj-summary"))
+	}
+	p.set("#cj-delimiter", "comma")
+	forced, _, _ := csvjson.ToJSON(european, csvjson.Options{Delimiter: ',', Header: true, Infer: true, Pretty: true})
+	waitOutput(forced)
+	if !strings.Contains(p.text("#cj-summary"), "delimiter: comma") {
+		t.Errorf("the summary reads %q", p.text("#cj-summary"))
+	}
+	p.set("#cj-delimiter", "auto")
+	waitOutput(wantEU)
+
+	// Quoted fields and line breaks inside fields survive.
+	p.click("#cj-sample-quoted")
+	quoted, _, _ := csvjson.ToJSON(p.value("#cj-input"), csvjson.Options{Header: true, Infer: true, Pretty: true})
+	waitOutput(quoted)
+	if !strings.Contains(quoted, `"quote": "She said \"hi\""`) || !strings.Contains(quoted, `"comment": "Two\nlines"`) || !strings.Contains(quoted, `"comment": "007"`) {
+		t.Errorf("the quoted sample reads as\n%s", quoted)
+	}
+
+	// An unclosed quote is reported with its place, and nothing is shown.
+	p.fill("#cj-input", "id,name\n1,Ada\n2,\"Bob\n")
+	p.wait("the error", `() => document.querySelector('#cj-output').value === ''`)
+	text, kind := p.status("#cj-status")
+	if kind != "error" || text != "Line 3, column 3: Unclosed quote: this field opens with a double quote that is never closed." {
+		t.Errorf("an unclosed quote is reported as %q (%s)", text, kind)
+	}
+	if !disabled("#cj-download") || p.visible("#cj-preview") || p.visible("#cj-summary") {
+		t.Error("an error leaves a result on the page")
+	}
+	p.fill("#cj-input", `a,b`+"\n"+`"x"y,2`)
+	p.wait("the error", `() => document.querySelector('#cj-status').textContent.includes('closing quote')`)
+	if text, _ := p.status("#cj-status"); text != `Line 2, column 4: Unexpected "y" after the closing quote, expected "," or the end of the row.` {
+		t.Errorf("text after a quote is reported as %q", text)
+	}
+
+	// JSON to CSV flattens nested objects with dots.
+	p.click("#cj-sample-nested")
+	if p.value("#cj-mode") != "json" || !disabled("#cj-infer") || !disabled("#cj-pretty") {
+		t.Error("the nested sample does not switch to JSON to CSV")
+	}
+	nested := p.value("#cj-input")
+	wantCSV, err := csvjson.FromJSON(nested, csvjson.Options{Header: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitOutput(wantCSV)
+	if !strings.HasPrefix(wantCSV, "id,user.name,user.email,tags.0,tags.1,score,admin\n") {
+		t.Errorf("the flattened header is %q", wantCSV)
+	}
+	if got := p.text("#cj-summary"); got != "2 rows · 7 columns" {
+		t.Errorf("the summary reads %q", got)
+	}
+	if head := previewHead(); !slices.Equal(head, []string{"id", "user.name", "user.email", "tags.0", "tags.1", "score", "admin"}) {
+		t.Errorf("the preview header is %v", head)
+	}
+	p.click("#cj-header")
+	noHeader, _ := csvjson.FromJSON(nested, csvjson.Options{})
+	waitOutput(noHeader)
+	p.click("#cj-header")
+	waitOutput(wantCSV)
+	p.set("#cj-delimiter", "tab")
+	tsv, _ := csvjson.FromJSON(nested, csvjson.Options{Delimiter: '\t', Header: true})
+	waitOutput(tsv)
+	name, saved = p.download(func() { p.click("#cj-download") })
+	if name != "data.tsv" || string(saved) != tsv {
+		t.Errorf("the download is %q with %d bytes", name, len(saved))
+	}
+	p.set("#cj-delimiter", "auto")
+	waitOutput(wantCSV)
+	name, _ = p.download(func() { p.click("#cj-download") })
+	if name != "data.csv" {
+		t.Errorf("the download is %q", name)
+	}
+
+	// The output can be turned around.
+	p.click("#cj-swap")
+	if p.value("#cj-mode") != "csv" || p.value("#cj-input") != wantCSV {
+		t.Error("the swap did not move the output to the input")
+	}
+	back, _, _ := csvjson.ToJSON(wantCSV, csvjson.Options{Header: true, Infer: true, Pretty: true})
+	waitOutput(back)
+
+	// JSON that cannot be a table is explained.
+	p.set("#cj-mode", "json")
+	for input, message := range map[string]string{
+		`{"a":1}`:                "JSON to CSV needs an array at the top, one item for each row, but the input is an object.",
+		`[{"a":1},2]`:            "Every item must be an object, or every item an array, or every item a plain value, but item 2 is a number and item 1 is an object.",
+		"[{\"a\":1},\n{\"b\":}]": `Line 2, column 6: Unexpected "}", expected a value.`,
+		`[{"a":1,}]`:             "Line 1, column 8: Trailing comma is not allowed.",
+		`[]`:                     "There is nothing to convert: the array is empty.",
+	} {
+		p.fill("#cj-input", input)
+		p.wait("the error", `(message) => document.querySelector('#cj-status').textContent === message`, message)
+		if p.value("#cj-output") != "" || !disabled("#cj-download") {
+			t.Errorf("%q leaves a result on the page", input)
+		}
+	}
+
+	// A file is read by its kind, and Clear empties the page.
+	file := tempFile(t, "orders.tsv", []byte("id\tname\n1\tAda\n"))
+	p.choose("#cj-upload", file)
+	wantFile, _, _ := csvjson.ToJSON("id\tname\n1\tAda\n", csvjson.Options{Delimiter: '\t', Header: true, Infer: true, Pretty: true})
+	waitOutput(wantFile)
+	if p.value("#cj-mode") != "csv" || p.value("#cj-delimiter") != "tab" {
+		t.Error("a .tsv file is not read as tab separated")
+	}
+	name, _ = p.download(func() { p.click("#cj-download") })
+	if name != "orders.json" {
+		t.Errorf("the download is %q", name)
+	}
+	p.click("#cj-clear")
+	if p.value("#cj-input") != "" || p.value("#cj-output") != "" || p.visible("#cj-preview") {
+		t.Error("Clear did not empty the page")
 	}
 }

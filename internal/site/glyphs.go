@@ -42,6 +42,8 @@ var toolGlyphs = map[string]glyphPath{
 	"css-effects": {"M4 4h11v11H4zM9 15v5h11V9h-5M6.5 7.5l6 6M10 6.5l3.5 3.5"},
 	// A ruler with its tick marks.
 	"css-units": {"M2.5 8h19v8h-19zM6.5 8v3M10.5 8v4M14.5 8v3M18.5 8v4"},
+	// A table: a frame with two rules across and one column rule.
+	"csv-json": {"M3.5 4.5h17v15h-17zM3.5 9.5h17M3.5 14.5h17M9.5 4.5v15"},
 	// A split comparison frame: minus on the left, plus on the right.
 	"diff-checker": {"M3.5 4.5h17v15h-17zM12 4.5v15M5.75 12h4M14.25 12h4M16.25 10v4"},
 	// A document with bidirectional encoding-conversion arrows.

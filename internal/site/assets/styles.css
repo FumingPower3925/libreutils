@@ -8302,6 +8302,45 @@ details.license > summary:hover {
   }
 }
 
+/* CSV and JSON Converter --------------------------------------------------- */
+
+.cj-label {
+  display: block;
+  margin-bottom: 0.5rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+
+.panes .cj-textarea {
+  min-height: 18rem;
+  white-space: pre;
+  overflow-wrap: normal;
+  overflow: auto;
+  tab-size: 4;
+}
+
+.cj-summary {
+  margin: 0 0 1.25rem;
+  padding: 0.375rem 0.75rem;
+  border-left: 2px solid var(--lu-ok-text);
+  border-radius: 0 3px 3px 0;
+  background: var(--lu-ok-bg);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--lu-ok-text);
+}
+
+.cj-table th,
+.cj-table td {
+  max-width: 18rem;
+  overflow-wrap: anywhere;
+  font-size: 0.8125rem;
+}
+
+.cj-table td {
+  white-space: pre-wrap;
+}
+
 @media (hover: none) {
   .search-box .kbd,
   .palette-trigger-kbd,
