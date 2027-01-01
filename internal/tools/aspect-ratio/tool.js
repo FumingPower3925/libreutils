@@ -263,3 +263,11 @@ export function init(lu) {
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', draw);
   update();
 }
+
+export const mcp = {
+  analyze: ({ width, height } = {}) => analyze(width, height),
+  scale: ({ width, height, new_width = 0, new_height = 0 } = {}) => {
+    if (Boolean(new_width > 0) === Boolean(new_height > 0)) throw new Error('provide exactly one of new_width or new_height');
+    return new_width > 0 ? heightFor(width, height, new_width) : widthFor(width, height, new_height);
+  },
+};

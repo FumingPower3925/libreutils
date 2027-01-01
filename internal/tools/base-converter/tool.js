@@ -346,3 +346,22 @@ export function init(lu) {
     });
   }
 }
+
+export const mcp = {
+  convert: ({ value, from_base, to_bases = [2, 8, 10, 16], width = 0 } = {}) => {
+    const n = parse(String(value), Number(from_base));
+    const conversions = {};
+    for (const b of (to_bases?.length ? to_bases : [2, 8, 10, 16])) {
+      checkBase(b);
+      conversions[`base_${b}`] = format(n, b);
+    }
+    const out = { from_base: Number(from_base), conversions };
+    if (width) out.layout = describe(n, Number(width));
+    return out;
+  },
+  bitwise: ({ value, from_base, width, bitwise_op, amount = 0 } = {}) => {
+    const n = parse(String(value), Number(from_base));
+    const res = apply(n, Number(width), bitwise_op, Number(amount) || 0);
+    return { decimal: format(res, 10), hex: format(res, 16), binary: format(res, 2), layout: describe(res, Number(width)) };
+  },
+};

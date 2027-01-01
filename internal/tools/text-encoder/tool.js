@@ -1363,3 +1363,20 @@ export function init(lu) {
     if (panel?.id === 'te-tab-entities') ensureEntityRefLoaded();
   });
 }
+
+export const mcp = {
+  encode: ({ mode, text = '', base64url_padding = false, html_style = '' } = {}) => {
+    if (!mode || !String(mode).trim()) throw new Error('mode is required');
+    return { mode, output: encode(mode, text, { base64urlPadding: Boolean(base64url_padding), htmlStyle: html_style }), modes: MODES };
+  },
+  decode: ({ mode, text = '' } = {}) => {
+    if (!mode || !String(mode).trim()) throw new Error('mode is required');
+    return { mode, output: decode(mode, text) };
+  },
+  detect_mime: ({ input_base64 = '' } = {}) => {
+    if (!input_base64) throw new Error('input_base64 is required in browser mode');
+    const decoded = decodeDataInput(input_base64);
+    const detected = detectMIME(decoded.bytes);
+    return { mime: detected.mimeType ?? detected.mime ?? detected[0], extension: detected.ext ?? detected.extension ?? detected[1], bytes: decoded.bytes.length };
+  },
+};

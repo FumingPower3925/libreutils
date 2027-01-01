@@ -705,3 +705,64 @@ func TestManifest(t *testing.T) {
 		t.Errorf("icon purposes: %v; an icon must be either shown as it is or cropped, not both", purposes)
 	}
 }
+
+func TestWebMCPAssets(t *testing.T) {
+	site := built(t)
+	all := pages(site)
+
+	extractAssets := func(t *testing.T, addr string) pageAssets {
+		t.Helper()
+		html := all[addr]
+		const startTag = `<script type="application/json" id="lu-assets">`
+		_, after, ok := strings.Cut(html, startTag)
+		if !ok {
+			t.Fatalf("%s: missing lu-assets JSON block", addr)
+		}
+		body, _, ok := strings.Cut(after, `</script>`)
+		if !ok {
+			t.Fatalf("%s: unclosed lu-assets JSON block", addr)
+		}
+		var a pageAssets
+		if err := json.Unmarshal([]byte(body), &a); err != nil {
+			t.Fatalf("%s: invalid lu-assets JSON: %v", addr, err)
+		}
+		return a
+	}
+
+	// Non-tool pages must not carry page-level tool ops.
+	for _, addr := range []string{"/", "/about/", "/legal/", "/404.html"} {
+		if a := extractAssets(t, addr); len(a.MCP) != 0 {
+			t.Errorf("%s: non-tool page emitted %d mcp ops, want 0", addr, len(a.MCP))
+		}
+	}
+
+	groupACount := 0
+	fileOnlyCount := 0
+	for _, tool := range tools.All {
+		a := extractAssets(t, tool.Path())
+		if fileDropzoneTools[tool.Slug] {
+			fileOnlyCount++
+			if len(a.MCP) != 0 {
+				t.Errorf("%s: file/media tool page emitted %d mcp ops, want 0", tool.Slug, len(a.MCP))
+			}
+			continue
+		}
+		groupACount++
+		if len(a.MCP) != len(tool.Ops) {
+			t.Errorf("%s: emitted %d mcp ops, want %d", tool.Slug, len(a.MCP), len(tool.Ops))
+			continue
+		}
+		for i, op := range tool.Ops {
+			got := a.MCP[i]
+			if got.Name != op.Name || got.Title != op.Title || got.Description != op.Description || got.ReadOnly != op.ReadOnly {
+				t.Errorf("%s op[%d]: got %+v, want name=%q title=%q readOnly=%v", tool.Slug, i, got, op.Name, op.Title, op.ReadOnly)
+			}
+			if !json.Valid(got.InputSchema) {
+				t.Errorf("%s op %q: invalid inputSchema JSON", tool.Slug, op.Name)
+			}
+		}
+	}
+	if groupACount != 45 || fileOnlyCount != 12 {
+		t.Errorf("WebMCP split = %d Group A + %d file-only, want 45 + 12", groupACount, fileOnlyCount)
+	}
+}

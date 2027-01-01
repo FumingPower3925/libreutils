@@ -25,4 +25,22 @@ var Tool = registry.Tool{
 	Modules: []registry.WASMModule{{Name: "metadata-scrubber", Actions: []string{"scrub"}}},
 	Page:    page,
 	Script:  script,
+	Ops: []registry.Op{
+		{
+			Name:        "detect",
+			Title:       "Detect Media Format",
+			Description: "Detect whether a file is a format recognized by the metadata scrubber.",
+			InputSchema: `{"type":"object","properties":{"input_path":{"type":"string","description":"Input file path relative to root."},"input_base64":{"type":"string","description":"Inline base64 input (up to inline limit)."}}}`,
+			ReadOnly:    true,
+			Idempotent:  true,
+		},
+		{
+			Name:        "scrub",
+			Title:       "Scrub File Metadata",
+			Description: "Strip identifying EXIF, GPS, XMP, ID3, PDF, and Office metadata without re-encoding content.",
+			InputSchema: `{"type":"object","properties":{"input_path":{"type":"string","description":"Input file path relative to root."},"input_base64":{"type":"string","description":"Inline base64 input (up to inline limit)."},"output_path":{"type":"string","description":"Output file path relative to root."},"overwrite":{"type":"boolean","description":"Allow replacing an existing output file (default false)."},"create_dirs":{"type":"boolean","description":"Create missing parent directories for output_path (default false)."}}}`,
+			Idempotent:  true,
+			Writes:      true,
+		},
+	},
 }

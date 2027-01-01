@@ -1001,3 +1001,17 @@ export function init(lu) {
   render();
   update();
 }
+
+export const mcp = {
+  generate: ({ fields, count = 10, seed = '', format = 'json', pretty = true } = {}) => {
+    if (!Array.isArray(fields) || fields.length === 0) throw new Error('fields must contain at least one field');
+    let usedSeed = seed;
+    if (!usedSeed) {
+      const buf = new Uint8Array(8);
+      crypto.getRandomValues(buf);
+      usedSeed = Array.from(buf, (b) => b.toString(16).padStart(2, '0')).join('');
+    }
+    const output = generate(fields, { count: Number(count) || 10, seed: usedSeed, format: format || 'json', pretty: Boolean(pretty) });
+    return { seed: usedSeed, count: Number(count) || 10, format: format || 'json', output };
+  },
+};

@@ -22,4 +22,14 @@ var Tool = registry.Tool{
 	Keywords:    []string{"chmod", "permissions", "permission", "unix", "linux", "file", "octal", "symbolic", "rwx", "setuid", "setgid", "sticky", "umask", "755", "644", "777", "chown", "ls", "posix", "security"},
 	Page:        page,
 	Script:      script,
+	Ops: []registry.Op{
+		{
+			Name:        "parse",
+			Title:       "Calculate Chmod Permissions",
+			Description: "Convert octal or symbolic Unix file modes, compute umask, chmod commands, and security warnings.",
+			InputSchema: `{"type":"object","properties":{"mode":{"type":"string","description":"Octal mode (e.g. 755, 4755) or symbolic mode (e.g. rwxr-xr-x)."},"path":{"type":"string","description":"Target path for generated chmod commands (default file)."},"recursive":{"type":"boolean","description":"Include -R flag in generated commands."}},"required":["mode"]}`,
+			ReadOnly:    true,
+			Idempotent:  true,
+		},
+	},
 }

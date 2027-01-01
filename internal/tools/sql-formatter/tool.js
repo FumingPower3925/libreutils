@@ -937,3 +937,10 @@ export function init(lu) {
 
   update();
 }
+
+export const mcp = {
+  format: ({ text, dialect = 'standard', mode = 'format', keyword_case = 'upper', indent = '2' } = {}) => {
+    if (typeof text !== 'string' || !text.trim()) throw new Error('text is required');
+    return processSql(text, { dialect, mode, keywordCase: keyword_case, indent });
+  },
+};

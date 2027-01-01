@@ -599,3 +599,14 @@ export function init(lu) {
 
   render();
 }
+
+export const mcp = {
+  compare: ({ left = '', right = '', sort_keys = false, mask_values = true, include_values = false } = {}) => {
+    const cmp = compareEnv(String(left), String(right), { sortKeys: Boolean(sort_keys) });
+    const missing_template = formatMissingTemplate(cmp, Boolean(include_values));
+    const rows = cmp.rows.map((r) => (mask_values
+      ? { ...r, leftValue: r.leftValue ? maskValue(r.leftValue) : r.leftValue, rightValue: r.rightValue ? maskValue(r.rightValue) : r.rightValue }
+      : r));
+    return { stats: cmp.stats, rows, left_issues: cmp.left.issues, right_issues: cmp.right.issues, missing_template };
+  },
+};

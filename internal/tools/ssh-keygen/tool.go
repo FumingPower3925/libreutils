@@ -23,4 +23,21 @@ var Tool = registry.Tool{
 	Keywords:    []string{"ssh", "keygen", "ed25519", "ecdsa", "rsa", "openssh", "fingerprint", "sha256", "md5", "randomart", "authorized_keys", "public key", "private key"},
 	Page:        page,
 	Script:      script,
+	Ops: []registry.Op{
+		{
+			Name:        "generate",
+			Title:       "Generate SSH Keypair",
+			Description: "Generate Ed25519, ECDSA, or RSA OpenSSH keys. Writes private key to a 0600 file at output_path by default unless inline_private is true.",
+			InputSchema: `{"type":"object","properties":{"algorithm":{"type":"string","description":"Key algorithm (default ed25519)."},"comment":{"type":"string","description":"Optional public key comment."},"output_path":{"type":"string","description":"Path relative to root to save the 0600 private key."},"overwrite":{"type":"boolean","description":"Allow replacing an existing output file (default false)."},"create_dirs":{"type":"boolean","description":"Create missing parent directories for output_path (default false)."},"inline_private":{"type":"boolean","description":"Return private key text inline instead of requiring output_path (default false)."}}}`,
+			Writes:      true,
+		},
+		{
+			Name:        "inspect",
+			Title:       "Inspect SSH Key",
+			Description: "Compute SHA-256/MD5 fingerprints and randomart for an OpenSSH public key or private key file.",
+			InputSchema: `{"type":"object","properties":{"public_key":{"type":"string","description":"OpenSSH public key line."},"private_key_path":{"type":"string","description":"Path relative to root of an OpenSSH PEM private key file."}}}`,
+			ReadOnly:    true,
+			Idempotent:  true,
+		},
+	},
 }

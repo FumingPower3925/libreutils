@@ -1289,3 +1289,15 @@ export function init(lu) {
 
   update();
 }
+
+export const mcp = {
+  format: ({ text, indent = '  ', sort_keys = false } = {}) => {
+    if (typeof text !== 'string' || !text.trim()) throw new Error('text is required');
+    return process(text, { indent, sortKeys: Boolean(sort_keys) });
+  },
+  query: ({ text, path, indent = '  ', sort_keys = false } = {}) => {
+    if (typeof text !== 'string' || !text.trim()) throw new Error('text is required');
+    if (typeof path !== 'string' || !path.trim()) throw new Error('path is required');
+    return query(text, path, { indent, sortKeys: Boolean(sort_keys) });
+  },
+};

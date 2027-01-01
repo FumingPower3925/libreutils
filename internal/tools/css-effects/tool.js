@@ -592,3 +592,11 @@ export function init(lu) {
   renderGradientStops();
   updateGradientOutput();
 }
+
+export const mcp = {
+  shadow: ({ layers } = {}) => formatShadow(layers),
+  gradient: ({ kind, angle = 0, stops = [], reverse = false } = {}) => {
+    const g = reverse ? reverseGradient({ kind, angle, stops }) : { kind, angle, stops };
+    return formatGradient(g);
+  },
+};

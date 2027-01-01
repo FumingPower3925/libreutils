@@ -33,6 +33,16 @@ type wasmAsset struct {
 	Exec string `json:"exec"`
 }
 
+// mcpOp is one browser-callable WebMCP operation emitted into lu-assets for
+// pure text/data tool pages. Schemas come directly from registry.Tool.Ops.
+type mcpOp struct {
+	Name        string          `json:"name"`
+	Title       string          `json:"title"`
+	Description string          `json:"description"`
+	InputSchema json.RawMessage `json:"inputSchema"`
+	ReadOnly    bool            `json:"readOnly"`
+}
+
 // pageAssets is handed to the scripts of a page as a JSON data block. It is
 // the only place the content-hashed names of scripts, modules and data files
 // appear, so no script has to be rewritten when another file changes.
@@ -53,6 +63,9 @@ type pageAssets struct {
 	// be remembered in the list of recently used tools. It is empty on pages
 	// that are not a tool.
 	Tool string `json:"tool,omitempty"`
+	// MCP lists the browser-callable WebMCP operations for pure text/data
+	// tool pages. Empty on non-tool pages and binary/file tool pages.
+	MCP []mcpOp `json:"mcp,omitempty"`
 }
 
 // file returns where the page is stored: a directory address is served from

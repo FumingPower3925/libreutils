@@ -10,7 +10,7 @@
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue)](LICENSE)
 [![Live App: libreutils.org](https://img.shields.io/badge/Live_App-libreutils.org-c84326)](https://libreutils.org)
 
-[**Open the live app**](https://libreutils.org) · [Features](#features) · [Tools](#tools) · [Run it](#run-it) · [Roadmap](#roadmap) · [License](#license)
+[**Open the live app**](https://libreutils.org) · [Features](#features) · [Tools](#tools) · [MCP Server](#mcp-server) · [Run it](#run-it) · [Roadmap](#roadmap) · [License](#license)
 
 <br>
 
@@ -118,6 +118,49 @@ Fifty-seven tools, all running on your device. They run from the everyday file a
 | [**Protobuf & MessagePack Decoder**](https://libreutils.org/tools/binary-decoder/) | Decode schemaless Protobuf payloads into a field tree and JSON, and decode or encode MessagePack from hex, Base64 or files. | JavaScript |
 | [**Lorem Ipsum & Placeholder Data Generator**](https://libreutils.org/tools/lorem-ipsum/) | Generate lorem ipsum paragraphs and sentences or placeholder names, emails and other sample data, with a seed for repeatable output. | JavaScript |
 | [**ASCII Art & Box Drawing Generator**](https://libreutils.org/tools/ascii-art/) | Turn text into FIGlet-style banners and draw boxes and tables with Unicode or ASCII borders, ready to paste into code comments. | JavaScript |
+
+## MCP Server
+
+`cmd/libreutils-mcp` is a pure-Go, zero-dependency offline [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) `stdio` server exposing all 57 LibreUtils tools locally with no network calls and file I/O strictly confined to `--root` via `os.OpenRoot`.
+
+### Install
+
+```bash
+go install github.com/FumingPower3925/libreutils/cmd/libreutils-mcp@latest
+```
+
+### MCP Client Configuration
+
+Add `libreutils` to your MCP client configuration (all 57 tools are registered directly by default):
+
+```json
+{
+  "mcpServers": {
+    "libreutils": {
+      "command": "libreutils-mcp",
+      "args": ["--root", "/path/to/workspace"]
+    }
+  }
+}
+```
+
+### Flags
+
+- `--root DIR` — confine all `input_path` and `output_path` file I/O to `DIR` (defaults to the current working directory; symlinks and `..` cannot escape).
+- `--categories=text,file,image,encryption,privacy,compression` — expose only tools from the listed registry categories directly.
+- `--mode=full|compact` — `full` (default) exposes all 57 tools directly; `compact` exposes 3 discovery/execution meta-tools (`list_tools`, `describe_tool`, `run_tool`) for tight context budgets, with optional `--pin=json-formatter,checksum-generator` to keep everyday tools directly registered.
+- `--max-input-mb` (default `256`), `--inline-max-kb` (default `64`), `--timeout` (default `60s`), `--version`.
+
+### Native vs. Browser-Only Codecs
+
+All 45 text/data/crypto tools and 6 file tools (`pdf-tools`, `document-converter`, `spreadsheet-converter`, `archive-manager`, `qr-code`, `metadata-scrubber`) run completely natively in pure Go. Five media/document tools (`audio-converter`, `image-compressor`, `image-converter`, `pdf-converter`, `favicon-generator`) expose their native Go operations and return a structured `unsupported_in_native` error for browser-only codecs (WebP/AVIF output, MP3/Ogg/M4A decode, Opus/AAC encode, PDF-to-image rasterization, SVG/monogram Canvas rendering). `video-converter` is inspect-only natively (`MP4`, `MOV`, `WebM`, `MKV`, `GIF`) and returns `unsupported_in_native` for transcoding.
+
+### Browser WebMCP
+
+LibreUtils also progressively enhances its static web pages with browser-native WebMCP whenever the browser exposes `document.modelContext`, `window.toolManager`, or `navigator.modelContext` (and is a silent no-op on other browsers, with zero CSP relaxations):
+
+- Every page registers `search_tools` (keyword/category lookup against `tools-index.json`) and `open_tool` (strict slug-validated navigation to `/tools/<slug>/`).
+- All 45 pure text/data tool pages automatically register their page-level operations directly from the shared `registry.Tool.Ops` schemas after initialization, aborting registrations on `pagehide` and restoring them on bfcache `pageshow`.
 
 ## Run it
 

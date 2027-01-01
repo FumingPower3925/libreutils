@@ -848,3 +848,16 @@ export function init(lu) {
     setStatus(statusEl, '');
   });
 }
+
+export const mcp = {
+  decode: async ({ pem = '', input_base64 = '' } = {}) => {
+    let input;
+    if (pem) input = pem;
+    else if (input_base64) {
+      const bin = atob(input_base64.trim());
+      input = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    } else throw new Error('provide pem or input_base64');
+    const certificates = await parseCertificates(input);
+    return { count: certificates.length, certificates };
+  },
+};

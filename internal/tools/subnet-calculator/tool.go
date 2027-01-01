@@ -23,4 +23,30 @@ var Tool = registry.Tool{
 	Keywords:    []string{"ip", "ipv4", "ipv6", "cidr", "subnet", "subnetting", "netmask", "mask", "wildcard", "network", "broadcast", "host", "hosts", "prefix", "vlsm", "split", "rfc1918", "private", "cgnat", "binary", "address", "ipcalc", "contains"},
 	Page:        page,
 	Script:      script,
+	Ops: []registry.Op{
+		{
+			Name:        "calculate",
+			Title:       "Calculate Subnet",
+			Description: "Calculate network, broadcast, mask, host range, and address class for an IPv4 or IPv6 CIDR.",
+			InputSchema: `{"type":"object","properties":{"cidr":{"type":"string","description":"IPv4 or IPv6 CIDR block (e.g. 192.168.1.0/24 or 2001:db8::/32)."}},"required":["cidr"]}`,
+			ReadOnly:    true,
+			Idempotent:  true,
+		},
+		{
+			Name:        "split",
+			Title:       "Split Subnet",
+			Description: "Split a CIDR block into equal smaller subnets.",
+			InputSchema: `{"type":"object","properties":{"cidr":{"type":"string","description":"Parent CIDR block."},"count":{"type":"integer","description":"Number of subnets (power of 2, up to 4096)."}},"required":["cidr","count"]}`,
+			ReadOnly:    true,
+			Idempotent:  true,
+		},
+		{
+			Name:        "compare",
+			Title:       "Compare CIDR Blocks",
+			Description: "Check whether an IP address or CIDR block lies within or overlaps another block.",
+			InputSchema: `{"type":"object","properties":{"block":{"type":"string","description":"Reference CIDR block."},"other":{"type":"string","description":"IP address or second CIDR block to test."}},"required":["block","other"]}`,
+			ReadOnly:    true,
+			Idempotent:  true,
+		},
+	},
 }

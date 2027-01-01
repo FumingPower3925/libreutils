@@ -1467,3 +1467,13 @@ export function init(lu) {
 
   update();
 }
+
+export const mcp = {
+  format: ({ text, language, mode = 'beautify', indent = '2' } = {}) => {
+    if (typeof text !== 'string' || !text.trim()) throw new Error('text is required');
+    const lang = String(language || '').toLowerCase();
+    if (lang !== 'js' && lang !== 'css' && lang !== 'html') throw new Error(`unsupported language "${language}"`);
+    const m = mode === 'format' ? 'beautify' : (mode || 'beautify');
+    return processCode(text, { language: lang, mode: m, indent });
+  },
+};

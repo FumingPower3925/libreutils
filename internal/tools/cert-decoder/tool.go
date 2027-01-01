@@ -23,4 +23,14 @@ var Tool = registry.Tool{
 	Keywords:    []string{"ssl", "tls", "x509", "certificate", "cert", "pem", "der", "crt", "cer", "asn1", "san", "fingerprint", "expiry", "chain", "ca", "https"},
 	Page:        page,
 	Script:      script,
+	Ops: []registry.Op{
+		{
+			Name:        "decode",
+			Title:       "Decode X.509 Certificate",
+			Description: "Decode PEM or DER X.509 certificates and chains with SANs, validity, and fingerprints.",
+			InputSchema: `{"type":"object","properties":{"pem":{"type":"string","description":"PEM-encoded certificate(s)."},"input_base64":{"type":"string","description":"Inline base64 input (up to inline limit)."},"input_path":{"type":"string","description":"Input file path relative to root."}}}`,
+			ReadOnly:    true,
+			Idempotent:  true,
+		},
+	},
 }

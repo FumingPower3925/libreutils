@@ -635,3 +635,20 @@ export function init(lu) {
   readExpression();
   renderCrontab();
 }
+
+export const mcp = {
+  parse: ({ expression, count = 10, zone = 'utc', from = '' } = {}) => {
+    if (typeof expression !== 'string' || !expression.trim()) throw new Error('expression is required');
+    const sched = parse(expression);
+    const startMs = from ? Date.parse(from) : Date.now();
+    if (Number.isNaN(startMs)) throw new Error('invalid from timestamp');
+    const n = Math.min(Math.max(Number(count) || 10, 1), 100);
+    const z = String(zone || 'utc').toLowerCase() === 'local' ? 'local' : 'utc';
+    const runs = next(sched, startMs, n, z).map((ms) => new Date(ms).toISOString());
+    const out = { expression, description: describe(sched), zone: z, next_runs: runs };
+    const expanded = expand(expression.trim());
+    if (expanded) out.expanded = expanded;
+    return out;
+  },
+  parse_crontab: ({ text = '' } = {}) => ({ lines: parseCrontab(String(text)) }),
+};

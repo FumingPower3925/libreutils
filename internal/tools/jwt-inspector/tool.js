@@ -907,3 +907,25 @@ export function init(lu) {
   setClaim('iat', issued);
   setClaim('exp', issued + 3600);
 }
+
+export const mcp = {
+  decode: ({ token } = {}) => {
+    const tok = parseToken(token);
+    return {
+      algorithm: tok.algorithm, critical: tok.critical,
+      header: prettyJSON(tok.headerText), payload: prettyJSON(tok.payloadText),
+      analysis: analyze(tok.payloadText, Date.now()),
+    };
+  },
+  verify: async ({ token, password = '', public_key = '', base64url_secret = false } = {}) => {
+    const tok = parseToken(token);
+    const res = await verifyToken(tok, { secret: password, key: public_key, base64url: Boolean(base64url_secret) });
+    return { valid: res.state === 'verified', state: res.state, algorithm: tok.algorithm, ...(res.message ? { verify_error: res.message } : {}), analysis: analyze(tok.payloadText, Date.now()) };
+  },
+  sign: async ({ algorithm, payload, header = '', password = '', private_key = '' } = {}) => {
+    const hdr = header && String(header).trim() ? header : JSON.stringify({ alg: algorithm, typ: 'JWT' });
+    const key = String(algorithm || '').toUpperCase().startsWith('HS') ? password : private_key;
+    const token = await signToken(algorithm, hdr, payload, key);
+    return { token, algorithm };
+  },
+};

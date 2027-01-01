@@ -511,3 +511,39 @@ export function init(lu) {
 
   render();
 }
+
+async function subtleDigestHex(alg, text) {
+  const map = { sha1: 'SHA-1', sha256: 'SHA-256', sha384: 'SHA-384', sha512: 'SHA-512' };
+  const name = map[squash(alg)];
+  if (!name) throw new Error(`algorithm "${alg}" requires the browser WebAssembly worker`);
+  const buf = await crypto.subtle.digest(name, new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export const mcp = {
+  hash: async ({ text, algorithms = ['sha256'] } = {}, lu) => {
+    if (typeof text !== 'string') throw new Error('text is required in browser mode');
+    const algos = Array.isArray(algorithms) && algorithms.length ? algorithms : ['sha256'];
+    if (lu?.callWasm) {
+      const res = await hashText(lu, text, algos);
+      return { bytes: new TextEncoder().encode(text).length, algorithms: algos, hashes: res.digests ?? res };
+    }
+    const hashes = {};
+    for (const alg of algos) hashes[alg] = await subtleDigestHex(alg, text);
+    return { bytes: new TextEncoder().encode(text).length, algorithms: algos, hashes };
+  },
+  verify: async ({ text, algorithm, expected } = {}, lu) => {
+    if (typeof text !== 'string') throw new Error('text is required in browser mode');
+    if (!algorithm || !expected) throw new Error('algorithm and expected are required');
+    let actual;
+    if (lu?.callWasm) {
+      const res = await hashText(lu, text, [algorithm]);
+      const digests = res.digests ?? res;
+      actual = digests[algorithm] ?? Object.values(digests)[0];
+    } else {
+      actual = await subtleDigestHex(algorithm, text);
+    }
+    const clean = String(expected).trim().toLowerCase();
+    return { algorithm, matched: String(actual).toLowerCase() === clean, actual, expected: clean };
+  },
+};

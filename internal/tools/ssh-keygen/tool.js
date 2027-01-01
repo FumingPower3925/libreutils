@@ -500,3 +500,19 @@ export function init(lu) {
     setStatus(inspectStatusEl, '');
   });
 }
+
+export const mcp = {
+  generate: async ({ algorithm = 'ed25519', comment = '', inline_private = false } = {}) => {
+    const pair = await generateKeyPair(algorithm || 'ed25519', comment || '');
+    const out = {
+      public_key: pair.publicKey, key_type: pair.info.keyType, algorithm: pair.info.algorithm,
+      bits: pair.info.bits, fingerprint_sha256: pair.info.sha256, fingerprint_md5: pair.info.md5, randomart: pair.info.randomart,
+    };
+    if (inline_private) out.private_key = pair.privateKey;
+    return out;
+  },
+  inspect: async ({ public_key = '' } = {}) => {
+    if (!public_key || !String(public_key).trim()) throw new Error('public_key is required in browser mode');
+    return inspectPublicKey(public_key);
+  },
+};

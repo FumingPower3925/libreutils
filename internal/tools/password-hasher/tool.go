@@ -24,4 +24,29 @@ var Tool = registry.Tool{
 	Modules:     []registry.WASMModule{{Name: "crypto-hash", Actions: []string{"hashPassword", "verifyPassword"}}},
 	Page:        page,
 	Script:      script,
+	Ops: []registry.Op{
+		{
+			Name:        "hash",
+			Title:       "Hash Password",
+			Description: "Hash a password with Argon2id, Argon2i, or Bcrypt (supports password_env and password_file).",
+			InputSchema: `{"type":"object","properties":{"password":{"type":"string","description":"Password or secret string."},"password_env":{"type":"string","description":"Name of environment variable holding the password/secret."},"password_file":{"type":"string","description":"Path relative to root of file containing the password/secret."},"algorithm":{"type":"string","description":"Algorithm: argon2id, argon2i, or bcrypt (default argon2id).","enum":["argon2id","argon2i","bcrypt"]},"memory_kib":{"type":"integer","description":"Argon2 memory in KiB."},"time":{"type":"integer","description":"Argon2 iterations."},"threads":{"type":"integer","description":"Argon2 parallelism."},"key_len":{"type":"integer","description":"Argon2 derived key length in bytes."},"bcrypt_cost":{"type":"integer","description":"Bcrypt cost factor (4..31)."}}}`,
+			ReadOnly:    true,
+		},
+		{
+			Name:        "verify",
+			Title:       "Verify Password Hash",
+			Description: "Verify a password against a PHC Argon2 or modular Bcrypt hash.",
+			InputSchema: `{"type":"object","properties":{"password":{"type":"string","description":"Password or secret string."},"password_env":{"type":"string","description":"Name of environment variable holding the password/secret."},"password_file":{"type":"string","description":"Path relative to root of file containing the password/secret."},"hash":{"type":"string","description":"Encoded PHC or Bcrypt hash string."}},"required":["hash"]}`,
+			ReadOnly:    true,
+			Idempotent:  true,
+		},
+		{
+			Name:        "parse",
+			Title:       "Parse Password Hash",
+			Description: "Inspect algorithm and parameters of an encoded Argon2 or Bcrypt hash.",
+			InputSchema: `{"type":"object","properties":{"hash":{"type":"string","description":"Encoded PHC or Bcrypt hash string."}},"required":["hash"]}`,
+			ReadOnly:    true,
+			Idempotent:  true,
+		},
+	},
 }

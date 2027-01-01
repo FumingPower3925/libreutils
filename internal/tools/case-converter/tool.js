@@ -331,3 +331,10 @@ export function init(lu) {
   });
   render();
 }
+
+export const mcp = {
+  convert: ({ text, separator = '-', max_length = 0 } = {}) => {
+    if (typeof text !== 'string' || text === '') throw new Error('text is required');
+    return convert(text, { separator: separator || '-', maxLength: Number(max_length) || 0 });
+  },
+};

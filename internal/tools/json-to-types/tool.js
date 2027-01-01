@@ -1103,3 +1103,17 @@ export function init(lu) {
   lu.bindTabs($('.tab-group'));
   update();
 }
+
+export const mcp = {
+  infer: ({ text, target = 'all', root_name = 'Root', inline = false, omit_empty = false, alias = false } = {}) => {
+    if (typeof text !== 'string' || !text.trim()) throw new Error('text is required');
+    const shape = inferTypes(text);
+    const opts = { rootName: root_name || 'Root', inline: Boolean(inline), omitEmpty: Boolean(omit_empty), alias: Boolean(alias) };
+    const t = String(target || 'all').toLowerCase();
+    if (t === 'go') return { go: generateGo(shape, opts) };
+    if (t === 'typescript') return { typescript: generateTypeScript(shape, opts) };
+    if (t === 'json_schema') return { json_schema: generateSchema(shape, opts) };
+    if (t === 'all') return { go: generateGo(shape, opts), typescript: generateTypeScript(shape, opts), json_schema: generateSchema(shape, opts) };
+    throw new Error(`unknown target "${target}"`);
+  },
+};

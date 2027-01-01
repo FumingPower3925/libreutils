@@ -22,4 +22,14 @@ var Tool = registry.Tool{
 	Keywords:    []string{"json", "types", "go", "golang", "struct", "typescript", "interface", "schema", "jsonschema", "generate", "generator", "codegen", "infer", "quicktype", "omitempty", "optional", "nullable", "model", "dto"},
 	Page:        page,
 	Script:      script,
+	Ops: []registry.Op{
+		{
+			Name:        "infer",
+			Title:       "Infer Types from JSON",
+			Description: "Infer Go structs, TypeScript types, or JSON Schema (draft 2020-12) from a JSON sample.",
+			InputSchema: `{"type":"object","properties":{"text":{"type":"string","description":"JSON sample."},"target":{"type":"string","description":"Output target: go, typescript, json_schema, or all (default all).","enum":["go","typescript","json_schema","all"]},"root_name":{"type":"string","description":"Top-level type name (default Root)."},"inline":{"type":"boolean","description":"Inline nested object types."},"omit_empty":{"type":"boolean","description":"Add omitempty to optional Go struct tags."},"alias":{"type":"boolean","description":"Emit TypeScript type aliases instead of interfaces."}},"required":["text"]}`,
+			ReadOnly:    true,
+			Idempotent:  true,
+		},
+	},
 }

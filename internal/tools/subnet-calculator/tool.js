@@ -573,3 +573,9 @@ export function init(lu) {
 
   read();
 }
+
+export const mcp = {
+  calculate: ({ cidr } = {}) => calculate(cidr),
+  split: ({ cidr, count } = {}) => splitBlock(cidr, count),
+  compare: ({ block, other } = {}) => compare(block, other),
+};

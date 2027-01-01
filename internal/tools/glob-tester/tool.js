@@ -731,3 +731,10 @@ export function init(lu) {
 
   update();
 }
+
+export const mcp = {
+  evaluate: ({ patterns, paths = '', mode = MODE_GLOB, case_insensitive = false } = {}) => {
+    if (typeof patterns !== 'string' || !patterns.trim()) throw new Error('patterns is required');
+    return evaluateGlob(patterns, String(paths), { mode: mode || MODE_GLOB, caseInsensitive: Boolean(case_insensitive) });
+  },
+};

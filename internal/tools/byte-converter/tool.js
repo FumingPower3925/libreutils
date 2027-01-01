@@ -329,3 +329,18 @@ export function init(lu) {
   renderGap();
   read();
 }
+
+export const mcp = {
+  convert: ({ value, fallback_unit = 'B', rate = '', efficiency = '' } = {}) => {
+    const bits = parse(value, fallback_unit || 'B');
+    const out = { conversions: convert(bits) };
+    if (String(rate).trim()) {
+      const bps = parseRate(rate);
+      const eff = parseEfficiency(String(efficiency || ''));
+      const secs = transferSeconds(bits, bps, eff);
+      out.transfer_seconds = formatFraction(secs);
+      out.transfer_duration = duration(secs);
+    }
+    return out;
+  },
+};

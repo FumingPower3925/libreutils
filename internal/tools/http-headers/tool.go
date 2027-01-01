@@ -23,4 +23,14 @@ var Tool = registry.Tool{
 	Keywords:    []string{"http", "https", "header", "headers", "response", "request", "curl", "security", "audit", "csp", "content-security-policy", "hsts", "cors", "cookie", "set-cookie", "samesite", "httponly", "cache-control", "permissions-policy", "x-frame-options", "etag", "vary", "referrer-policy", "grade"},
 	Page:        page,
 	Script:      script,
+	Ops: []registry.Op{
+		{
+			Name:        "inspect",
+			Title:       "Inspect HTTP Headers",
+			Description: "Parse raw HTTP request or response headers, explain directives, and grade security headers.",
+			InputSchema: `{"type":"object","properties":{"raw":{"type":"string","description":"Raw HTTP header block."}},"required":["raw"]}`,
+			ReadOnly:    true,
+			Idempotent:  true,
+		},
+	},
 }

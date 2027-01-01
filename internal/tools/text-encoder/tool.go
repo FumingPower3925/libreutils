@@ -43,4 +43,30 @@ var Tool = registry.Tool{
 		{Name: "entities.json", Data: entities},
 		{Name: "entity-ref.json", Data: entityRef},
 	},
+	Ops: []registry.Op{
+		{
+			Name:        "encode",
+			Title:       "Encode Text",
+			Description: "Encode text using Base64, Base64URL, URL, HTML, Unicode, hex, binary, JSON, Go, regex, or shell escaping.",
+			InputSchema: `{"type":"object","properties":{"mode":{"type":"string","description":"Encoding mode (e.g. base64, base64url, url, html, unicode, hex, binary, json, go, regex, shell)."},"text":{"type":"string","description":"Plain text to encode."},"base64url_padding":{"type":"boolean","description":"Keep '=' padding for base64url mode."},"html_style":{"type":"string","description":"HTML entity style: named, hex, or decimal.","enum":["named","hex","decimal"]}},"required":["mode","text"]}`,
+			ReadOnly:    true,
+			Idempotent:  true,
+		},
+		{
+			Name:        "decode",
+			Title:       "Decode Text",
+			Description: "Strictly decode text from an encoding or escape format.",
+			InputSchema: `{"type":"object","properties":{"mode":{"type":"string","description":"Encoding mode to decode from."},"text":{"type":"string","description":"Encoded text."}},"required":["mode","text"]}`,
+			ReadOnly:    true,
+			Idempotent:  true,
+		},
+		{
+			Name:        "detect_mime",
+			Title:       "Detect MIME Type",
+			Description: "Sniff MIME type and file extension from a file or base64 payload.",
+			InputSchema: `{"type":"object","properties":{"input_path":{"type":"string","description":"Input file path relative to root."},"input_base64":{"type":"string","description":"Inline base64 input (up to inline limit)."}}}`,
+			ReadOnly:    true,
+			Idempotent:  true,
+		},
+	},
 }

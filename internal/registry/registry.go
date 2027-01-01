@@ -5,6 +5,7 @@ package registry
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -116,6 +117,26 @@ type DataAsset struct {
 	Data []byte
 }
 
+// Op describes one machine-callable operation exposed by a tool for MCP and
+// browser WebMCP. Schemas are authored once in the registry so Go and browser
+// consumers share one source of truth.
+type Op struct {
+	// Name is the snake_case operation identifier, unique within a tool.
+	Name string
+	// Title is a short human-readable title for the operation.
+	Title string
+	// Description is a concise plain-English summary of what the operation does.
+	Description string
+	// InputSchema is a valid JSON Schema object literal describing the input.
+	InputSchema string
+	// ReadOnly reports whether the operation does not modify files or external state.
+	ReadOnly bool
+	// Idempotent reports whether repeated calls with the same input produce the same result.
+	Idempotent bool
+	// Writes reports whether the operation may write files to disk.
+	Writes bool
+}
+
 // Tool is one tool of the catalog.
 type Tool struct {
 	// Slug is the address of the tool: /tools/<Slug>/.
@@ -137,6 +158,14 @@ type Tool struct {
 	Script []byte
 	// Data lists extra files the script fetches.
 	Data []DataAsset
+	// Ops lists the machine-callable operations exposed by the tool for MCP
+	// and browser WebMCP.
+	Ops []Op
+}
+
+// MCPName returns the underscore-separated MCP tool identifier for the tool.
+func (t Tool) MCPName() string {
+	return strings.ReplaceAll(t.Slug, "-", "_")
 }
 
 // Path returns the address of the tool's page.
@@ -153,11 +182,14 @@ const (
 	// MinDescription and MaxDescription bound Tool.Description, in characters.
 	MinDescription = 50
 	MaxDescription = 160
+	// MaxOpDescription bounds Op.Description, in characters.
+	MaxOpDescription = 300
 )
 
 var (
 	slugPattern   = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 	actionPattern = regexp.MustCompile(`^[a-z][A-Za-z0-9]*$`)
+	opNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 	assetPattern  = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*\.[a-z0-9]+$`)
 	initPattern   = regexp.MustCompile(`(?m)^export (async )?function init\(`)
 )
@@ -255,6 +287,35 @@ func (t Tool) Validate() error {
 		seenData[asset.Name] = true
 		if len(asset.Data) == 0 {
 			fail("data asset %q is empty", asset.Name)
+		}
+	}
+
+	seenOps := map[string]bool{}
+	for _, op := range t.Ops {
+		if !opNamePattern.MatchString(op.Name) {
+			fail("invalid op name %q", op.Name)
+		}
+		if seenOps[op.Name] {
+			fail("op %q is listed twice", op.Name)
+		}
+		seenOps[op.Name] = true
+		if strings.TrimSpace(op.Title) == "" || op.Title != strings.TrimSpace(op.Title) {
+			fail("op %q title is empty or padded with spaces", op.Name)
+		}
+		descLen := utf8.RuneCountInString(op.Description)
+		if strings.TrimSpace(op.Description) == "" || op.Description != strings.TrimSpace(op.Description) {
+			fail("op %q description is empty or padded with spaces", op.Name)
+		} else if descLen > MaxOpDescription {
+			fail("op %q description has %d characters, want at most %d", op.Name, descLen, MaxOpDescription)
+		}
+		if op.ReadOnly && op.Writes {
+			fail("op %q cannot be both read-only and writing", op.Name)
+		}
+		var schema map[string]any
+		if err := json.Unmarshal([]byte(op.InputSchema), &schema); err != nil {
+			fail("op %q has invalid JSON input schema: %v", op.Name, err)
+		} else if typ, ok := schema["type"].(string); !ok || typ != "object" {
+			fail("op %q input schema must declare type \"object\"", op.Name)
 		}
 	}
 	return errors.Join(errs...)

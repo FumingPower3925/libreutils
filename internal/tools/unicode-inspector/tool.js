@@ -662,3 +662,17 @@ export function init(lu) {
 
   render();
 }
+
+export const mcp = {
+  inspect: ({ text = '' } = {}) => inspect(String(text)),
+  normalize: ({ text = '', form } = {}) => {
+    const f = String(form || '').toUpperCase();
+    if (!['NFC', 'NFD', 'NFKC', 'NFKD'].includes(f)) throw new Error(`unsupported normalization form "${form}"`);
+    return { form: f, output: String(text).normalize(f) };
+  },
+  strip_invisible: ({ text = '' } = {}) => {
+    const s = String(text);
+    const output = stripInvisible(s);
+    return { output, removed_bytes: new TextEncoder().encode(s).length - new TextEncoder().encode(output).length };
+  },
+};

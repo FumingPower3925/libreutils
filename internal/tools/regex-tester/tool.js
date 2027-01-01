@@ -1317,3 +1317,18 @@ export function init(lu) {
   syncFlagButtons();
   update();
 }
+
+export const mcp = {
+  test: ({ pattern, flags = '', text = '' } = {}) => {
+    if (typeof pattern !== 'string' || pattern === '') throw new Error('pattern is required');
+    return testRegex(pattern, flags, text);
+  },
+  replace: ({ pattern, flags = '', text = '', template = '' } = {}) => {
+    if (typeof pattern !== 'string' || pattern === '') throw new Error('pattern is required');
+    return replaceRegex(pattern, flags, text, template);
+  },
+  explain: ({ pattern, flags = '' } = {}) => {
+    if (typeof pattern !== 'string' || pattern === '') throw new Error('pattern is required');
+    return explain(pattern, flags);
+  },
+};
