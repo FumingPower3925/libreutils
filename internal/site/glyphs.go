@@ -36,6 +36,8 @@ var toolGlyphs = map[string]glyphPath{
 	"code-formatter": {"M6.5 7.5 3 12l3.5 4.5M17.5 7.5 21 12l-3.5 4.5M9.5 8.5h5M10.5 12h4.5M9.5 15.5h5"},
 	// A palette wheel with three pigment wells.
 	"color-studio": {"M12 3.5a8.5 8.5 0 1 0 8.5 8.5c0-1.6-1.2-2.5-2.5-2.5h-2a2 2 0 0 1-2-2V6c0-1.3-.9-2.5-2-2.5zM8.5 11a1 1 0 1 0 0 2 1 1 0 1 0 0-2zM11.5 7.5a1 1 0 1 0 0 2 1 1 0 1 0 0-2zM9.5 15a1 1 0 1 0 0 2 1 1 0 1 0 0-2z"},
+	// Two arrows in opposite directions: one format becomes another.
+	"config-converter": {"M4.5 8.5h13M14 5l3.5 3.5L14 12M19.5 15.5h-13M10 12l-3.5 3.5L10 19"},
 	// A calendar page with marked days.
 	"cron-parser": {"M3.5 5.5h17v15h-17zM3.5 10h17M8 3.5v4M16 3.5v4M7.5 13.5h2M14.5 13.5h2M7.5 16.75h2"},
 	// Layered offset cards for box shadows and gradients.

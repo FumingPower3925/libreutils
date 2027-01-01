@@ -20,6 +20,7 @@ import (
 	chmodcalculator "github.com/FumingPower3925/libreutils/internal/tools/chmod-calculator"
 	codeformatter "github.com/FumingPower3925/libreutils/internal/tools/code-formatter"
 	colorstudio "github.com/FumingPower3925/libreutils/internal/tools/color-studio"
+	configconverter "github.com/FumingPower3925/libreutils/internal/tools/config-converter"
 	cronparser "github.com/FumingPower3925/libreutils/internal/tools/cron-parser"
 	csseffects "github.com/FumingPower3925/libreutils/internal/tools/css-effects"
 	cssunits "github.com/FumingPower3925/libreutils/internal/tools/css-units"
@@ -74,6 +75,7 @@ var All = []registry.Tool{
 	chmodcalculator.Tool,
 	codeformatter.Tool,
 	colorstudio.Tool,
+	configconverter.Tool,
 	cronparser.Tool,
 	csseffects.Tool,
 	cssunits.Tool,

@@ -86,6 +86,8 @@ import (
 	"github.com/FumingPower3925/libreutils/pkg/tools/jsontypes"
 
 	"github.com/FumingPower3925/libreutils/pkg/tools/mockdata"
+
+	"github.com/FumingPower3925/libreutils/pkg/tools/configfmt"
 )
 
 // repoFile returns the path of a file of this repository.
@@ -8481,4 +8483,243 @@ func TestMockData(t *testing.T) {
 	p.fill("#md-count", "500")
 	options.Count = 500
 	expect(fields, options)
+}
+
+func TestConfigConverter(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/config-converter/")
+	p.run(nil, `() => {
+		window.__copied = [];
+		Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { window.__copied.push(text); } }, configurable: true });
+	}`)
+	lastCopied := func() string {
+		t.Helper()
+		var copied []string
+		p.run(&copied, `() => window.__copied`)
+		if len(copied) == 0 {
+			t.Fatal("nothing was copied")
+		}
+		return copied[len(copied)-1]
+	}
+	disabled := func(selector string) bool {
+		t.Helper()
+		var off bool
+		p.run(&off, `(selector) => document.querySelector(selector).disabled`, selector)
+		return off
+	}
+	// shown is a message as the page words it: a capital and a full stop.
+	shown := func(err error) string {
+		m := err.Error()
+		m = strings.ToUpper(m[:1]) + m[1:]
+		if !strings.HasSuffix(m, ".") && !strings.HasSuffix(m, "?") && !strings.HasSuffix(m, "!") {
+			m += "."
+		}
+		return m
+	}
+	// expect waits until the output is what the engine writes for the input.
+	expect := func(input, from, to string, pretty bool) string {
+		t.Helper()
+		res, err := configfmt.Convert(input, from, to, configfmt.Options{Pretty: pretty})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.wait("the output", `(want) => document.querySelector('#cc-output').value === want`, res.Output)
+		return res.Output
+	}
+	// fails waits until the page shows the error the engine gives for the input.
+	fails := func(input, from, to string, pretty bool) string {
+		t.Helper()
+		_, err := configfmt.Convert(input, from, to, configfmt.Options{Pretty: pretty})
+		if err == nil {
+			t.Fatalf("%q converts", input)
+		}
+		want := shown(err)
+		p.wait("the error", `(want) => document.querySelector('#cc-status').textContent === want`, want)
+		if _, kind := p.status("#cc-status"); kind != "error" {
+			t.Errorf("%q is not shown as an error", input)
+		}
+		if p.value("#cc-output") != "" || !disabled("#cc-download") || !disabled("#cc-swap") {
+			t.Errorf("%q leaves an output on the page", input)
+		}
+		return want
+	}
+
+	// Nothing to convert yet, and nothing wrong with that.
+	if p.value("#cc-output") != "" || !disabled("#cc-download") || !disabled("#cc-swap") || p.visible("#cc-summary") {
+		t.Error("an empty page shows a result")
+	}
+	if text, _ := p.status("#cc-status"); text != "" {
+		t.Errorf("an empty page says %q", text)
+	}
+	if p.value("#cc-from") != "auto" || p.value("#cc-to") != "yaml" {
+		t.Errorf("the formats start as %q and %q", p.value("#cc-from"), p.value("#cc-to"))
+	}
+
+	// A sample is detected, converted and summarised.
+	p.click("#cc-preset-api")
+	api := p.value("#cc-input")
+	if p.value("#cc-to") != "yaml" {
+		t.Errorf("the API sample is shown as %q", p.value("#cc-to"))
+	}
+	yamlOut := expect(api, "auto", "yaml", true)
+	if !strings.Contains(yamlOut, "server:\n  host: \"0.0.0.0\"\n  port: 8080") || !strings.Contains(yamlOut, "owner: null") {
+		t.Errorf("the YAML is not what it should be:\n%s", yamlOut)
+	}
+	if got := p.text("#cc-summary"); got != "Read as JSON (detected) · written as YAML" {
+		t.Errorf("the summary reads %q", got)
+	}
+	p.click(`[data-copy-target="cc-output"]`)
+	if got := lastCopied(); got != yamlOut {
+		t.Errorf("copied %q", got)
+	}
+	name, saved := p.download(func() { p.click("#cc-download") })
+	if name != "config.yaml" || string(saved) != yamlOut {
+		t.Errorf("saved %q holding %q", name, saved)
+	}
+
+	// Every target format, with and without the pretty option.
+	for _, to := range []string{"json", "jsonc", "jsonl", "toon"} {
+		p.set("#cc-to", to)
+		expect(api, "auto", to, true)
+	}
+	p.set("#cc-to", "json")
+	if disabled("#cc-pretty") {
+		t.Error("Pretty is off for JSON")
+	}
+	p.click("#cc-pretty")
+	compact := expect(api, "auto", "json", false)
+	if strings.Contains(strings.TrimSuffix(compact, "\n"), "\n") {
+		t.Error("compact JSON has line breaks")
+	}
+	p.set("#cc-to", "toon")
+	if !disabled("#cc-pretty") {
+		t.Error("Pretty is on for TOON")
+	}
+	p.set("#cc-to", "yaml")
+	flow := expect(api, "auto", "yaml", false)
+	if !strings.HasPrefix(flow, "{name: orders-api,") {
+		t.Errorf("compact YAML is not a flow mapping:\n%s", flow)
+	}
+	p.click("#cc-pretty")
+	expect(api, "auto", "yaml", true)
+
+	// The API sample holds a null, and TOML has none: the error says where
+	// it comes from and what to do.
+	p.set("#cc-to", "toml")
+	nullError := fails(api, "auto", "toml", true)
+	if !strings.Contains(nullError, `Line 1, column 1: TOML has no null, and "owner" is null`) {
+		t.Errorf("the null in TOML: %q", nullError)
+	}
+
+	// Kubernetes YAML becomes JSON, and the other samples read as what they are.
+	p.click("#cc-preset-kubernetes")
+	kube := p.value("#cc-input")
+	jsonOut := expect(kube, "auto", "json", true)
+	if !strings.Contains(jsonOut, `"image": "registry.example.com/web:1.8.0"`) || !strings.Contains(jsonOut, `"notes": "Rolled out by hand.\nKeep three replicas.\n"`) {
+		t.Errorf("the Kubernetes sample is not read:\n%s", jsonOut)
+	}
+	if got := p.text("#cc-summary"); got != "Read as YAML (detected) · written as JSON" {
+		t.Errorf("the summary reads %q", got)
+	}
+	p.set("#cc-to", "toml")
+	tomlOut := expect(kube, "auto", "toml", true)
+	if !strings.Contains(tomlOut, "[[spec.template.spec.containers]]") {
+		t.Errorf("the TOML has no array of tables:\n%s", tomlOut)
+	}
+	p.click("#cc-preset-cargo")
+	cargo := p.value("#cc-input")
+	expect(cargo, "auto", "yaml", true)
+	if got := p.text("#cc-summary"); got != "Read as TOML (detected) · written as YAML" {
+		t.Errorf("the summary reads %q", got)
+	}
+	p.click("#cc-preset-logs")
+	logs := p.value("#cc-input")
+	expect(logs, "auto", "json", true)
+	if got := p.text("#cc-summary"); got != "Read as JSON Lines (detected) · written as JSON" {
+		t.Errorf("the summary reads %q", got)
+	}
+
+	// The output becomes the input, and the formats trade places.
+	before := p.value("#cc-output")
+	p.click("#cc-swap")
+	if p.value("#cc-input") != before || p.value("#cc-from") != "json" || p.value("#cc-to") != "jsonl" {
+		t.Errorf("after the swap: from %q, to %q", p.value("#cc-from"), p.value("#cc-to"))
+	}
+	expect(before, "json", "jsonl", true)
+	if got := p.text("#cc-summary"); got != "Read as JSON · written as JSON Lines" {
+		t.Errorf("the summary reads %q", got)
+	}
+
+	// A format can be chosen instead of detected, and a wrong choice is an error.
+	p.set("#cc-from", "yaml")
+	p.set("#cc-to", "json")
+	p.fill("#cc-input", "a: 1\nb: [x, y]\n")
+	expect("a: 1\nb: [x, y]\n", "yaml", "json", true)
+	p.set("#cc-from", "toml")
+	fails("a: 1\nb: [x, y]\n", "toml", "json", true)
+	p.set("#cc-from", "auto")
+	expect("a: 1\nb: [x, y]\n", "auto", "json", true)
+
+	// Mistakes are reported with the line and the column.
+	for _, c := range []struct{ from, input, to, want string }{
+		{"auto", "a: 1\n  b: 2", "json", "Line 2, column 3: Unexpected indentation."},
+		{"auto", "a: &x 1\nb: *x", "json", "Line 1, column 4: Anchors (&) are not supported: write the value out in full."},
+		{"auto", "{\"a\": 1,\n  \"b\": 2 \"c\": 3}", "yaml", `Line 2, column 10: Unexpected '"', expected "," or "}".`},
+		{"auto", "[package]\nname = tom\n", "json", `Line 2, column 8: Invalid value "tom": text must be in quotes.`},
+		{"toon", "items[2]{id,name}:\n  1,A\n", "json", "Line 1, column 1: Expected 2 rows, but found 1."},
+		{"auto", "[1, 2, 3]", "toml", "Line 1, column 1: TOML needs an object at the top, but this document is an array."},
+		{"auto", "\n\n  \"text\"", "toml", "Line 3, column 3: TOML needs an object at the top, but this document is a string."},
+		{"auto", "{\"a\": 1}\n{\"a\": }", "json", "Line 2, column 7: Unexpected \"}\", expected a value."},
+		{"jsonl", "{\"a\": 1}\n\n[1, 2\n", "json", `Line 3, column 6: Unexpected end of input, expected "," or "]".`},
+	} {
+		p.set("#cc-from", c.from)
+		p.set("#cc-to", c.to)
+		p.fill("#cc-input", c.input)
+		got := fails(c.input, c.from, c.to, true)
+		if got != c.want {
+			t.Errorf("%q to %s: the page says %q, want %q", c.input, c.to, got, c.want)
+		}
+	}
+	p.set("#cc-from", "auto")
+
+	// JSONC: comments and trailing commas are read and dropped.
+	p.set("#cc-to", "yaml")
+	p.fill("#cc-input", "// settings\n{\n  \"a\": [1, 2,], /* two */\n  \"b\": true,\n}\n")
+	out := expect("// settings\n{\n  \"a\": [1, 2,], /* two */\n  \"b\": true,\n}\n", "auto", "yaml", true)
+	if out != "a:\n  - 1\n  - 2\nb: true\n" {
+		t.Errorf("the JSONC is read as %q", out)
+	}
+	if got := p.text("#cc-summary"); got != "Read as JSONC (detected) · written as YAML" {
+		t.Errorf("the summary reads %q", got)
+	}
+
+	// A file is read, its extension picks the format, and it is saved under its name.
+	p.set("#cc-to", "json")
+	tomlFile := "title = \"Example\"\n\n[owner]\nname = \"Tom\"\ndob = 1979-05-27T07:32:00-08:00\n"
+	p.choose("#cc-upload", tempFile(t, "app.toml", []byte(tomlFile)))
+	want := expect(tomlFile, "toml", "json", true)
+	if p.value("#cc-from") != "toml" || !strings.Contains(want, `"dob": "1979-05-27T07:32:00-08:00"`) {
+		t.Errorf("the file is read as %q:\n%s", p.value("#cc-from"), want)
+	}
+	name, saved = p.download(func() { p.click("#cc-download") })
+	if name != "app.json" || string(saved) != want {
+		t.Errorf("saved %q holding %q", name, saved)
+	}
+	p.choose("#cc-upload", tempFile(t, "photo.yaml", []byte("\xff\xfe not text")))
+	p.wait("the refusal", `() => document.querySelector('#cc-status .status-error').textContent !== ''`)
+	if message, kind := p.status("#cc-status"); kind != "error" || !strings.Contains(message, "not UTF-8") {
+		t.Errorf("uploading bytes that are not text: %q (%s)", message, kind)
+	}
+
+	// Clear empties the page.
+	p.click("#cc-clear")
+	p.wait("the empty page", `() => document.querySelector('#cc-output').value === '' && document.querySelector('#cc-input').value === ''`)
+	if text, _ := p.status("#cc-status"); text != "" || !disabled("#cc-download") || p.visible("#cc-summary") {
+		t.Errorf("Clear leaves %q on the page", text)
+	}
+	p.fill("#cc-input", "   \n")
+	p.wait("the size", `() => document.querySelector('#cc-input-size').textContent.startsWith('2 lines')`)
+	if p.value("#cc-output") != "" {
+		t.Error("white space converts to something")
+	}
 }
