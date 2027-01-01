@@ -6236,6 +6236,154 @@ details.license > summary:hover {
   border-top: 1px solid var(--lu-border);
 }
 
+/* --- Code formatter, binary decoder and glob tester ------------------------- */
+
+.cf-summary,
+.gt-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.5rem;
+  list-style: none;
+  margin: 0 0 1rem;
+  padding: 0.625rem 0.875rem;
+  background: var(--lu-bg-subtle);
+  border: 1px solid var(--lu-border);
+  border-radius: 3px;
+  font-size: 0.8125rem;
+}
+
+.cf-summary li,
+.gt-summary li {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.cf-stat-label,
+.gt-stat-label {
+  color: var(--lu-text-muted);
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.bd-tree {
+  min-height: 15rem;
+  max-height: 28rem;
+  overflow: auto;
+  padding: 0.75rem;
+  border: 1px solid var(--lu-border);
+  border-radius: 3px;
+  background: var(--lu-bg);
+}
+
+.bd-tree-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.bd-tree-item .bd-tree-list {
+  margin-top: 0.5rem;
+  padding-left: 1rem;
+  border-left: 2px solid var(--lu-border);
+}
+
+.bd-tree-item {
+  padding: 0.5rem 0.625rem;
+  background: var(--lu-bg-card);
+  border: 1px solid var(--lu-border);
+  border-radius: 3px;
+}
+
+.bd-field-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.8125rem;
+}
+
+.bd-field-num {
+  font-weight: 600;
+  color: var(--lu-text);
+}
+
+.bd-field-name {
+  font-weight: 600;
+  color: var(--lu-link);
+}
+
+.bd-wire-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.0625rem 0.4375rem;
+  border-radius: 2px;
+  background: var(--lu-bg-subtle);
+  color: var(--lu-text-secondary);
+  font-size: 0.6875rem;
+}
+
+.bd-field-meta {
+  color: var(--lu-text-muted);
+  font-size: 0.75rem;
+}
+
+.bd-field-values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem 0.75rem;
+  margin-top: 0.375rem;
+  font-size: 0.75rem;
+}
+
+.bd-kv {
+  color: var(--lu-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.bd-empty,
+.gt-empty {
+  margin: 0;
+  padding: 1rem 0.5rem;
+  color: var(--lu-text-muted);
+  font-size: 0.875rem;
+}
+
+.gt-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.125rem 0.5rem;
+  border-radius: 2px;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.gt-badge-matched,
+.gt-badge-reincluded {
+  background: var(--lu-ok-bg);
+  color: var(--lu-ok-text);
+}
+
+.gt-badge-ignored {
+  background: var(--lu-error-bg);
+  color: var(--lu-error-text);
+}
+
+.gt-badge-unmatched {
+  background: var(--lu-bg-subtle);
+  color: var(--lu-text-secondary);
+}
+
+.gt-explain {
+  color: var(--lu-text-secondary);
+  font-size: 0.8125rem;
+}
+
 @media (hover: none) {
   .search-box .kbd,
   .palette-trigger-kbd,

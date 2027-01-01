@@ -67,6 +67,12 @@ import (
 	"github.com/FumingPower3925/libreutils/pkg/tools/totptool"
 	"github.com/FumingPower3925/libreutils/pkg/tools/urltool"
 	"github.com/FumingPower3925/libreutils/pkg/tools/uuidulid"
+
+	"github.com/FumingPower3925/libreutils/pkg/tools/bindec"
+	"github.com/FumingPower3925/libreutils/pkg/tools/codefmt"
+	"github.com/FumingPower3925/libreutils/pkg/tools/globtool"
+	"github.com/FumingPower3925/libreutils/pkg/tools/htmljsx"
+	"github.com/FumingPower3925/libreutils/pkg/tools/sqlfmt"
 )
 
 // repoFile returns the path of a file of this repository.
@@ -6165,6 +6171,267 @@ func TestEnvCompare(t *testing.T) {
 	if calls := p.wasmCalls(); len(calls) != 0 {
 		t.Errorf("env-compare loaded WASM unexpectedly: %+v", calls)
 	}
+	var styled int
+	p.run(&styled, `() => document.querySelectorAll('[style]').length`)
+	if styled != 0 {
+		t.Errorf("%d elements carry a style attribute", styled)
+	}
+}
+
+func TestSQLFormatter(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/sql-formatter/")
+	p.run(nil, `() => {
+		window.__copied = [];
+		Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { window.__copied.push(text); } }, configurable: true });
+	}`)
+
+	// Load default CTE sample and verify Go parity.
+	p.click("#sf-load-sample")
+	p.wait("formatted sql", `() => document.querySelector('#sf-output').value.includes('WITH active_orders AS')`)
+	wantFmt, err := sqlfmt.Process(sqlfmt.Samples()[0].SQL, sqlfmt.Options{Dialect: "standard", Mode: "format", KeywordCase: "upper", Indent: "2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.value("#sf-output"); got != wantFmt.Output {
+		t.Errorf("formatted SQL mismatch:\ngot:\n%s\nwant:\n%s", got, wantFmt.Output)
+	}
+
+	// Switch to Minify + lowercase keywords.
+	p.set("#sf-mode", "minify")
+	p.set("#sf-case", "lower")
+	wantMin, err := sqlfmt.Process(sqlfmt.Samples()[0].SQL, sqlfmt.Options{Dialect: "standard", Mode: "minify", KeywordCase: "lower"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.wait("minified sql", `(want) => document.querySelector('#sf-output').value === want`, wantMin.Output)
+
+	// Copy output.
+	p.click(`[data-copy-target="sf-output"]`)
+	var copied []string
+	p.run(&copied, `() => window.__copied`)
+	if len(copied) == 0 || copied[len(copied)-1] != wantMin.Output {
+		t.Errorf("copied = %v, want %q", copied, wantMin.Output)
+	}
+
+	// PostgreSQL dollar-quoted sample preserves dollar quotes and casts.
+	p.set("#sf-mode", "format")
+	p.set("#sf-case", "upper")
+	p.set("#sf-sample-select", "pg-dollar")
+	p.click("#sf-load-sample")
+	p.wait("pg dollar quote", `() => document.querySelector('#sf-output').value.includes('$$contains')`)
+
+	// Failure path: unclosed quote produces clear error diagnostic.
+	p.fill("#sf-input", "SELECT 'unclosed string")
+	text, kind := p.waitStatus("#sf-status")
+	if kind != "error" || !strings.Contains(strings.ToLower(text), "unclosed single-quoted") {
+		t.Errorf("unclosed quote status = %q (%s)", text, kind)
+	}
+
+	// Failure path: unmatched parenthesis.
+	p.fill("#sf-input", "SELECT (1 + 2")
+	text, kind = p.waitStatus("#sf-status")
+	if kind != "error" || !strings.Contains(strings.ToLower(text), "unclosed parenthesis") {
+		t.Errorf("unclosed paren status = %q (%s)", text, kind)
+	}
+
+	var styled int
+	p.run(&styled, `() => document.querySelectorAll('[style]').length`)
+	if styled != 0 {
+		t.Errorf("%d elements carry a style attribute", styled)
+	}
+	if len(p.wasmCalls()) != 0 {
+		t.Errorf("sql-formatter should not load wasm, got %v", p.wasmCalls())
+	}
+}
+
+func TestCodeFormatter(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/code-formatter/")
+
+	// HTML sample beautify + minify preserves <pre>, calc(), regex and template literals.
+	p.click("#cf-sample")
+	p.wait("beautified html", `() => document.querySelector('#cf-output').value.includes('<pre>  line 1')`)
+	p.set("#cf-mode", "minify")
+	p.wait("minified html", `() => document.querySelector('#cf-output').value.includes('calc(100% - 2rem)')`)
+	if got := p.value("#cf-output"); strings.Contains(got, "<!-- hero -->") {
+		t.Errorf("HTML comment was not stripped: %s", got)
+	}
+	if !strings.Contains(p.text("#cf-saved"), "saved") {
+		t.Errorf("byte savings not shown: %q", p.text("#cf-saved"))
+	}
+
+	// CSS tab: calc() operators never mangled.
+	p.click("#cf-lang-css")
+	p.click("#cf-sample")
+	wantCSS, err := codefmt.Process(codefmt.Samples()[1].Code, codefmt.Options{Language: "css", Mode: "minify", Indent: "2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.wait("minified css", `(want) => document.querySelector('#cf-output').value === want`, wantCSS.Output)
+
+	// JS tab: beautify and error on unclosed regex.
+	p.click("#cf-lang-js")
+	p.set("#cf-mode", "beautify")
+	p.set("#cf-indent", "4")
+	p.click("#cf-sample")
+	p.wait("beautified js", `() => document.querySelector('#cf-output').value.includes('const pattern = /^[a-z0-9_/-]+$/i;')`)
+
+	p.fill("#cf-input", "const r = /unclosed")
+	text, kind := p.waitStatus("#cf-status")
+	if kind != "error" || !strings.Contains(strings.ToLower(text), "regular expression") {
+		t.Errorf("unclosed regex status = %q (%s)", text, kind)
+	}
+
+	// CSS error path: unclosed block.
+	p.click("#cf-lang-css")
+	p.fill("#cf-input", ".box { color: red;")
+	text, kind = p.waitStatus("#cf-status")
+	if kind != "error" || !strings.Contains(strings.ToLower(text), "unclosed '{'") {
+		t.Errorf("unclosed css block status = %q (%s)", text, kind)
+	}
+
+	var styled int
+	p.run(&styled, `() => document.querySelectorAll('[style]').length`)
+	if styled != 0 {
+		t.Errorf("%d elements carry a style attribute", styled)
+	}
+}
+
+func TestHTMLJSX(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/html-jsx/")
+
+	// Load HTML sample and verify HTML -> JSX conversion.
+	p.click("#hj-sample")
+	wantJSX, err := htmljsx.Convert(htmljsx.SampleHTML(), htmljsx.Options{Direction: htmljsx.DirHTMLToJSX})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.wait("jsx output", `(want) => document.querySelector('#hj-output').value === want`, wantJSX.Output)
+
+	// Wrap in React component.
+	p.click("#hj-wrap")
+	p.fill("#hj-component-name", "UserCard")
+	p.wait("component wrapper", `() => document.querySelector('#hj-output').value.includes('export default function UserCard()')`)
+
+	// Unwrap and swap back to JSX -> HTML.
+	p.click("#hj-wrap")
+	p.wait("unwrapped jsx", `(want) => document.querySelector('#hj-output').value === want`, wantJSX.Output)
+	p.click("#hj-swap")
+	p.wait("html roundtrip", `() => document.querySelector('#hj-output').value.includes('class="card"') && document.querySelector('#hj-output').value.includes('<!-- Profile card -->')`)
+
+	// Failure path: mismatched tags.
+	p.set("#hj-direction", htmljsx.DirHTMLToJSX)
+	p.fill("#hj-input", "<div><span>broken</div>")
+	text, kind := p.waitStatus("#hj-status")
+	if kind != "error" || !strings.Contains(strings.ToLower(text), "mismatched closing tag") {
+		t.Errorf("mismatched tag status = %q (%s)", text, kind)
+	}
+
+	var styled int
+	p.run(&styled, `() => document.querySelectorAll('[style]').length`)
+	if styled != 0 {
+		t.Errorf("%d elements carry a style attribute", styled)
+	}
+}
+
+func TestBinaryDecoder(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/binary-decoder/")
+
+	// Protobuf sample decode + field map + tree view.
+	p.click("#bd-proto-sample")
+	p.wait("proto json", `() => document.querySelector('#bd-proto-json').value.includes('"service": "libreutils"')`)
+	if tree := p.text("#bd-proto-tree"); !strings.Contains(tree, "sint64 (zigzag): -42") || !strings.Contains(tree, "double: 3.14") {
+		t.Errorf("proto tree missing expected decoded fields:\n%s", tree)
+	}
+
+	// Protobuf drop/upload binary file.
+	sampleBytes, err := bindec.DecodeInputBytes(bindec.SampleProtobufHex(), "hex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pbFile := tempFile(t, "sample.pb", sampleBytes)
+	p.choose("#bd-proto-drop", pbFile)
+	p.wait("uploaded proto", `() => document.querySelector('#bd-proto-json').value.includes('"libreutils"')`)
+
+	// Protobuf failure path: invalid wire byte with offset.
+	p.fill("#bd-proto-input", "08 80")
+	text, kind := p.waitStatus("#bd-proto-status")
+	if kind != "error" || !strings.Contains(strings.ToLower(text), "byte offset 2") {
+		t.Errorf("truncated varint status = %q (%s)", text, kind)
+	}
+
+	// Switch to MessagePack tab: decode sample.
+	p.click("#bd-tab-msgpack-tab")
+	p.click("#bd-mp-sample")
+	p.wait("msgpack json", `() => document.querySelector('#bd-mp-json-out').value.includes('"service": "libreutils"')`)
+
+	// MessagePack decode failure: 0xc1 never used.
+	p.fill("#bd-mp-input", "91 c1")
+	text, kind = p.waitStatus("#bd-mp-status")
+	if kind != "error" || !strings.Contains(strings.ToLower(text), "byte offset 1") {
+		t.Errorf("msgpack 0xc1 status = %q (%s)", text, kind)
+	}
+
+	// MessagePack Encode (JSON -> MessagePack) + download .msgpack.
+	p.set("#bd-mp-mode", "encode")
+	p.click("#bd-mp-sample")
+	wantEnc, err := bindec.EncodeJSONToMsgPack(bindec.SampleMsgPackJSON())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.wait("msgpack encoded hex", `(want) => document.querySelector('#bd-mp-hex-out').value === want`, wantEnc.Hex)
+	if got := p.value("#bd-mp-b64-out"); got != wantEnc.Base64 {
+		t.Errorf("msgpack base64 = %q, want %q", got, wantEnc.Base64)
+	}
+	name, downloaded := p.download(func() { p.click("#bd-mp-download") })
+	if name != "payload.msgpack" || !bytes.Equal(downloaded, wantEnc.Bytes) {
+		t.Errorf("downloaded %q (%d bytes), want payload.msgpack (%d bytes)", name, len(downloaded), len(wantEnc.Bytes))
+	}
+
+	var styled int
+	p.run(&styled, `() => document.querySelectorAll('[style]').length`)
+	if styled != 0 {
+		t.Errorf("%d elements carry a style attribute", styled)
+	}
+}
+
+func TestGlobTester(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/glob-tester/")
+
+	// Standard Glob preset: Node / Web repo.
+	p.click("#gt-preset-node-web")
+	p.wait("node preset results", `() => document.querySelector('#gt-stat-total').textContent === '7'`)
+	if p.text("#gt-stat-matched") != "4" || p.text("#gt-stat-ignored") != "1" {
+		t.Errorf("node preset stats: matched=%s ignored=%s", p.text("#gt-stat-matched"), p.text("#gt-stat-ignored"))
+	}
+
+	// .gitignore preset.
+	p.click("#gt-preset-gitignore")
+	p.wait("gitignore preset", `() => document.querySelector('#gt-mode').value === 'gitignore' && document.querySelector('#gt-stat-reincluded').textContent === '1'`)
+	resultsText := p.text("#gt-results")
+	if !strings.Contains(resultsText, "Ignored by rule #2 (dist/)") || !strings.Contains(resultsText, "Re-included by rule #4 (!important.log)") {
+		t.Errorf("gitignore explanation missing:\n%s", resultsText)
+	}
+
+	// Failure path: unclosed character class.
+	p.set("#gt-mode", globtool.ModeGlob)
+	p.fill("#gt-patterns", "src/[abc")
+	text, kind := p.waitStatus("#gt-status")
+	if kind != "error" || !strings.Contains(strings.ToLower(text), "unclosed character class") {
+		t.Errorf("unclosed bracket status = %q (%s)", text, kind)
+	}
+
+	// Failure path: unclosed brace.
+	p.fill("#gt-patterns", "src/{a,b")
+	text, kind = p.waitStatus("#gt-status")
+	if kind != "error" || !strings.Contains(strings.ToLower(text), "unclosed brace") {
+		t.Errorf("unclosed brace status = %q (%s)", text, kind)
+	}
+
 	var styled int
 	p.run(&styled, `() => document.querySelectorAll('[style]').length`)
 	if styled != 0 {

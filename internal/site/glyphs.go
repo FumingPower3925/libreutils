@@ -16,6 +16,8 @@ var toolGlyphs = map[string]glyphPath{
 	"archive-manager": {"M3.5 8.5h17V20h-17zM2.5 4.5h19v4h-19zM10 12.5h4"},
 	// A grid of four bit cells, holding ones and zeros.
 	"base-converter": {"M3.5 3.5h7v7h-7zM13.5 3.5h7v7h-7zM3.5 13.5h7v7h-7zM13.5 13.5h7v7h-7zM7 5.75v2.5M17 5.5c-.75 0-1.25.75-1.25 2s.5 2 1.25 2 1.25-.75 1.25-2-.5-2-1.25-2zM7 15.5c-.75 0-1.25.75-1.25 2s.5 2 1.25 2 1.25-.75 1.25-2-.5-2-1.25-2zM17 15.75v2.5"},
+	// A wire frame of binary packets: zero and one cells across two rows.
+	"binary-decoder": {"M3.5 4.5h17v15h-17zM12 4.5v15M3.5 12h17M6.5 7.25h2.5v2.25H6.5zM16 7v2.75M7.75 14.25V17M15 14.5h2.5v2.25H15z"},
 	// A ruler marked in bytes.
 	"byte-converter": {"M3 8.5h18v7H3zM6.5 8.5v3M10 8.5v4.5M13.5 8.5v3M17 8.5v4.5"},
 	// A certificate document with a wax seal and ribbon tails.
@@ -24,6 +26,8 @@ var toolGlyphs = map[string]glyphPath{
 	"checksum-generator": {"M10 3.5 8 20.5M16 3.5l-2 17M4.5 8.75h16M3.5 15.25h16"},
 	// A three by three grid of permission boxes: read, write and execute for three classes of users.
 	"chmod-calculator": {"M4 4h4.5v4.5H4zM9.75 4h4.5v4.5h-4.5zM15.5 4H20v4.5h-4.5zM4 9.75h4.5v4.5H4zM9.75 9.75h4.5v4.5h-4.5zM15.5 9.75H20v4.5h-4.5zM4 15.5h4.5V20H4zM9.75 15.5h4.5V20h-4.5zM15.5 15.5H20V20h-4.5z"},
+	// Indented code lines flanked by angle brackets.
+	"code-formatter": {"M6.5 7.5 3 12l3.5 4.5M17.5 7.5 21 12l-3.5 4.5M9.5 8.5h5M10.5 12h4.5M9.5 15.5h5"},
 	// A calendar page with marked days.
 	"cron-parser": {"M3.5 5.5h17v15h-17zM3.5 10h17M8 3.5v4M16 3.5v4M7.5 13.5h2M14.5 13.5h2M7.5 16.75h2"},
 	// A split comparison frame: minus on the left, plus on the right.
@@ -32,6 +36,10 @@ var toolGlyphs = map[string]glyphPath{
 	"encryption-decryption": {"M5 11h14v9.5H5zM8 11V7.5a4 4 0 0 1 8 0V11M12 14.5v2.5"},
 	// Side-by-side environment key-value columns.
 	"env-compare": {"M3.5 4.5h17v15h-17zM12 4.5v15M5.75 9h4M5.75 13h3M14.25 9h4M14.25 13h4M14.25 16.5h2.5"},
+	// A path slash beside a wildcard asterisk and file rows.
+	"glob-tester": {"M4 17.5 8.5 6.5M14.5 6v7M11.5 7.75l6 3.5M11.5 11.25l6-3.5M10 17.5h10"},
+	// HTML angle bracket paired with a JSX curly brace.
+	"html-jsx": {"M9.5 7 4.5 12l5 5M14.5 5.5c2 0 2.5 1 2.5 2.75v1.75c0 1 .65 2 2 2-1.35 0-2 1-2 2v1.75c0 1.75-.5 2.75-2.5 2.75"},
 	// A picture frame with a horizon and a sun.
 	"image-compressor": {"M3.5 5h17v14h-17zM3.5 15.5l5-5 5 5 2.5-2.5 4.5 4.5M15.5 7.75a1.25 1.25 0 1 0 0 2.5 1.25 1.25 0 0 0 0-2.5z"},
 	// Curly braces, as around an object.
@@ -50,6 +58,8 @@ var toolGlyphs = map[string]glyphPath{
 	"qr-code": {"M3.5 3.5h6v6h-6zM14.5 3.5h6v6h-6zM3.5 14.5h6v6h-6zM6.5 6.5h.01M17.5 6.5h.01M6.5 17.5h.01M14.5 14.5h2.5v2.5M18 18h2.5v2.5M14.5 20.5h1.5M20.5 14.5v1.5"},
 	// A regex literal: /.* / — two slashes around a dot and an asterisk.
 	"regex-tester": {"M6.5 4.5l-3.5 15M21 4.5l-3.5 15M8.5 15.25a1 1 0 1 0 0 2 1 1 0 1 0 0-2zM14 7v7M11 8.75l6 3.5M11 12.25l6-3.5"},
+	// A database cylinder with query bands.
+	"sql-formatter": {"M5 7c0-1.65 3.13-3 7-3s7 1.35 7 3-3.13 3-7 3-7-1.35-7-3zM5 7v10c0 1.65 3.13 3 7 3s7-1.35 7-3V7M5 12c0 1.65 3.13 3 7 3s7-1.35 7-3"},
 	// A key with a bow ring and notched bit.
 	"ssh-keygen": {"M7.5 8a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9zM7.5 11.25a1.25 1.25 0 1 0 0 2.5 1.25 1.25 0 0 0 0-2.5zM12 12.5h9M17.5 12.5V16M20.5 12.5V15"},
 	// A network tree: one block that branches into three subnets.
