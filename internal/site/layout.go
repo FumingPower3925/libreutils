@@ -177,10 +177,27 @@ func siteHeader(active string) g.Node {
 				link("/about/", "About", "about"),
 				link("/legal/", "Legal", "legal"),
 				paletteTrigger(),
-				// The label stays the same; aria-pressed says whether it is on.
-				h.Button(h.Type("button"), h.ID("theme-toggle"), h.Class("theme-toggle"), h.Aria("pressed", "false"), g.Text("Dark mode")),
+				themeToggle(),
 			),
 		),
+	)
+}
+
+const (
+	// sunGlyph is an eight-ray sun on a 24 unit grid, shown in the dark theme.
+	sunGlyph = "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"
+	// moonGlyph is a crescent moon on a 24 unit grid, shown in the light theme.
+	moonGlyph = "M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"
+)
+
+// themeToggle switches between the light and dark themes. Both icons are
+// rendered inline so CSS shows the right one before any script runs: a sun
+// while the page is dark, a moon while it is light.
+func themeToggle() g.Node {
+	return h.Button(h.Type("button"), h.ID("theme-toggle"), h.Class("theme-toggle"),
+		h.Aria("label", "Switch to dark theme"), h.Title("Switch to dark theme"),
+		ui.Glyph("theme-icon theme-icon-sun", sunGlyph),
+		ui.Glyph("theme-icon theme-icon-moon", moonGlyph),
 	)
 }
 

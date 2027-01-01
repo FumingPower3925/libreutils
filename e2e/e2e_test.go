@@ -497,71 +497,149 @@ func TestTheme(t *testing.T) {
 		p.cmd("Emulation.setEmulatedMedia", map[string]any{"features": []map[string]string{{"name": "prefers-color-scheme", "value": value}}})
 	}
 	type state struct {
-		Attribute  string `json:"attribute"`
-		Pressed    string `json:"pressed"`
-		Stored     string `json:"stored"`
-		Old        string `json:"old"`
-		Dark       bool   `json:"dark"`
-		Label      string `json:"label"`
-		Background string `json:"background"`
+		Attribute   string  `json:"attribute"`
+		AriaLabel   string  `json:"ariaLabel"`
+		Title       string  `json:"title"`
+		Stored      string  `json:"stored"`
+		Old         string  `json:"old"`
+		Dark        bool    `json:"dark"`
+		VisibleText string  `json:"visibleText"`
+		TextContent string  `json:"textContent"`
+		SunVisible  bool    `json:"sunVisible"`
+		MoonVisible bool    `json:"moonVisible"`
+		Width       float64 `json:"width"`
+		Height      float64 `json:"height"`
+		Background  string  `json:"background"`
 	}
 	look := func() state {
 		var s state
 		p.run(&s, `() => {
 			const background = getComputedStyle(document.documentElement).backgroundColor;
 			const [red, green, blue] = background.match(/\d+/g).map(Number);
+			const btn = document.getElementById('theme-toggle');
+			const sun = btn.querySelector('.theme-icon-sun');
+			const moon = btn.querySelector('.theme-icon-moon');
+			const rect = btn.getBoundingClientRect();
+			const shown = (el) => {
+				if (!el) return false;
+				const r = el.getBoundingClientRect();
+				return getComputedStyle(el).display !== 'none' && r.width > 0 && r.height > 0;
+			};
 			return {
 				attribute: document.documentElement.dataset.theme ?? '',
-				pressed: document.getElementById('theme-toggle').getAttribute('aria-pressed'),
+				ariaLabel: btn.getAttribute('aria-label') ?? '',
+				title: btn.getAttribute('title') ?? '',
 				stored: localStorage.getItem('libreutils-theme') ?? '',
 				old: localStorage.getItem('lu-theme') ?? '',
 				dark: red + green + blue < 3 * 128,
-				label: document.getElementById('theme-toggle').textContent.trim(),
+				visibleText: btn.innerText.trim(),
+				textContent: btn.textContent.trim(),
+				sunVisible: shown(sun),
+				moonVisible: shown(moon),
+				width: rect.width,
+				height: rect.height,
 				background,
 			};
 		}`)
 		return s
 	}
+	assertVisual := func(ctx string, s state, wantDark bool) {
+		t.Helper()
+		wantLabel := "Switch to dark theme"
+		if wantDark {
+			wantLabel = "Switch to light theme"
+		}
+		if s.Dark != wantDark || s.AriaLabel != wantLabel || s.Title != wantLabel ||
+			s.VisibleText != "" || s.TextContent != "" ||
+			s.SunVisible != wantDark || s.MoonVisible != !wantDark ||
+			s.Width < 36 || s.Height < 36 {
+			t.Errorf("%s: want dark=%v, got %+v", ctx, wantDark, s)
+		}
+	}
 
-	// Without a choice, the page follows the system.
+	// Without a choice, the page follows the system and shows the matching SVG.
 	scheme("light")
-	p.open(baseURL + "/about/")
-	if s := look(); s.Attribute != "" || s.Dark || s.Pressed != "false" || s.Stored != "" {
+	p.open(baseURL + "/")
+	if s := look(); s.Attribute != "" || s.Stored != "" {
 		t.Errorf("light system, no choice: %+v", s)
+	} else {
+		assertVisual("home light system, no choice", s, false)
 	}
 	scheme("dark")
-	p.wait("the page to follow the system", `() => document.getElementById('theme-toggle').getAttribute('aria-pressed') === 'true'`)
-	if s := look(); s.Attribute != "" || !s.Dark {
+	p.wait("the page to follow the system", `() => document.getElementById('theme-toggle').getAttribute('aria-label') === 'Switch to light theme'`)
+	if s := look(); s.Attribute != "" || s.Stored != "" {
 		t.Errorf("dark system, no choice: %+v", s)
+	} else {
+		assertVisual("home dark system, no choice", s, true)
 	}
 
-	// A choice wins over the system, is remembered, and the button keeps
-	// its name: only its pressed state changes.
-	label := look().Label
+	// Legacy 'auto' and 'system' values still follow OS preference cleanly.
+	for _, legacy := range []string{"auto", "system"} {
+		p.run(nil, `(v) => localStorage.setItem('libreutils-theme', v)`, legacy)
+		scheme("light")
+		p.open(baseURL + "/about/")
+		if s := look(); s.Attribute != "" || s.Stored != legacy {
+			t.Errorf("legacy %q on light system: %+v", legacy, s)
+		} else {
+			assertVisual("legacy "+legacy+" on light system", s, false)
+		}
+		scheme("dark")
+		p.wait("legacy "+legacy+" to follow dark system", `() => document.getElementById('theme-toggle').getAttribute('aria-label') === 'Switch to light theme'`)
+		assertVisual("legacy "+legacy+" on dark system", look(), true)
+	}
+
+	// A choice wins over the system, flips Sun <-> Moon, persists across reloads,
+	// and works on both the home page and a tool page.
+	p.run(nil, `() => localStorage.removeItem('libreutils-theme')`)
+	scheme("dark")
+	p.open(baseURL + "/")
+	assertVisual("home before click", look(), true)
 	p.click("#theme-toggle")
-	if s := look(); s.Attribute != "light" || s.Dark || s.Pressed != "false" || s.Stored != "light" || s.Label != label {
+	if s := look(); s.Attribute != "light" || s.Stored != "light" {
 		t.Errorf("after choosing light on a dark system: %+v", s)
+	} else {
+		assertVisual("home after choosing light", s, false)
+	}
+	p.open(baseURL + "/")
+	if s := look(); s.Attribute != "light" || s.Stored != "light" {
+		t.Errorf("home after reload in light: %+v", s)
+	} else {
+		assertVisual("home after reload in light", s, false)
 	}
 	p.click("#theme-toggle")
-	if s := look(); s.Attribute != "dark" || !s.Dark || s.Pressed != "true" || s.Stored != "dark" || s.Label != label {
+	if s := look(); s.Attribute != "dark" || s.Stored != "dark" {
 		t.Errorf("after choosing dark: %+v", s)
+	} else {
+		assertVisual("home after choosing dark", s, true)
 	}
 	scheme("light")
 	p.open(baseURL + "/tools/text-encoder/")
-	if s := look(); s.Attribute != "dark" || !s.Dark || s.Pressed != "true" {
-		t.Errorf("on another page, with a light system: %+v", s)
+	if s := look(); s.Attribute != "dark" || s.Stored != "dark" {
+		t.Errorf("on a tool page, with a light system: %+v", s)
+	} else {
+		assertVisual("tool page persisted dark", s, true)
+	}
+	p.click("#theme-toggle")
+	if s := look(); s.Attribute != "light" || s.Stored != "light" {
+		t.Errorf("tool page after toggling to light: %+v", s)
+	} else {
+		assertVisual("tool page toggled to light", s, false)
 	}
 
 	// The choice made in the first release is taken over, once.
 	p.run(nil, `() => { localStorage.removeItem('libreutils-theme'); localStorage.setItem('lu-theme', 'dark'); }`)
 	p.open(baseURL + "/")
-	if s := look(); s.Attribute != "dark" || !s.Dark || s.Stored != "dark" || s.Old != "" {
+	if s := look(); s.Attribute != "dark" || s.Stored != "dark" || s.Old != "" {
 		t.Errorf("with the choice of the first release: %+v", s)
+	} else {
+		assertVisual("migrated dark from first release", s, true)
 	}
 	p.run(nil, `() => { localStorage.setItem('libreutils-theme', 'light'); localStorage.setItem('lu-theme', 'dark'); }`)
 	p.open(baseURL + "/")
-	if s := look(); s.Attribute != "light" || s.Dark || s.Stored != "light" || s.Old != "" {
+	if s := look(); s.Attribute != "light" || s.Stored != "light" || s.Old != "" {
 		t.Errorf("a newer choice must win over the one of the first release: %+v", s)
+	} else {
+		assertVisual("newer light wins over first release", s, false)
 	}
 }
 

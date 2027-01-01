@@ -285,45 +285,69 @@ pre,
 .theme-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
-  height: 2rem;
-  padding: 0 0.75rem;
+  justify-content: center;
+  flex: none;
+  width: 2.25rem;
+  height: 2.25rem;
+  padding: 0;
   border: 1px solid var(--lu-border);
   border-radius: 3px;
   background: transparent;
   color: var(--lu-text-secondary);
-  font: inherit;
-  font-size: 0.8125rem;
-  font-weight: 500;
   cursor: pointer;
-  transition: border-color 120ms ease, color 120ms ease;
-}
-
-/* A disc, half ink and half paper; it turns over in the dark theme. */
-.theme-toggle::before {
-  content: '';
-  flex: none;
-  width: 0.875rem;
-  height: 0.875rem;
-  border: 1.5px solid currentColor;
-  border-radius: 50%;
-  background: linear-gradient(90deg, currentColor 50%, transparent 50%);
-}
-
-.theme-toggle[aria-pressed="true"]::before {
-  background: linear-gradient(270deg, currentColor 50%, transparent 50%);
+  transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
 }
 
 .theme-toggle:hover {
   border-color: var(--lu-border-strong);
+  background: var(--lu-bg-hover);
   color: var(--lu-text);
+}
+
+.theme-icon {
+  flex: none;
+  width: 1.1875rem;
+  height: 1.1875rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Light theme (default): show Moon to switch to dark. */
+.theme-icon-sun {
+  display: none;
+}
+
+.theme-icon-moon {
+  display: block;
+}
+
+/* Dark theme: show Sun to switch to light. */
+:root[data-theme="dark"] .theme-icon-sun {
+  display: block;
+}
+
+:root[data-theme="dark"] .theme-icon-moon {
+  display: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .theme-icon-sun {
+    display: block;
+  }
+
+  :root:not([data-theme="light"]) .theme-icon-moon {
+    display: none;
+  }
 }
 
 .palette-trigger {
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
-  height: 2rem;
+  height: 2.25rem;
   padding: 0 0.5rem 0 0.75rem;
   border: 1px solid var(--lu-border);
   border-radius: 3px;
@@ -3584,7 +3608,7 @@ details.license > summary:hover {
 
   /* The search button keeps its name and shows only its magnifier. */
   .palette-trigger {
-    width: 2rem;
+    width: 2.25rem;
     padding: 0;
     justify-content: center;
     font-size: 0;
@@ -3597,15 +3621,6 @@ details.license > summary:hover {
   .palette-item-category,
   .palette-foot {
     display: none;
-  }
-
-  /* The theme switch keeps its name for assistive technology and shows
-     only its disc. */
-  .theme-toggle {
-    width: 2rem;
-    padding: 0;
-    justify-content: center;
-    font-size: 0;
   }
 
   .intro {
