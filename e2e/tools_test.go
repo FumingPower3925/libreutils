@@ -73,6 +73,9 @@ import (
 	"github.com/FumingPower3925/libreutils/pkg/tools/globtool"
 	"github.com/FumingPower3925/libreutils/pkg/tools/htmljsx"
 	"github.com/FumingPower3925/libreutils/pkg/tools/sqlfmt"
+
+	"encoding/binary"
+	"github.com/FumingPower3925/libreutils/pkg/tools/colortool"
 )
 
 // repoFile returns the path of a file of this repository.
@@ -6436,5 +6439,401 @@ func TestGlobTester(t *testing.T) {
 	p.run(&styled, `() => document.querySelectorAll('[style]').length`)
 	if styled != 0 {
 		t.Errorf("%d elements carry a style attribute", styled)
+	}
+}
+
+func makeTriColorPNG(t *testing.T, w, h int) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := range h {
+		for x := range w {
+			switch {
+			case x < w/3:
+				img.SetRGBA(x, y, color.RGBA{220, 40, 30, 255})
+			case x < 2*w/3:
+				img.SetRGBA(x, y, color.RGBA{30, 120, 220, 255})
+			default:
+				img.SetRGBA(x, y, color.RGBA{40, 180, 90, 255})
+			}
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestColorStudio(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/color-studio/")
+
+	// Convert tab: verify bidirectional conversion matches pure-Go colortool.
+	wantColor, err := colortool.Parse("#1d5fa7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantFmt := colortool.FormatAll(wantColor)
+	p.fill("#clr-input", "#1d5fa7")
+	p.wait("converted formats", `() => document.querySelector('#clr-fmt-hex').value === '#1d5fa7'`)
+	if got := p.value("#clr-fmt-rgb"); got != wantFmt.RGB {
+		t.Errorf("RGB = %q, want %q", got, wantFmt.RGB)
+	}
+	if got := p.value("#clr-fmt-oklch"); got != wantFmt.OKLCH {
+		t.Errorf("OKLCH = %q, want %q", got, wantFmt.OKLCH)
+	}
+	if got := p.value("#clr-fmt-cmyk"); got != wantFmt.CMYK {
+		t.Errorf("CMYK = %q, want %q", got, wantFmt.CMYK)
+	}
+
+	// Clicking a ramp swatch selects it.
+	var rampCount int
+	p.run(&rampCount, `() => document.querySelectorAll('#clr-ramp .clr-swatch-btn').length`)
+	if rampCount != 9 {
+		t.Errorf("expected 9 ramp swatches, got %d", rampCount)
+	}
+	p.click("#clr-ramp .clr-swatch-btn")
+
+	// Malformed color reports clear error.
+	p.fill("#clr-input", "#zzzzzz")
+	if msg, kind := p.status("#clr-convert-status"); kind != "error" || msg == "" {
+		t.Errorf("invalid color status = %q (%s), want error", msg, kind)
+	}
+
+	// WCAG Contrast tab.
+	p.click("#clr-tab-contrast-tab")
+	p.fill("#clr-fg", "#000000")
+	p.fill("#clr-bg", "#ffffff")
+	if got := p.text("#clr-ratio"); got != "21.00:1" {
+		t.Errorf("black/white ratio = %q, want 21.00:1", got)
+	}
+	if got := p.text("#clr-aa-normal"); got != "Pass" {
+		t.Errorf("AA normal = %q, want Pass", got)
+	}
+
+	// Low-contrast pair triggers accessible suggestion.
+	p.fill("#clr-fg", "#aaaaaa")
+	if got := p.text("#clr-aa-normal"); got != "Fail" {
+		t.Errorf("low-contrast AA normal = %q, want Fail", got)
+	}
+	if !p.visible("#clr-apply-suggest") {
+		t.Fatal("expected accessible suggestion button to be visible")
+	}
+	p.click("#clr-apply-suggest")
+	if got := p.text("#clr-aa-normal"); got != "Pass" {
+		t.Errorf("after applying suggestion, AA normal = %q, want Pass", got)
+	}
+	beforeFG := p.value("#clr-fg")
+	beforeBG := p.value("#clr-bg")
+	p.click("#clr-swap")
+	if p.value("#clr-fg") != beforeBG || p.value("#clr-bg") != beforeFG {
+		t.Errorf("swap failed: fg=%q bg=%q", p.value("#clr-fg"), p.value("#clr-bg"))
+	}
+	p.fill("#clr-fg", "not-a-color")
+	if msg, kind := p.status("#clr-contrast-status"); kind != "error" || msg == "" {
+		t.Errorf("invalid contrast color status = %q (%s), want error", msg, kind)
+	}
+
+	// Image Palette tab: happy path + non-image failure path.
+	p.click("#clr-tab-palette-tab")
+	imgPath := tempFile(t, "tri.png", makeTriColorPNG(t, 90, 60))
+	p.choose("#clr-dropzone", imgPath)
+	p.wait("palette extraction", `() => document.querySelectorAll('#clr-palette-grid .clr-pal-card').length >= 3`)
+	if css := p.value("#clr-palette-css"); !strings.Contains(css, "--palette-1:") {
+		t.Errorf("missing CSS variables: %q", css)
+	}
+	badPath := tempFile(t, "notes.txt", []byte("plain text, not an image"))
+	p.choose("#clr-dropzone", badPath)
+	if msg, kind := p.waitStatus("#clr-palette-status"); kind != "error" || msg == "" {
+		t.Errorf("non-image upload status = %q (%s), want error", msg, kind)
+	}
+
+	var styled int
+	p.run(&styled, `() => document.querySelectorAll('[style]').length`)
+	if styled != 0 {
+		t.Errorf("color-studio has %d elements with inline style attribute", styled)
+	}
+}
+
+func TestSVGOptimizer(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/svg-optimizer/")
+
+	// Load sample SVG and verify optimization + safe blob preview.
+	p.click("#svg-sample")
+	p.wait("optimized output", `() => document.querySelector('#svg-output').value.startsWith('<svg')`)
+	out := p.value("#svg-output")
+	for _, stripped := range []string{"<?xml", "<!--", "inkscape", "<metadata", "<defs"} {
+		if strings.Contains(out, stripped) {
+			t.Errorf("optimized SVG still contains %q", stripped)
+		}
+	}
+	if !p.visible("#svg-stats") || !strings.Contains(p.text("#svg-saved"), "Saved:") {
+		t.Errorf("expected byte savings readout, got %q", p.text("#svg-saved"))
+	}
+	var previewInfo struct {
+		Src       string `json:"src"`
+		InlineSVG int    `json:"inlineSvg"`
+		Colors    int    `json:"colors"`
+	}
+	p.run(&previewInfo, `() => ({
+		src: document.querySelector('#svg-preview-img').getAttribute('src') || '',
+		inlineSvg: document.querySelectorAll('#svg-preview-frame svg').length,
+		colors: document.querySelectorAll('#svg-colors-list .svg-color-row').length,
+	})`)
+	if !strings.HasPrefix(previewInfo.Src, "blob:") || previewInfo.InlineSVG != 0 {
+		t.Errorf("SVG preview must use blob: img with zero inline SVG: %+v", previewInfo)
+	}
+	if previewInfo.Colors < 2 {
+		t.Errorf("expected extracted colors, got %d", previewInfo.Colors)
+	}
+
+	// Remove width/height keeping viewBox.
+	p.click("#svg-opt-dims")
+	outNoDims := p.value("#svg-output")
+	if strings.Contains(outNoDims, `width="128"`) || !strings.Contains(outNoDims, `viewBox="0 0 128 128"`) {
+		t.Errorf("remove dimensions failed: %s", outNoDims)
+	}
+
+	// Switch to currentColor.
+	p.click("#svg-current-color")
+	if !strings.Contains(p.value("#svg-output"), `currentColor`) {
+		t.Errorf("expected currentColor in output: %s", p.value("#svg-output"))
+	}
+	p.click("#svg-recolor-reset")
+
+	// Download optimized .svg.
+	name, data := p.download(func() { p.click("#svg-download") })
+	if !strings.HasSuffix(name, ".svg") || !bytes.HasPrefix(data, []byte("<svg")) {
+		t.Errorf("downloaded %q (%d bytes), want valid .svg", name, len(data))
+	}
+
+	// Failure path: invalid XML / non-SVG.
+	p.fill("#svg-input", "<div>not an svg</div>")
+	if msg, kind := p.status("#svg-status"); kind != "error" || msg == "" {
+		t.Errorf("non-SVG input status = %q (%s), want error", msg, kind)
+	}
+	if p.value("#svg-output") != "" {
+		t.Error("expected empty output on invalid SVG")
+	}
+
+	var styled int
+	p.run(&styled, `() => document.querySelectorAll('[style]').length`)
+	if styled != 0 {
+		t.Errorf("svg-optimizer has %d elements with inline style attribute", styled)
+	}
+}
+
+func TestFaviconGenerator(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/favicon-generator/")
+
+	// Default monogram generates all 7 files.
+	p.wait("generated files", `() => document.querySelectorAll('#fav-files-body tr').length === 7`)
+	if tags := p.value("#fav-html-tags"); !strings.Contains(tags, `rel="apple-touch-icon"`) || !strings.Contains(tags, `favicon.ico`) {
+		t.Errorf("unexpected HTML tags: %q", tags)
+	}
+
+	// Edit monogram and shape, then download ZIP bundle and inspect contents.
+	p.fill("#fav-text", "AB")
+	p.set("#fav-shape", "circle")
+	p.fill("#fav-app-name", "Design Studio")
+	p.wait("rebuilt bundle", `() => !document.querySelector('#fav-download-zip').disabled && document.querySelector('#fav-status').textContent.includes('7 favicon files')`)
+
+	zipName, zipBytes := p.download(func() { p.click("#fav-download-zip") })
+	if zipName != "favicon-bundle.zip" {
+		t.Errorf("download name = %q, want favicon-bundle.zip", zipName)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
+	if err != nil {
+		t.Fatalf("downloaded ZIP invalid: %v", err)
+	}
+	gotFiles := map[string][]byte{}
+	for _, f := range zr.File {
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := io.ReadAll(rc)
+		rc.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		gotFiles[f.Name] = b
+	}
+	for _, wantName := range []string{
+		"favicon.ico", "favicon-16x16.png", "favicon-32x32.png",
+		"apple-touch-icon.png", "android-chrome-192x192.png", "android-chrome-512x512.png", "site.webmanifest",
+	} {
+		if len(gotFiles[wantName]) == 0 {
+			t.Errorf("ZIP missing %s", wantName)
+		}
+	}
+	// Verify multi-size ICO has 3 PNG frames (16, 32, 48).
+	ico := gotFiles["favicon.ico"]
+	if len(ico) < 6+3*16 || binary.LittleEndian.Uint16(ico[4:6]) != 3 {
+		t.Fatalf("favicon.ico does not have 3 frames (len=%d)", len(ico))
+	}
+	for i, side := range []int{16, 32, 48} {
+		off := 6 + i*16
+		size := binary.LittleEndian.Uint32(ico[off+8 : off+12])
+		imgOff := binary.LittleEndian.Uint32(ico[off+12 : off+16])
+		cfg, err := png.DecodeConfig(bytes.NewReader(ico[imgOff : imgOff+size]))
+		if err != nil || cfg.Width != side || cfg.Height != side {
+			t.Errorf("ICO frame %d = %+v (err=%v), want %dx%d PNG", i, cfg, err, side, side)
+		}
+	}
+	// Verify PNG sizes and manifest JSON.
+	for name, side := range map[string]int{"apple-touch-icon.png": 180, "android-chrome-512x512.png": 512} {
+		cfg, err := png.DecodeConfig(bytes.NewReader(gotFiles[name]))
+		if err != nil || cfg.Width != side || cfg.Height != side {
+			t.Errorf("%s = %+v (err=%v), want %dx%d", name, cfg, err, side, side)
+		}
+	}
+	var manifest map[string]any
+	if err := json.Unmarshal(gotFiles["site.webmanifest"], &manifest); err != nil || manifest["name"] != "Design Studio" {
+		t.Errorf("unexpected site.webmanifest: %s (%v)", gotFiles["site.webmanifest"], err)
+	}
+
+	// Failure path: empty monogram shows error.
+	p.fill("#fav-text", "")
+	if msg, kind := p.status("#fav-status"); kind != "error" || msg == "" {
+		t.Errorf("empty monogram status = %q (%s), want error", msg, kind)
+	}
+
+	// Upload tab: valid PNG + invalid file failure path.
+	p.click("#fav-tab-upload-tab")
+	imgPath := tempFile(t, "logo.png", makeTriColorPNG(t, 128, 128))
+	p.choose("#fav-dropzone", imgPath)
+	p.wait("uploaded favicon bundle", `() => document.querySelectorAll('#fav-files-body tr').length === 7`)
+
+	badImg := tempFile(t, "broken.txt", []byte("not an image"))
+	p.choose("#fav-dropzone", badImg)
+	if msg, kind := p.waitStatus("#fav-status"); kind != "error" || msg == "" {
+		t.Errorf("invalid upload status = %q (%s), want error", msg, kind)
+	}
+
+	var styled int
+	p.run(&styled, `() => document.querySelectorAll('[style]').length`)
+	if styled != 0 {
+		t.Errorf("favicon-generator has %d elements with inline style attribute", styled)
+	}
+}
+
+func TestOGPreview(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/og-preview/")
+
+	// Default sample renders cards and generated HTML with zero warnings.
+	if got := p.text("#og-gen-host"); got != "LIBREUTILS.ORG" {
+		t.Errorf("generic host = %q, want LIBREUTILS.ORG", got)
+	}
+	if !p.visible("#og-warnings-ok") {
+		t.Error("expected all-checks-passed notice for default sample")
+	}
+	if html := p.value("#og-generated"); !strings.Contains(html, `property="og:title"`) || !strings.Contains(html, `name="twitter:card"`) {
+		t.Errorf("unexpected generated HTML: %q", html)
+	}
+
+	// Exceeding title budget and entering relative URL shows warnings.
+	p.fill("#og-title", strings.Repeat("Long title ", 7))
+	p.fill("#og-url", "/relative-only")
+	var budgetState string
+	p.run(&budgetState, `() => document.querySelector('#og-title-budget').dataset.state`)
+	if budgetState != "over" {
+		t.Errorf("title budget state = %q, want over", budgetState)
+	}
+	var warnCount int
+	p.run(&warnCount, `() => document.querySelectorAll('#og-warnings .og-warn-item').length`)
+	if warnCount < 2 {
+		t.Errorf("expected at least 2 warnings, got %d", warnCount)
+	}
+
+	// Drop local preview image (zero external fetches).
+	coverPath := tempFile(t, "cover.png", makeTriColorPNG(t, 120, 63))
+	p.choose("#og-img-dropzone", coverPath)
+	var imgSrc string
+	p.run(&imgSrc, `() => document.querySelector('#og-img-generic').getAttribute('src') || ''`)
+	if !strings.HasPrefix(imgSrc, "blob:") {
+		t.Errorf("expected blob: local preview image, got %q", imgSrc)
+	}
+
+	// Paste HTML <head> tab: happy path + failure path.
+	p.click("#og-tab-import-tab")
+	p.fill("#og-html-input", `<meta property="og:title" content="Parsed &amp; Verified"><meta property="og:description" content="Imported cleanly"><meta property="og:url" content="https://parsed.example/post"><meta property="og:image" content="https://parsed.example/og.png"><meta name="twitter:card" content="summary">`)
+	p.click("#og-parse-btn")
+	if got := p.text("#og-gen-title"); got != "Parsed & Verified" {
+		t.Errorf("parsed title = %q, want Parsed & Verified", got)
+	}
+	p.fill("#og-html-input", "<div>no meta tags here</div>")
+	p.click("#og-parse-btn")
+	if msg, kind := p.status("#og-parse-status"); kind != "error" || msg == "" {
+		t.Errorf("invalid HTML parse status = %q (%s), want error", msg, kind)
+	}
+
+	var styled int
+	p.run(&styled, `() => document.querySelectorAll('[style]').length`)
+	if styled != 0 {
+		t.Errorf("og-preview has %d elements with inline style attribute", styled)
+	}
+}
+
+func TestCSSEffects(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/css-effects/")
+
+	// Box Shadow tab: presets, add layer, backdrop toggle, and invalid hex error.
+	if css := p.value("#fx-shadow-css"); !strings.Contains(css, "box-shadow:") {
+		t.Errorf("unexpected initial shadow CSS: %q", css)
+	}
+	p.click("#fx-shadow-add")
+	var layerCount int
+	p.run(&layerCount, `() => document.querySelectorAll('#fx-shadow-layers .fx-item-card').length`)
+	if layerCount != 3 {
+		t.Errorf("expected 3 shadow layers after Add, got %d", layerCount)
+	}
+	p.click("#fx-shadow-preset-brutal")
+	if css := p.value("#fx-shadow-css"); css != "box-shadow: 8px 8px 0 0 #141517;" {
+		t.Errorf("brutal preset CSS = %q", css)
+	}
+	p.click("#fx-shadow-preset-inset")
+	if css := p.value("#fx-shadow-css"); !strings.Contains(css, "inset ") {
+		t.Errorf("inset preset missing inset keyword: %q", css)
+	}
+	p.click("#fx-shadow-surface")
+	p.fill("#fx-shadow-layers .fx-hex-input", "#zzzzzz")
+	if msg, kind := p.status("#fx-shadow-status"); kind != "error" || msg == "" {
+		t.Errorf("invalid shadow hex status = %q (%s), want error", msg, kind)
+	}
+
+	// CSS Gradient tab: linear, radial, conic, add stop, reverse, invalid position.
+	p.click("#fx-tab-gradient-tab")
+	if css := p.value("#fx-grad-css"); !strings.Contains(css, "background-color:") || !strings.Contains(css, "linear-gradient(") {
+		t.Errorf("unexpected initial gradient CSS: %q", css)
+	}
+	p.set("#fx-grad-kind", "radial")
+	if css := p.value("#fx-grad-css"); !strings.Contains(css, "radial-gradient(circle,") {
+		t.Errorf("radial gradient CSS = %q", css)
+	}
+	p.set("#fx-grad-kind", "conic")
+	if css := p.value("#fx-grad-css"); !strings.Contains(css, "conic-gradient(from ") {
+		t.Errorf("conic gradient CSS = %q", css)
+	}
+	p.click("#fx-grad-add")
+	var stopCount int
+	p.run(&stopCount, `() => document.querySelectorAll('#fx-grad-stops .fx-stop-row').length`)
+	if stopCount != 4 {
+		t.Errorf("expected 4 stops after Add, got %d", stopCount)
+	}
+	p.click("#fx-grad-reverse")
+	p.fill("#fx-grad-stops .fx-num-input", "150")
+	if msg, kind := p.status("#fx-grad-status"); kind != "error" || msg == "" {
+		t.Errorf("invalid stop position status = %q (%s), want error", msg, kind)
+	}
+
+	var styled int
+	p.run(&styled, `() => document.querySelectorAll('[style]').length`)
+	if styled != 0 {
+		t.Errorf("css-effects has %d elements with inline style attribute", styled)
 	}
 }

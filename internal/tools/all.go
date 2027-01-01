@@ -16,16 +16,20 @@ import (
 	checksumgenerator "github.com/FumingPower3925/libreutils/internal/tools/checksum-generator"
 	chmodcalculator "github.com/FumingPower3925/libreutils/internal/tools/chmod-calculator"
 	codeformatter "github.com/FumingPower3925/libreutils/internal/tools/code-formatter"
+	colorstudio "github.com/FumingPower3925/libreutils/internal/tools/color-studio"
 	cronparser "github.com/FumingPower3925/libreutils/internal/tools/cron-parser"
+	csseffects "github.com/FumingPower3925/libreutils/internal/tools/css-effects"
 	diffchecker "github.com/FumingPower3925/libreutils/internal/tools/diff-checker"
 	encryptiondecryption "github.com/FumingPower3925/libreutils/internal/tools/encryption-decryption"
 	envcompare "github.com/FumingPower3925/libreutils/internal/tools/env-compare"
+	favicongenerator "github.com/FumingPower3925/libreutils/internal/tools/favicon-generator"
 	globtester "github.com/FumingPower3925/libreutils/internal/tools/glob-tester"
 	htmljsxtool "github.com/FumingPower3925/libreutils/internal/tools/html-jsx"
 	imagecompressor "github.com/FumingPower3925/libreutils/internal/tools/image-compressor"
 	jsonformatter "github.com/FumingPower3925/libreutils/internal/tools/json-formatter"
 	jwtinspector "github.com/FumingPower3925/libreutils/internal/tools/jwt-inspector"
 	metadatascrubber "github.com/FumingPower3925/libreutils/internal/tools/metadata-scrubber"
+	ogpreview "github.com/FumingPower3925/libreutils/internal/tools/og-preview"
 	passwordgenerator "github.com/FumingPower3925/libreutils/internal/tools/password-generator"
 	passwordhasher "github.com/FumingPower3925/libreutils/internal/tools/password-hasher"
 	pdftools "github.com/FumingPower3925/libreutils/internal/tools/pdf-tools"
@@ -34,6 +38,7 @@ import (
 	sqlformatter "github.com/FumingPower3925/libreutils/internal/tools/sql-formatter"
 	sshkeygen "github.com/FumingPower3925/libreutils/internal/tools/ssh-keygen"
 	subnetcalculator "github.com/FumingPower3925/libreutils/internal/tools/subnet-calculator"
+	svgoptimizer "github.com/FumingPower3925/libreutils/internal/tools/svg-optimizer"
 	textencoder "github.com/FumingPower3925/libreutils/internal/tools/text-encoder"
 	timestampconverter "github.com/FumingPower3925/libreutils/internal/tools/timestamp-converter"
 	totpauthenticator "github.com/FumingPower3925/libreutils/internal/tools/totp-authenticator"
@@ -51,16 +56,20 @@ var All = []registry.Tool{
 	checksumgenerator.Tool,
 	chmodcalculator.Tool,
 	codeformatter.Tool,
+	colorstudio.Tool,
 	cronparser.Tool,
+	csseffects.Tool,
 	diffchecker.Tool,
 	encryptiondecryption.Tool,
 	envcompare.Tool,
+	favicongenerator.Tool,
 	globtester.Tool,
 	htmljsxtool.Tool,
 	imagecompressor.Tool,
 	jsonformatter.Tool,
 	jwtinspector.Tool,
 	metadatascrubber.Tool,
+	ogpreview.Tool,
 	passwordgenerator.Tool,
 	passwordhasher.Tool,
 	pdftools.Tool,
@@ -69,6 +78,7 @@ var All = []registry.Tool{
 	sqlformatter.Tool,
 	sshkeygen.Tool,
 	subnetcalculator.Tool,
+	svgoptimizer.Tool,
 	textencoder.Tool,
 	timestampconverter.Tool,
 	totpauthenticator.Tool,

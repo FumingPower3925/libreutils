@@ -28,14 +28,20 @@ var toolGlyphs = map[string]glyphPath{
 	"chmod-calculator": {"M4 4h4.5v4.5H4zM9.75 4h4.5v4.5h-4.5zM15.5 4H20v4.5h-4.5zM4 9.75h4.5v4.5H4zM9.75 9.75h4.5v4.5h-4.5zM15.5 9.75H20v4.5h-4.5zM4 15.5h4.5V20H4zM9.75 15.5h4.5V20h-4.5zM15.5 15.5H20V20h-4.5z"},
 	// Indented code lines flanked by angle brackets.
 	"code-formatter": {"M6.5 7.5 3 12l3.5 4.5M17.5 7.5 21 12l-3.5 4.5M9.5 8.5h5M10.5 12h4.5M9.5 15.5h5"},
+	// A palette wheel with three pigment wells.
+	"color-studio": {"M12 3.5a8.5 8.5 0 1 0 8.5 8.5c0-1.6-1.2-2.5-2.5-2.5h-2a2 2 0 0 1-2-2V6c0-1.3-.9-2.5-2-2.5zM8.5 11a1 1 0 1 0 0 2 1 1 0 1 0 0-2zM11.5 7.5a1 1 0 1 0 0 2 1 1 0 1 0 0-2zM9.5 15a1 1 0 1 0 0 2 1 1 0 1 0 0-2z"},
 	// A calendar page with marked days.
 	"cron-parser": {"M3.5 5.5h17v15h-17zM3.5 10h17M8 3.5v4M16 3.5v4M7.5 13.5h2M14.5 13.5h2M7.5 16.75h2"},
+	// Layered offset cards for box shadows and gradients.
+	"css-effects": {"M4 4h11v11H4zM9 15v5h11V9h-5M6.5 7.5l6 6M10 6.5l3.5 3.5"},
 	// A split comparison frame: minus on the left, plus on the right.
 	"diff-checker": {"M3.5 4.5h17v15h-17zM12 4.5v15M5.75 12h4M14.25 12h4M16.25 10v4"},
 	// A padlock.
 	"encryption-decryption": {"M5 11h14v9.5H5zM8 11V7.5a4 4 0 0 1 8 0V11M12 14.5v2.5"},
 	// Side-by-side environment key-value columns.
 	"env-compare": {"M3.5 4.5h17v15h-17zM12 4.5v15M5.75 9h4M5.75 13h3M14.25 9h4M14.25 13h4M14.25 16.5h2.5"},
+	// A browser tab frame with a square favicon mark.
+	"favicon-generator": {"M3 5.5h18v13H3zM3 10h18M6.5 7.25h1.5v1.5H6.5zM10.5 8h4M8 14h8"},
 	// A path slash beside a wildcard asterisk and file rows.
 	"glob-tester": {"M4 17.5 8.5 6.5M14.5 6v7M11.5 7.75l6 3.5M11.5 11.25l6-3.5M10 17.5h10"},
 	// HTML angle bracket paired with a JSX curly brace.
@@ -48,6 +54,8 @@ var toolGlyphs = map[string]glyphPath{
 	"jwt-inspector": {"M3.5 6.5h17v11h-17zM9.25 6.5v11M14.75 6.5v11M5.25 12h2.25M10.875 12h2.25M16.5 12h2.25"},
 	// An eye, struck through.
 	"metadata-scrubber": {"M2.5 12S6 6.5 12 6.5s9.5 5.5 9.5 5.5-3.5 5.5-9.5 5.5S2.5 12 2.5 12zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM4.5 19.5l15-15"},
+	// A social share card with cover frame and headline lines.
+	"og-preview": {"M3.5 4.5h17v15h-17zM3.5 12h17M6.5 15h6M6.5 17.5h10M7.5 7.25a1 1 0 1 0 0 2 1 1 0 1 0 0-2zM11 10.5l2.5-2.5 3.5 3.5"},
 	// A masked field: three asterisks on a line.
 	"password-generator": {"M5 7.5v6M2.4 9l5.2 3M2.4 12l5.2-3M12 7.5v6M9.4 9l5.2 3M9.4 12l5.2-3M19 7.5v6M16.4 9l5.2 3M16.4 12l5.2-3M3 18h18"},
 	// A padlock sealed with a hash sign.
@@ -64,6 +72,8 @@ var toolGlyphs = map[string]glyphPath{
 	"ssh-keygen": {"M7.5 8a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9zM7.5 11.25a1.25 1.25 0 1 0 0 2.5 1.25 1.25 0 0 0 0-2.5zM12 12.5h9M17.5 12.5V16M20.5 12.5V15"},
 	// A network tree: one block that branches into three subnets.
 	"subnet-calculator": {"M9.5 3.5h5v5h-5zM12 8.5v4M5.5 12.5h13M5.5 12.5v3M18.5 12.5v3M12 12.5v3M3 15.5h5v5H3zM9.5 15.5h5v5h-5zM16 15.5h5v5h-5z"},
+	// A vector Bezier curve with control handles and anchor nodes.
+	"svg-optimizer": {"M4 18C6 7 18 7 20 18M4 7h16M3 6h2v2H3zM19 6h2v2h-2zM11 7h2v2h-2zM3 17h2v2H3zM19 17h2v2h-2z"},
 	// Angle brackets around a slash.
 	"text-encoder": {"M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 4.5l-3 15"},
 	// A clock dial with ticks at the quarter hours and its hands.
