@@ -40,6 +40,7 @@ import (
 	loremtool "github.com/FumingPower3925/libreutils/internal/tools/lorem-ipsum"
 	mdtabletool "github.com/FumingPower3925/libreutils/internal/tools/markdown-table"
 	metadatascrubber "github.com/FumingPower3925/libreutils/internal/tools/metadata-scrubber"
+	mockdata "github.com/FumingPower3925/libreutils/internal/tools/mock-data"
 	ogpreview "github.com/FumingPower3925/libreutils/internal/tools/og-preview"
 	passwordgenerator "github.com/FumingPower3925/libreutils/internal/tools/password-generator"
 	passwordhasher "github.com/FumingPower3925/libreutils/internal/tools/password-hasher"
@@ -93,6 +94,7 @@ var All = []registry.Tool{
 	loremtool.Tool,
 	mdtabletool.Tool,
 	metadatascrubber.Tool,
+	mockdata.Tool,
 	ogpreview.Tool,
 	passwordgenerator.Tool,
 	passwordhasher.Tool,

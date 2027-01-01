@@ -76,6 +76,8 @@ var toolGlyphs = map[string]glyphPath{
 	"markdown-table": {"M3.5 5h17v14h-17zM3.5 9.5h17M3.5 14.25h17M9.25 5v14M14.75 5v14"},
 	// An eye, struck through.
 	"metadata-scrubber": {"M2.5 12S6 6.5 12 6.5s9.5 5.5 9.5 5.5-3.5 5.5-9.5 5.5S2.5 12 2.5 12zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM4.5 19.5l15-15"},
+	// A die: a rounded square with three pips.
+	"mock-data": {"M6.5 3.5h11a3 3 0 0 1 3 3v11a3 3 0 0 1-3 3h-11a3 3 0 0 1-3-3v-11a3 3 0 0 1 3-3zM8.5 8.5h.01M12 12h.01M15.5 15.5h.01"},
 	// A social share card with cover frame and headline lines.
 	"og-preview": {"M3.5 4.5h17v15h-17zM3.5 12h17M6.5 15h6M6.5 17.5h10M7.5 7.25a1 1 0 1 0 0 2 1 1 0 1 0 0-2zM11 10.5l2.5-2.5 3.5 3.5"},
 	// A masked field: three asterisks on a line.

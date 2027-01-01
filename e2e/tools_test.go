@@ -84,6 +84,8 @@ import (
 	"github.com/FumingPower3925/libreutils/pkg/tools/csvjson"
 
 	"github.com/FumingPower3925/libreutils/pkg/tools/jsontypes"
+
+	"github.com/FumingPower3925/libreutils/pkg/tools/mockdata"
 )
 
 // repoFile returns the path of a file of this repository.
@@ -7998,7 +8000,7 @@ func TestCSVJSON(t *testing.T) {
 	compact, _, _ := csvjson.ToJSON(people, csvjson.Options{Header: true})
 	waitOutput(compact)
 	p.click("#cj-header")
-	bare, table, _ := csvjson.ToJSON(people, csvjson.Options{})
+	bare, _, _ := csvjson.ToJSON(people, csvjson.Options{})
 	waitOutput(bare)
 	if head := previewHead(); !slices.Equal(head, []string{"1", "2", "3", "4", "5", "6"}) || len(previewRows()) != 5 {
 		t.Errorf("without a header the preview is %v over %d rows", head, len(previewRows()))
@@ -8303,4 +8305,180 @@ func TestJSONToTypes(t *testing.T) {
 	if p.value("#jt-input") != "" || p.value("#jt-out-go") != "" {
 		t.Error("Clear did not empty the page")
 	}
+}
+
+func TestMockData(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/mock-data/")
+	p.run(nil, `() => {
+		window.__copied = [];
+		Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { window.__copied.push(text); } }, configurable: true });
+	}`)
+	users := mockdata.Presets()[0].Fields
+	// expect waits until the page shows what the engine writes for the schema.
+	expect := func(fields []mockdata.Field, o mockdata.Options) string {
+		t.Helper()
+		want, err := mockdata.Generate(fields, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.wait("the data", `(want) => document.querySelector('#md-output').value === want`, want)
+		return want
+	}
+	disabled := func(selector string) bool {
+		t.Helper()
+		var off bool
+		p.run(&off, `(selector) => document.querySelector(selector).disabled`, selector)
+		return off
+	}
+	failure := func(what, message string) {
+		t.Helper()
+		p.wait(what, `(message) => document.querySelector('#md-status').textContent === message`, message)
+		if _, kind := p.status("#md-status"); kind != "error" {
+			t.Errorf("%s is not shown as an error", what)
+		}
+		if p.value("#md-output") != "" {
+			t.Errorf("%s leaves data on the page", what)
+		}
+		if !disabled("#md-download") {
+			t.Errorf("%s leaves Download on", what)
+		}
+	}
+	options := mockdata.Options{Count: 10, Seed: "42", Format: mockdata.FormatJSON, Pretty: true}
+
+	// The first schema is there from the start, and its data is the engine's.
+	data := expect(users, options)
+	if text, kind := p.status("#md-status"); kind != "info" || !strings.Contains(text, `10 rows of 10 fields from the seed "42"`) {
+		t.Errorf("the status says %q (%s)", text, kind)
+	}
+	var rows []map[string]any
+	if err := json.Unmarshal([]byte(data), &rows); err != nil || len(rows) != 10 {
+		t.Fatalf("the data is not ten records: %v", err)
+	}
+	for _, key := range []string{"id", "name", "email", "age", "active", "role", "created_at"} {
+		if _, ok := rows[0][key]; !ok {
+			t.Errorf("a record lacks %q", key)
+		}
+	}
+	if p.text("#md-output-size") == "" {
+		t.Error("the size of the output is not shown")
+	}
+
+	// The same seed gives the same data again; another seed, other data.
+	p.fill("#md-seed", "other")
+	options.Seed = "other"
+	if other := expect(users, options); other == data {
+		t.Error("another seed gives the same data")
+	}
+	p.fill("#md-seed", "42")
+	options.Seed = "42"
+	if again := expect(users, options); again != data {
+		t.Error("the same seed does not give the same data")
+	}
+	p.click("#md-reseed")
+	p.wait("a new seed", `() => document.querySelector('#md-seed').value !== '42' && /^[0-9]+$/.test(document.querySelector('#md-seed').value)`)
+	p.fill("#md-seed", "42")
+
+	// Rows and the three formats.
+	p.fill("#md-count", "3")
+	options.Count = 3
+	expect(users, options)
+	p.set("#md-format", "jsonl")
+	options.Format = mockdata.FormatJSONL
+	jsonl := expect(users, options)
+	if strings.Count(jsonl, "\n") != 3 || !strings.HasPrefix(jsonl, "{") {
+		t.Errorf("JSON Lines are not one record a line:\n%s", jsonl)
+	}
+	if !disabled("#md-pretty") {
+		t.Error("indenting is offered for JSON Lines")
+	}
+	p.set("#md-format", "csv")
+	options.Format = mockdata.FormatCSV
+	csv := expect(users, options)
+	if !strings.HasPrefix(csv, "id,name,email,username,age,active,role,created_at,city,country\n") || strings.Count(csv, "\n") != 4 {
+		t.Errorf("the CSV is not a header and three rows:\n%s", csv)
+	}
+	p.click(`[data-copy-target="md-output"]`)
+	var copied []string
+	p.run(&copied, `() => window.__copied`)
+	if len(copied) != 1 || copied[0] != csv {
+		t.Errorf("copied %q", copied)
+	}
+	name, saved := p.download(func() { p.click("#md-download") })
+	if name != "mock-data.csv" || string(saved) != csv {
+		t.Errorf("saved %q with %q", name, saved)
+	}
+	p.set("#md-format", "json")
+	options.Format = mockdata.FormatJSON
+	p.click("#md-pretty")
+	options.Pretty = false
+	compact := expect(users, options)
+	if strings.Contains(strings.TrimSuffix(compact, "\n"), "\n") {
+		t.Error("compact JSON has line breaks")
+	}
+	p.click("#md-pretty")
+	options.Pretty = true
+
+	// A preset replaces the schema.
+	orders := mockdata.Presets()[1].Fields
+	p.click("#md-preset-orders")
+	expect(orders, options)
+
+	// The schema is edited a field at a time.
+	p.click("#md-clear")
+	failure("an empty schema", "The schema has no fields: add at least one.")
+	p.click("#md-add")
+	fields := []mockdata.Field{{Name: "field1", Type: mockdata.TypeFullName}}
+	expect(fields, options)
+	p.fill(`[aria-label="Name of field 1"]`, "score")
+	fields[0].Name = "score"
+	p.set(`[aria-label="Type of field 1"]`, "integer")
+	fields[0].Type, fields[0].Min, fields[0].Max = mockdata.TypeInteger, 1, 100
+	expect(fields, options)
+	p.fill(`[aria-label="Minimum of field 1"]`, "10")
+	p.fill(`[aria-label="Maximum of field 1"]`, "20")
+	fields[0].Min, fields[0].Max = 10, 20
+	expect(fields, options)
+	p.click("#md-add")
+	p.set(`[aria-label="Type of field 2"]`, "pick")
+	p.fill(`[aria-label="Values of field 2"]`, "red, green ,blue")
+	fields = append(fields, mockdata.Field{Name: "field2", Type: mockdata.TypePick, Values: []string{"red", "green", "blue"}})
+	expect(fields, options)
+	p.click(`[aria-label="Move field 2 up"]`)
+	fields[0], fields[1] = fields[1], fields[0]
+	expect(fields, options)
+	p.click(`[aria-label="Remove field 1"]`)
+	fields = fields[1:]
+	expect(fields, options)
+
+	// What the engine refuses is said, with the field that is wrong.
+	p.fill(`[aria-label="Name of field 1"]`, "score")
+	p.click("#md-add")
+	p.fill(`[aria-label="Name of field 2"]`, "score")
+	failure("a repeated name", `Field 2 is called "score" like field 1: names must be different.`)
+	p.fill(`[aria-label="Name of field 2"]`, "")
+	failure("a missing name", "Field 2 has no name.")
+	p.click(`[aria-label="Remove field 2"]`)
+	p.click("#md-add")
+	p.set(`[aria-label="Type of field 2"]`, "integer")
+	p.fill(`[aria-label="Minimum of field 2"]`, "9")
+	p.fill(`[aria-label="Maximum of field 2"]`, "2")
+	failure("a reversed range", `Field "field2" has a minimum of 9, which is above its maximum of 2.`)
+	p.click(`[aria-label="Remove field 2"]`)
+	p.click("#md-add")
+	p.set(`[aria-label="Type of field 2"]`, "pick")
+	p.fill(`[aria-label="Values of field 2"]`, "")
+	failure("a list with nothing in it", `Field "field2" has nothing to pick from: give at least one value.`)
+	p.click(`[aria-label="Remove field 2"]`)
+	for count, message := range map[string]string{
+		"0":   "The number of rows must be a whole number from 1 to 500.",
+		"501": "The number of rows must be a whole number from 1 to 500.",
+		"2.5": "The number of rows must be a whole number from 1 to 500.",
+	} {
+		p.fill("#md-count", count)
+		failure(count+" rows", message)
+	}
+	p.fill("#md-count", "500")
+	options.Count = 500
+	expect(fields, options)
 }
