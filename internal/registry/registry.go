@@ -261,15 +261,16 @@ func (t Tool) Validate() error {
 }
 
 // Validate checks a list of tools: each on its own, then the list as a whole.
-// Slugs and names must be unique, and the list must be sorted by slug so that
-// its order, and with it every generated file, never depends on chance.
+// Slugs and names must be unique. The order of the list is the order of the
+// catalog and is kept as it is given, so that every generated file is the same
+// on every build.
 func Validate(tools []Tool) error {
 	var errs []error
 	if len(tools) == 0 {
 		errs = append(errs, errors.New("no tools registered"))
 	}
 	slugs, names := map[string]bool{}, map[string]bool{}
-	for i, tool := range tools {
+	for _, tool := range tools {
 		errs = append(errs, tool.Validate())
 		if slugs[tool.Slug] {
 			errs = append(errs, fmt.Errorf("slug %q is used twice", tool.Slug))
@@ -278,9 +279,6 @@ func Validate(tools []Tool) error {
 			errs = append(errs, fmt.Errorf("name %q is used twice", tool.Name))
 		}
 		slugs[tool.Slug], names[tool.Name] = true, true
-		if i > 0 && tools[i-1].Slug > tool.Slug {
-			errs = append(errs, fmt.Errorf("tools are not sorted by slug: %q comes before %q", tools[i-1].Slug, tool.Slug))
-		}
 	}
 	return errors.Join(errs...)
 }

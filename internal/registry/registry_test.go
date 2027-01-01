@@ -112,8 +112,9 @@ func TestValidateList(t *testing.T) {
 	if err := Validate(nil); err == nil {
 		t.Error("an empty list was accepted")
 	}
-	if err := Validate([]Tool{b, a}); err == nil || !strings.Contains(err.Error(), "not sorted by slug") {
-		t.Errorf("unsorted list: %v", err)
+	// The order of the catalog is the order it is given in.
+	if err := Validate([]Tool{b, a}); err != nil {
+		t.Errorf("a list in its own order was rejected: %v", err)
 	}
 	if err := Validate([]Tool{a, a}); err == nil || !strings.Contains(err.Error(), `slug "alpha" is used twice`) {
 		t.Errorf("duplicate slug: %v", err)

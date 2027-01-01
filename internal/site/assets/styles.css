@@ -614,13 +614,14 @@ pre,
 }
 
 .category-btn:hover,
-.tab-btn:hover {
+.tab-btn:hover:not(:disabled) {
   background: var(--lu-bg-hover);
   color: var(--lu-text);
 }
 
 .category-btn[aria-pressed="true"],
-.tab-btn[aria-selected="true"] {
+.tab-btn[aria-selected="true"],
+.tab-btn[aria-checked="true"] {
   background: var(--lu-text);
   color: var(--lu-canvas);
 }
@@ -8761,8 +8762,423 @@ details.license > summary:hover {
   color: var(--lu-error-text);
 }
 
+/* Batch Image Converter & PDF Converter ----------------------------------- */
+
+.iconv-resize-box {
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--lu-border);
+}
+
+.pdfc-thumb-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  gap: 0.875rem;
+  margin-top: 1rem;
+}
+
+.pdfc-thumb-card {
+  margin: 0;
+  border: 1px solid var(--lu-border);
+  border-radius: 3px;
+  background: var(--lu-bg);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.pdfc-thumb-frame {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.5rem;
+  background: var(--lu-bg-subtle);
+  border-bottom: 1px solid var(--lu-border);
+  min-height: 8rem;
+}
+
+.pdfc-thumb-img {
+  display: block;
+  max-width: 100%;
+  max-height: 14rem;
+  height: auto;
+  border: 1px solid var(--lu-border);
+}
+
+.pdfc-thumb-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.5rem 0.625rem;
+}
+
+.pdfc-thumb-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-width: 0;
+}
+
+/* Audio Converter ---------------------------------------------------------- */
+
+.tab-btn:disabled {
+  color: var(--lu-text-muted);
+  text-decoration: line-through;
+  cursor: not-allowed;
+}
+
+.ac-wave-frame {
+  margin-bottom: 1rem;
+  padding: 0.5rem;
+  border: 1px solid var(--lu-border);
+  border-radius: 3px;
+  background: var(--lu-bg-card);
+}
+
+/* The waveform is drawn in the colour of the text, in either theme. */
+.ac-wave {
+  display: block;
+  width: 100%;
+  height: 6rem;
+  color: var(--lu-text);
+}
+
+/* Video Converter and Compressor ------------------------------------------ */
+
+.vc-sample-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.vc-notice {
+  margin: 0 0 1rem;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--lu-border);
+  border-radius: 3px;
+  background: var(--lu-warn-bg);
+  color: var(--lu-warn-text);
+  font-size: 0.8125rem;
+}
+
+.vc-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  margin-top: 0.375rem;
+}
+
+.vc-pill {
+  min-height: 2.125rem;
+  padding: 0.375rem 0.625rem;
+  border: 1px solid var(--lu-border-strong);
+  border-radius: 3px;
+  background: var(--lu-bg);
+  color: var(--lu-text);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.vc-pill:hover:not(:disabled) {
+  background: var(--lu-bg-hover);
+}
+
+.vc-pill[aria-pressed="true"] {
+  border-color: var(--lu-primary);
+  background: var(--lu-primary);
+  color: var(--lu-on-primary);
+}
+
+.vc-pill:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.vc-progress {
+  margin: 0 0 1rem;
+}
+
+.vc-progress-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.375rem;
+  font-size: 0.8125rem;
+  color: var(--lu-text-secondary);
+}
+
+.vc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0 0.75rem;
+}
+
+.vc-media-frame {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 8rem;
+  padding: 0.5rem;
+  border: 1px solid var(--lu-border);
+  border-radius: 3px;
+  background: var(--lu-bg-subtle);
+  overflow: hidden;
+}
+
+.vc-video {
+  display: block;
+  width: 100%;
+  max-height: 16rem;
+  background: var(--lu-bg);
+}
+
+.vc-gif-preview {
+  display: block;
+  max-width: 100%;
+  max-height: 16rem;
+  height: auto;
+}
+
+.vc-audio {
+  display: block;
+  width: 100%;
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     transition: none !important;
   }
+}
+
+/* Spreadsheet Converter ---------------------------------------------------- */
+
+.panes .sc-input,
+.sc-input,
+.sc-output {
+  min-height: 9rem;
+  white-space: pre;
+  overflow-wrap: normal;
+  overflow: auto;
+  tab-size: 4;
+}
+
+.sc-summary {
+  margin: 0 0 1rem;
+  padding: 0.375rem 0.75rem;
+  border-left: 2px solid var(--lu-ok-text);
+  border-radius: 0 3px 3px 0;
+  background: var(--lu-ok-bg);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--lu-ok-text);
+  overflow-wrap: anywhere;
+}
+
+.sc-tabs {
+  max-width: 100%;
+  margin-bottom: 1rem;
+}
+
+.sc-tabs .tab-btn {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sc-table th,
+.sc-table td {
+  max-width: 16rem;
+  overflow-wrap: anywhere;
+  font-size: 0.8125rem;
+}
+
+.sc-table td {
+  white-space: pre-wrap;
+}
+
+.sc-table .sc-rownum {
+  width: 1%;
+  color: var(--lu-text-muted);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.sc-table .sc-num {
+  text-align: right;
+}
+
+.sc-table .sc-header-row td {
+  font-weight: 600;
+}
+
+.sc-option {
+  min-width: 0;
+}
+
+.sc-option[hidden] {
+  display: none;
+}
+
+/* Document Converter ------------------------------------------------------- */
+
+.panes .dc-input,
+.dc-input,
+.dc-output {
+  min-height: 9rem;
+  white-space: pre;
+  overflow-wrap: normal;
+  overflow: auto;
+  tab-size: 4;
+}
+
+.dc-summary {
+  margin: 0 0 1rem;
+  padding: 0.375rem 0.75rem;
+  border-left: 2px solid var(--lu-ok-text);
+  border-radius: 0 3px 3px 0;
+  background: var(--lu-ok-bg);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--lu-ok-text);
+  overflow-wrap: anywhere;
+}
+
+.dc-banner,
+.dc-notes {
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--lu-warn-text);
+  border-radius: 3px;
+  background: var(--lu-warn-bg);
+  color: var(--lu-warn-text);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.dc-banner[hidden],
+.dc-notes[hidden] {
+  display: none;
+}
+
+.dc-banner p,
+.dc-notes p {
+  margin: 0;
+}
+
+.dc-banner-title,
+.dc-notes-title {
+  margin-bottom: 0.375rem;
+  font-weight: 600;
+}
+
+.dc-notes-list {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+.dc-preview {
+  max-height: 28rem;
+  margin-bottom: 1rem;
+  padding: 0.75rem 1rem;
+  overflow: auto;
+  border: 1px solid var(--lu-border);
+  border-radius: 3px;
+  background: var(--lu-bg-card);
+  color: var(--lu-text);
+  font-size: 0.875rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.dc-preview[hidden] {
+  display: none;
+}
+
+.dc-preview h1,
+.dc-preview h2,
+.dc-preview h3,
+.dc-preview h4,
+.dc-preview h5,
+.dc-preview h6 {
+  margin: 0.75rem 0 0.375rem;
+  line-height: 1.25;
+}
+
+.dc-preview h1 {
+  font-size: 1.25rem;
+}
+
+.dc-preview h2 {
+  font-size: 1.125rem;
+}
+
+.dc-preview h3,
+.dc-preview h4,
+.dc-preview h5,
+.dc-preview h6 {
+  font-size: 1rem;
+}
+
+.dc-preview p,
+.dc-preview ul,
+.dc-preview ol {
+  margin: 0 0 0.5rem;
+}
+
+.dc-preview ul,
+.dc-preview ol {
+  padding-left: 1.5rem;
+}
+
+.dc-link {
+  color: var(--lu-link);
+  text-decoration: underline;
+}
+
+.dc-code {
+  margin: 0 0 0.5rem;
+  padding: 0.5rem 0.75rem;
+  overflow: auto;
+  border-radius: 3px;
+  background: var(--lu-bg-subtle);
+  font-size: 0.8125rem;
+  white-space: pre;
+}
+
+.dc-quote {
+  margin: 0 0 0.5rem;
+  padding-left: 0.75rem;
+  border-left: 2px solid var(--lu-border-strong);
+  color: var(--lu-text-muted);
+}
+
+.dc-table th,
+.dc-table td {
+  max-width: 16rem;
+  overflow-wrap: anywhere;
+  font-size: 0.8125rem;
+}
+
+.dc-picture {
+  color: var(--lu-text-muted);
+  font-style: italic;
+}
+
+.dc-option {
+  min-width: 0;
+}
+
+.dc-option[hidden] {
+  display: none;
 }

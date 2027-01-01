@@ -59,8 +59,32 @@ func TestEveryToolHasItsDirectory(t *testing.T) {
 			t.Errorf("tool %q does not embed its own tool.js", tool.Slug)
 		}
 	}
-	if dirs := directories(t, "."); !slices.Equal(dirs, slugs) {
+	// The order of All is the order of the catalog, not that of the directories.
+	if dirs := directories(t, "."); !slices.Equal(dirs, slices.Sorted(slices.Values(slugs))) {
 		t.Errorf("directories under internal/tools are %v, registered tools are %v", dirs, slugs)
+	}
+	if len(slugs) == 0 || len(slices.Compact(slices.Sorted(slices.Values(slugs)))) != len(slugs) {
+		t.Errorf("the slugs of the registered tools are empty or repeat: %v", slugs)
+	}
+}
+
+// The tool table of the README lists every tool once, in the order of the
+// catalog, with the name the catalog gives it.
+func TestReadmeListsTheCatalogInOrder(t *testing.T) {
+	text, err := os.ReadFile(filepath.Join(root, "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := regexp.MustCompile(`(?m)^\| \[\*\*(.+?)\*\*\]\(https://libreutils\.org/tools/([a-z0-9-]+)/\) \|`)
+	var got, want []string
+	for _, m := range row.FindAllStringSubmatch(string(text), -1) {
+		got = append(got, m[2]+" "+m[1])
+	}
+	for _, tool := range All {
+		want = append(want, tool.Slug+" "+tool.Name)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the README table lists\n%s\nthe catalog is\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
 

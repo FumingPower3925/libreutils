@@ -443,7 +443,7 @@ func TestHomeSearchAndCategories(t *testing.T) {
 	if focused.ID != "tool-search" || focused.Value != "" {
 		t.Errorf("after pressing /, the focus is on %q and the search holds %q", focused.ID, focused.Value)
 	}
-	p.fill("#tool-search", "exif")
+	p.fill("#tool-search", "iptc")
 	if got := p.text("#tools-tally"); got != "01 / "+total {
 		t.Errorf("the tally says %q for one match", got)
 	}
@@ -645,7 +645,9 @@ func TestSmallScreens(t *testing.T) {
 		{"Load sample", "csv-json", []string{"#cj-sample-people"}, `() => document.querySelectorAll('.cj-table tbody tr').length > 0`},
 		{"Load sample", "env-compare", []string{"#ec-sample"}, `() => document.querySelectorAll('.ec-filter-btn')[0].textContent !== 'All (0)'`},
 		{"Import tab", "markdown-table", []string{"#mt-tab-import-tab", "#mt-import-sample-csv", "#mt-import-run"}, `() => document.getElementById('mt-output').textContent.trim() !== ''`},
+		{"Load sample", "audio-converter", []string{"#ac-sample"}, `() => !document.getElementById('ac-source').hidden && !document.getElementById('ac-convert').disabled`},
 		{"Load sample", "diff-checker", []string{"#dc-sample"}, `() => document.getElementById('dc-summary').textContent.trim() !== ''`},
+		{"Generate sample", "video-converter", []string{"#vc-sample"}, `() => !document.getElementById('vc-meta-card').hidden`},
 	} {
 		p.viewport(320, 640, true)
 		p.open(baseURL + "/tools/" + tc.tool + "/")

@@ -110,16 +110,18 @@ libreutils/
 │   ├── devserver/             # Local server that behaves like the hosting
 │   └── jstest/                # Runs browser scripts under Node.js for Go tests
 ├── pkg/tools/                 # The engines: plain Go, no syscall/js
-│   ├── archive/  asciiart/  aspectratio/  bindec/  caseconv/
-│   ├── certtool/  checksum/  chmodtool/  codefmt/  colortool/
-│   ├── configfmt/  crontool/  csseffects/  cssunit/  csvjson/
-│   ├── datasize/  diffcheck/  encodingconv/  envcmp/  envelope/
-│   ├── favicon/  globtool/  htmljsx/  httpheaders/  imagecompress/
-│   ├── jsonfmt/  jsontree/  jsontypes/  jwttool/  linetool/
-│   ├── loremgen/  mdtable/  metadatascrubber/  mockdata/  netcalc/
-│   ├── numbase/  ogmeta/  passhash/  password/  pdftool/  qrcode/
-│   ├── regextool/  sqlfmt/  sshkey/  svgopt/  textencode/  timestamp/
-│   └── totptool/  unicodeinfo/  urltool/  uuidulid/  wordcount/
+│   ├── archive/  asciiart/  aspectratio/  audioconv/  bindec/
+│   ├── caseconv/  certtool/  checksum/  chmodtool/  codefmt/
+│   ├── colortool/  configfmt/  crontool/  csseffects/  cssunit/
+│   ├── csvjson/  datasize/  diffcheck/  docconv/  encodingconv/
+│   ├── envcmp/  envelope/  favicon/  globtool/  htmljsx/
+│   ├── httpheaders/  imagecompress/  imgconv/  jsonfmt/  jsontree/
+│   ├── jsontypes/  jwttool/  linetool/  loremgen/  mdtable/
+│   ├── metadatascrubber/  mockdata/  netcalc/  numbase/  ogmeta/
+│   ├── ooxml/  passhash/  password/  pdfconv/  pdftool/
+│   ├── qrcode/  regextool/  sheetconv/  sqlfmt/  sshkey/
+│   ├── svgopt/  textencode/  timestamp/  totptool/  unicodeinfo/
+│   └── urltool/  uuidulid/  videoconv/  wordcount/
 ├── e2e/                       # End-to-end tests in headless Chromium, standard library only
 ├── magefiles/                 # Build, test, lint and check targets (own go.mod)
 └── docs/assets/               # README images and demo GIFs; not part of the site build
@@ -158,7 +160,7 @@ For another domain, add `-site-url https://your.domain` to the build command so 
    - `tool.go`: the catalog entry, a `registry.Tool` value with the slug, name, description (50 to 160 characters), category, engine and keywords.
    - `page.go`: the workspace of the tool, built from the components in `internal/ui`.
    - `tool.js`: an ES module that exports `init(lu)`. `lu` offers the shared helpers of `internal/site/assets/core.js`: status messages, dropzones, tabs, downloads and `callWasm`.
-3. Add the tool to `All` in `internal/tools/all.go`.
+3. Add the tool to `All` in `internal/tools/all.go`. The list is in the order of the catalog, from the tools everyone uses every day to the most specialized, so put it where it belongs in that order, and add the same row to the table in `README.md`.
 4. If the tool needs Go in the browser, add `cmd/wasm/<module>/main.go`, which maps action names to handlers with `internal/wasmrt`, assign its compiler in `cmd/build/wasm.go`, and list the module and the actions the script calls in the tool's `Modules`. An existing module can take a new action instead.
 5. Add tests next to the tool that hold `tool.js` to the Go engine (see `internal/jstest`), and a scenario in `e2e/` that uses the tool the way a person would.
 

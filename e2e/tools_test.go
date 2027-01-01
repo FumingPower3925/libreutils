@@ -42,6 +42,7 @@ import (
 	"golang.org/x/image/tiff"
 
 	"github.com/FumingPower3925/libreutils/pkg/tools/archive"
+	"github.com/FumingPower3925/libreutils/pkg/tools/audioconv"
 	"github.com/FumingPower3925/libreutils/pkg/tools/certtool"
 	"github.com/FumingPower3925/libreutils/pkg/tools/chmodtool"
 	"github.com/FumingPower3925/libreutils/pkg/tools/crontool"
@@ -51,6 +52,7 @@ import (
 	"github.com/FumingPower3925/libreutils/pkg/tools/envelope"
 	envelopev2 "github.com/FumingPower3925/libreutils/pkg/tools/envelope/v2"
 	"github.com/FumingPower3925/libreutils/pkg/tools/imagecompress"
+	"github.com/FumingPower3925/libreutils/pkg/tools/imgconv"
 	"github.com/FumingPower3925/libreutils/pkg/tools/jsonfmt"
 	"github.com/FumingPower3925/libreutils/pkg/tools/jwttool"
 	"github.com/FumingPower3925/libreutils/pkg/tools/metadatascrubber"
@@ -58,6 +60,7 @@ import (
 	"github.com/FumingPower3925/libreutils/pkg/tools/numbase"
 	"github.com/FumingPower3925/libreutils/pkg/tools/passhash"
 	"github.com/FumingPower3925/libreutils/pkg/tools/password"
+	"github.com/FumingPower3925/libreutils/pkg/tools/pdfconv"
 	"github.com/FumingPower3925/libreutils/pkg/tools/pdftool"
 	"github.com/FumingPower3925/libreutils/pkg/tools/qrcode"
 	"github.com/FumingPower3925/libreutils/pkg/tools/regextool"
@@ -67,6 +70,7 @@ import (
 	"github.com/FumingPower3925/libreutils/pkg/tools/totptool"
 	"github.com/FumingPower3925/libreutils/pkg/tools/urltool"
 	"github.com/FumingPower3925/libreutils/pkg/tools/uuidulid"
+	"github.com/FumingPower3925/libreutils/pkg/tools/videoconv"
 
 	"github.com/FumingPower3925/libreutils/pkg/tools/bindec"
 	"github.com/FumingPower3925/libreutils/pkg/tools/codefmt"
@@ -8810,4 +8814,970 @@ func TestConfigConverter(t *testing.T) {
 	if p.value("#cc-output") != "" {
 		t.Error("white space converts to something")
 	}
+}
+
+func makeAlphaPNG(t *testing.T, w, h int) []byte {
+	t.Helper()
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	for y := range h {
+		for x := range w {
+			a := uint8(255)
+			if x < w/2 {
+				a = 0
+			}
+			img.SetNRGBA(x, y, color.NRGBA{R: 200, G: 67, B: 38, A: a})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func makeRichJPEG(t *testing.T, w, h, quality int) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := range h {
+		for x := range w {
+			img.SetRGBA(x, y, color.RGBA{
+				R: uint8((x * 255) / max(1, w)),
+				G: uint8((y * 255) / max(1, h)),
+				B: uint8(((x ^ y) * 3) & 0xFF),
+				A: 255,
+			})
+		}
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: quality}); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestImageConverter(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/image-converter/")
+
+	pngPath := tempFile(t, "badge.png", makeAlphaPNG(t, 128, 64))
+	jpgPath := tempFile(t, "photo.jpg", makeRichJPEG(t, 160, 120, 90))
+
+	// Batch upload two images and convert to WebP (default).
+	p.choose("#iconv-drop", pngPath, jpgPath)
+	p.wait("batch converted", `() => document.querySelectorAll('#iconv-table-body tr').length === 2 && !document.querySelector('#iconv-download-zip').disabled`)
+
+	bodyText := p.text("#iconv-table-body")
+	if strings.Contains(bodyText, "NaN") || strings.Contains(bodyText, "undefined") {
+		t.Errorf("queue table contains NaN/undefined: %q", bodyText)
+	}
+
+	// Switch to 24-bit BMP with custom matte #112233 and verify single download via Go imgconv.DecodeBMP.
+	p.set("#iconv-format", "bmp")
+	p.wait("BMP auto-converted", `() => !document.querySelector('#iconv-convert-btn').disabled && document.querySelector('#iconv-table-body').textContent.includes('badge.bmp')`)
+	p.fill("#iconv-matte", "#112233")
+	p.click("#iconv-convert-btn")
+	p.wait("BMP matte converted", `() => !document.querySelector('#iconv-convert-btn').disabled && document.querySelector('#iconv-table-body').textContent.includes('badge.bmp')`)
+
+	dlFirst := p.find(`() => document.querySelector('#iconv-table-body tr:first-child button[aria-label^="Download "]')`)
+	bmpName, bmpBytes := p.download(func() { p.click(dlFirst) })
+	if bmpName != "badge.bmp" {
+		t.Errorf("BMP download name = %q, want badge.bmp", bmpName)
+	}
+	dec, err := imgconv.DecodeBMP(bmpBytes)
+	if err != nil || dec.Width != 128 || dec.Height != 64 || dec.BitsPerPixel != 24 {
+		t.Fatalf("DecodeBMP failed: err=%v dec=%dx%d bpp=%d", err, dec.Width, dec.Height, dec.BitsPerPixel)
+	}
+	// Left half was transparent -> composited onto matte #112233 (17, 34, 51).
+	if dec.RGBA[0] != 0x11 || dec.RGBA[1] != 0x22 || dec.RGBA[2] != 0x33 {
+		t.Errorf("BMP matte pixel = [%02x %02x %02x], want [11 22 33]", dec.RGBA[0], dec.RGBA[1], dec.RGBA[2])
+	}
+
+	// Switch to multi-size ICO and download batch ZIP.
+	p.set("#iconv-format", "ico")
+	p.wait("ICO converted", `() => document.querySelector('#iconv-table-body').textContent.includes('badge.ico') && !document.querySelector('#iconv-download-zip').disabled`)
+	zipName, zipBytes := p.download(func() { p.click("#iconv-download-zip") })
+	if zipName != "converted-images.zip" {
+		t.Errorf("ZIP name = %q, want converted-images.zip", zipName)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
+	if err != nil || len(zr.File) != 2 {
+		t.Fatalf("ZIP invalid: err=%v files=%d", err, len(zr.File))
+	}
+	for _, f := range zr.File {
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := io.ReadAll(rc)
+		rc.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if imgconv.SniffFormat(b) != imgconv.FormatICO || binary.LittleEndian.Uint16(b[4:6]) != 4 {
+			t.Errorf("ZIP entry %q is not a 4-frame ICO (len=%d)", f.Name, len(b))
+		}
+	}
+
+	// Resize with aspect lock (PNG, exact width 64 -> badge 128x64 becomes 64x32).
+	p.set("#iconv-format", "png")
+	p.wait("PNG auto-converted", `() => !document.querySelector('#iconv-convert-btn').disabled && document.querySelector('#iconv-table-body').textContent.includes('badge.png')`)
+	p.set("#iconv-resize-mode", "exact")
+	p.fill("#iconv-width", "64")
+	p.click("#iconv-convert-btn")
+	p.wait("resized PNG", `() => !document.querySelector('#iconv-convert-btn').disabled && document.querySelector('#iconv-table-body').textContent.includes('64x32')`)
+
+	// Failure paths: oversized resize dimension and non-image file.
+	p.fill("#iconv-width", "99999")
+	p.click("#iconv-convert-btn")
+	p.wait("oversized error", `() => document.querySelector('#iconv-status').textContent.includes('16384')`)
+	if msg, kind := p.status("#iconv-status"); kind != "error" || !strings.Contains(msg, "16384") {
+		t.Errorf("oversized resize status = %q (%s), want error mentioning 16384", msg, kind)
+	}
+	p.set("#iconv-resize-mode", "none")
+	p.wait("reset resize converted", `() => !document.querySelector('#iconv-convert-btn').disabled`)
+
+	badPath := tempFile(t, "notes.txt", []byte("plain text not an image"))
+	p.choose("#iconv-drop", badPath)
+	p.wait("non-image error", `() => document.querySelector('#iconv-status').textContent.includes('notes.txt')`)
+	if msg, kind := p.status("#iconv-status"); kind != "error" || !strings.Contains(msg, "notes.txt") {
+		t.Errorf("non-image status = %q (%s), want error mentioning notes.txt", msg, kind)
+	}
+
+	if calls := p.wasmCalls(); len(calls) != 0 {
+		t.Errorf("image-converter loaded WASM unexpectedly: %+v", calls)
+	}
+	var styled int
+	p.run(&styled, `() => document.querySelectorAll('[style]').length`)
+	if styled != 0 {
+		t.Errorf("image-converter has %d elements with inline style attribute", styled)
+	}
+}
+
+func TestPDFConverter(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/pdf-converter/")
+
+	// --- Tab 1: Images -> PDF ---
+	jpgBytes := makeRichJPEG(t, 200, 140, 90)
+	pngBytes := makeAlphaPNG(t, 120, 160)
+	jpgPath := tempFile(t, "slide1.jpg", jpgBytes)
+	pngPath := tempFile(t, "slide2.png", pngBytes)
+
+	p.choose("#pdfc-i2p-drop", jpgPath, pngPath)
+	p.wait("images listed", `() => document.querySelectorAll('#pdfc-i2p-list .pdf-file-row').length === 2`)
+
+	// Reorder slide2.png up to first page.
+	moveUp := p.find(`() => document.querySelector('#pdfc-i2p-list .pdf-file-row:nth-child(2) button[aria-label="Move slide2.png up"]')`)
+	p.click(moveUp)
+	p.wait("reordered images", `() => document.querySelector('#pdfc-i2p-list .pdf-file-row:first-child .pdf-file-name').textContent === 'slide2.png'`)
+
+	p.set("#pdfc-page-size", "a4")
+	p.set("#pdfc-orientation", "auto")
+	p.set("#pdfc-margin", "small")
+
+	pdfName, builtPDF := p.download(func() { p.click("#pdfc-i2p-build") })
+	if pdfName != "images.pdf" {
+		t.Errorf("built PDF filename = %q, want images.pdf", pdfName)
+	}
+	insp, err := pdfconv.InspectPDFPages(builtPDF, "all")
+	if err != nil {
+		t.Fatalf("InspectPDFPages on browser-built PDF failed: %v", err)
+	}
+	if insp.TotalPages != 2 {
+		t.Fatalf("built PDF page count = %d, want 2", insp.TotalPages)
+	}
+	// Page 1 is slide2.png (FlateDecode + SMask, portrait A4), Page 2 is slide1.jpg (DCTDecode, landscape A4).
+	if len(insp.Pages[0].Images) != 1 || insp.Pages[0].Images[0].Filter != "FlateDecode" || !insp.Pages[0].Images[0].HasSMask {
+		t.Errorf("page 1 image unexpected: %+v", insp.Pages[0].Images)
+	}
+	if len(insp.Pages[1].Images) != 1 || insp.Pages[1].Images[0].Filter != "DCTDecode" {
+		t.Errorf("page 2 image unexpected: %+v", insp.Pages[1].Images)
+	}
+
+	// Tab 1 failure path: non-image file.
+	badImg := tempFile(t, "bad.txt", []byte("not an image"))
+	p.choose("#pdfc-i2p-drop", badImg)
+	p.wait("non-image error", `() => document.querySelector('#pdfc-i2p-status').textContent.includes('bad.txt')`)
+	if msg, kind := p.status("#pdfc-i2p-status"); kind != "error" || !strings.Contains(msg, "bad.txt") {
+		t.Errorf("non-image status = %q (%s), want error", msg, kind)
+	}
+
+	// --- Tab 2: PDF -> Images ---
+	p.click("#pdfc-tab-pdf2img-tab")
+	builtPath := tempFile(t, "deck.pdf", builtPDF)
+	p.choose("#pdfc-p2i-drop", builtPath)
+	p.wait("pdf loaded", `() => !document.querySelector('#pdfc-p2i-controls').hidden`)
+
+	// Invalid page range rejected cleanly.
+	p.fill("#pdfc-p2i-range", "99")
+	p.click("#pdfc-p2i-render")
+	p.wait("bad page range error", `() => document.querySelector('#pdfc-p2i-status .status-error').textContent.toLowerCase().includes('out of range')`)
+	if msg, kind := p.status("#pdfc-p2i-status"); kind != "error" || !strings.Contains(strings.ToLower(msg), "out of range") {
+		t.Errorf("bad page range status = %q (%s), want out of range error", msg, kind)
+	}
+
+	// Render both pages at 1x as PNG and download both single image and ZIP.
+	p.fill("#pdfc-p2i-range", "1-2")
+	p.set("#pdfc-p2i-format", "png")
+	p.set("#pdfc-p2i-scale", "1")
+	p.click("#pdfc-p2i-render")
+	p.wait("thumbnails rendered", `() => document.querySelectorAll('#pdfc-p2i-grid .pdfc-thumb-card').length === 2 && !document.querySelector('#pdfc-p2i-zip').disabled`)
+
+	dlPage1 := p.find(`() => document.querySelector('#pdfc-p2i-grid .pdfc-thumb-card:first-child button')`)
+	p1Name, p1Bytes := p.download(func() { p.click(dlPage1) })
+	if p1Name != "deck-page-1.png" {
+		t.Errorf("page 1 PNG name = %q, want deck-page-1.png", p1Name)
+	}
+	if cfg, err := png.DecodeConfig(bytes.NewReader(p1Bytes)); err != nil || cfg.Width < 100 || cfg.Height < 100 {
+		t.Fatalf("rendered page 1 PNG invalid: cfg=%+v err=%v", cfg, err)
+	}
+
+	zipName, zipBytes := p.download(func() { p.click("#pdfc-p2i-zip") })
+	if zipName != "deck-pages.zip" {
+		t.Errorf("pages ZIP name = %q, want deck-pages.zip", zipName)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
+	if err != nil || len(zr.File) != 2 {
+		t.Fatalf("pages ZIP invalid: err=%v files=%d", err, len(zr.File))
+	}
+
+	// Tab 2 failure path: encrypted PDF rejected.
+	encBytes := bytes.Replace(
+		pdftool.BuildSamplePDF([]pdftool.SamplePage{{Text: "Secret"}}),
+		[]byte("/Root 1 0 R >>"),
+		[]byte("/Root 1 0 R /Encrypt << /V 2 /R 3 >> >>"),
+		1,
+	)
+	encPath := tempFile(t, "locked.pdf", encBytes)
+	p.choose("#pdfc-p2i-drop", encPath)
+	p.wait("encrypted PDF error", `() => document.querySelector('#pdfc-p2i-status').textContent.includes('locked.pdf')`)
+	if msg, kind := p.status("#pdfc-p2i-status"); kind != "error" || !strings.Contains(strings.ToLower(msg), "encrypted") {
+		t.Errorf("encrypted PDF status = %q (%s), want encrypted error", msg, kind)
+	}
+
+	// --- Tab 3: PDF Compressor ---
+	p.click("#pdfc-tab-compress-tab")
+	hiJPG := makeRichJPEG(t, 640, 480, 98)
+	var bloat bytes.Buffer
+	bloat.WriteString("%PDF-1.7\n%\xE2\xE3\xCF\xD3\n")
+	offs := make([]int, 9)
+	wObj := func(num int, body string) {
+		offs[num] = bloat.Len()
+		fmt.Fprintf(&bloat, "%d 0 obj\n%s\nendobj\n", num, body)
+	}
+	wObj(1, "<< /Type /Catalog /Pages 2 0 R /Metadata 7 0 R >>")
+	wObj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+	wObj(3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Im1 5 0 R >> >> /Contents 4 0 R >>")
+	cont := "q 500 0 0 375 56 200 cm /Im1 Do Q\n% " + strings.Repeat("padding-", 50) + "\n"
+	wObj(4, fmt.Sprintf("<< /Length %d >>\nstream\n%sendstream", len(cont), cont))
+	offs[5] = bloat.Len()
+	fmt.Fprintf(&bloat, "5 0 obj\n<< /Type /XObject /Subtype /Image /Width 640 /Height 480 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length %d >>\nstream\n", len(hiJPG))
+	bloat.Write(hiJPG)
+	bloat.WriteString("\nendstream\nendobj\n")
+	wObj(6, "<< /Author (Private Author) /Title (Draft) >>")
+	xmp := "<x:xmpmeta>" + strings.Repeat("meta-", 80) + "</x:xmpmeta>"
+	wObj(7, fmt.Sprintf("<< /Type /Metadata /Subtype /XML /Length %d >>\nstream\n%s\nendstream", len(xmp), xmp))
+	wObj(8, fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", 1000, strings.Repeat("X", 1000)))
+	xrefOff := bloat.Len()
+	bloat.WriteString("xref\n0 9\n0000000000 65535 f \n")
+	for i := 1; i <= 8; i++ {
+		fmt.Fprintf(&bloat, "%010d 00000 n \n", offs[i])
+	}
+	fmt.Fprintf(&bloat, "trailer\n<< /Size 9 /Root 1 0 R /Info 6 0 R >>\nstartxref\n%d\n%%%%EOF\n", xrefOff)
+
+	bloatPath := tempFile(t, "bloated.pdf", bloat.Bytes())
+	p.choose("#pdfc-cmp-drop", bloatPath)
+	p.wait("compress loaded", `() => !document.querySelector('#pdfc-cmp-controls').hidden`)
+	p.set("#pdfc-cmp-preset", "maximum")
+	p.click("#pdfc-cmp-run")
+	p.wait("compressed result", `() => !document.querySelector('#pdfc-cmp-result').hidden && !document.querySelector('#pdfc-cmp-download').disabled`)
+
+	cmpName, cmpBytes := p.download(func() { p.click("#pdfc-cmp-download") })
+	if cmpName != "bloated-compressed.pdf" {
+		t.Errorf("compressed filename = %q, want bloated-compressed.pdf", cmpName)
+	}
+	if len(cmpBytes) >= bloat.Len() {
+		t.Errorf("compressed PDF did not shrink: before=%d after=%d", bloat.Len(), len(cmpBytes))
+	}
+	if bytes.Contains(cmpBytes, []byte("Private Author")) || bytes.Contains(cmpBytes, []byte("xmpmeta")) {
+		t.Error("compressed PDF still contains stripped metadata")
+	}
+	if doc, err := pdftool.Parse(cmpBytes); err != nil || len(doc.Pages) != 1 {
+		t.Fatalf("compressed PDF failed pdftool.Parse: err=%v doc=%+v", err, doc)
+	}
+
+	if calls := p.wasmCalls(); len(calls) != 0 {
+		t.Errorf("pdf-converter loaded WASM unexpectedly: %+v", calls)
+	}
+	var styled int
+	p.run(&styled, `() => document.querySelectorAll('[style]').length`)
+	if styled != 0 {
+		t.Errorf("pdf-converter has %d elements with inline style attribute", styled)
+	}
+}
+
+// sineWAV makes a WAV file of sine waves, one frequency and amplitude per channel.
+func sineWAV(t *testing.T, rate int, seconds float64, bits int, freqs, amps []float64) []byte {
+	t.Helper()
+	n := int(float64(rate) * seconds)
+	ch := make([][]float32, len(freqs))
+	for c := range ch {
+		ch[c] = make([]float32, n)
+		for i := range n {
+			ch[c][i] = float32(amps[c] * math.Sin(2*math.Pi*freqs[c]*float64(i)/float64(rate)))
+		}
+	}
+	data, err := audioconv.EncodeWAV(ch, rate, bits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// heard is what a browser makes of an audio file: how long it is and how loud,
+// and how much of it is a sine wave of one frequency (0 to 1).
+type heard struct {
+	Length   int     `json:"length"`
+	Rate     int     `json:"rate"`
+	Channels int     `json:"channels"`
+	RMS      float64 `json:"rms"`
+	Tone     float64 `json:"tone"`
+	Hertz    float64 `json:"hertz"`
+}
+
+func (p *page) hear(data []byte, rate int, hz float64) heard {
+	p.t.Helper()
+	var got heard
+	p.run(&got, `async (encoded, rate, hz) => {
+		const bytes = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0));
+		const buffer = await new OfflineAudioContext(1, 1, rate).decodeAudioData(bytes.buffer);
+		const x = buffer.getChannelData(0);
+		let energy = 0;
+		let re = 0;
+		let im = 0;
+		let crossings = 0;
+		const from = Math.floor(x.length / 4);
+		const to = Math.floor((x.length * 3) / 4);
+		for (let i = 0; i < x.length; i++) {
+			energy += x[i] * x[i];
+			const angle = (2 * Math.PI * hz * i) / buffer.sampleRate;
+			re += x[i] * Math.cos(angle);
+			im += x[i] * Math.sin(angle);
+			if (i > from && i < to && x[i - 1] < 0 && x[i] >= 0) crossings++;
+		}
+		const rms = Math.sqrt(energy / x.length);
+		const amplitude = (2 * Math.hypot(re, im)) / x.length;
+		return {
+			length: x.length, rate: buffer.sampleRate, channels: buffer.numberOfChannels, rms,
+			tone: rms > 0 ? amplitude / (rms * Math.SQRT2) : 0,
+			hertz: crossings / ((to - from) / buffer.sampleRate),
+		};
+	}`, base64.StdEncoding.EncodeToString(data), rate, hz)
+	return got
+}
+
+func TestAudioConverter(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/audio-converter/")
+	if p.visible("#ac-source") || p.visible("#ac-result") || p.visible("#ac-batch") {
+		t.Error("nothing should be shown before a file is chosen")
+	}
+	var disabled bool
+	p.run(&disabled, `() => document.getElementById('ac-convert').disabled`)
+	if !disabled {
+		t.Error("Convert must be disabled until there is audio")
+	}
+
+	load := func(path, name string) {
+		t.Helper()
+		p.choose("#ac-drop", path)
+		p.wait("the audio "+name, `(name) => !document.getElementById('ac-source').hidden
+			&& document.getElementById('ac-source-name').textContent === name && !document.getElementById('ac-convert').disabled`, name)
+	}
+	convertTo := func(format string, settings map[string]string) (string, []byte) {
+		t.Helper()
+		p.click(`#ac-formats [data-format="` + format + `"]`)
+		for selector, value := range settings {
+			p.set(selector, value)
+		}
+		p.click("#ac-convert")
+		p.wait("the "+format+" result", `() => !document.getElementById('ac-result').hidden && !document.getElementById('ac-convert').disabled`)
+		if message, kind := p.status("#ac-status"); kind == "error" {
+			t.Fatalf("converting to %s failed: %s", format, message)
+		}
+		return p.download(func() { p.click("#ac-download") })
+	}
+	failure := func(what string, want ...string) {
+		t.Helper()
+		p.waitFor(waitTimeout, what, `() => document.querySelector('#ac-status .status-error').textContent !== ''`)
+		message, kind := p.status("#ac-status")
+		if kind != "error" {
+			t.Errorf("%s: shown as %q, want an error", what, kind)
+		}
+		for _, w := range want {
+			if !strings.Contains(message, w) {
+				t.Errorf("%s: the message %q lacks %q", what, message, w)
+			}
+		}
+		if strings.Contains(message, "NaN") || strings.Contains(message, "undefined") || strings.Contains(message, "[object") {
+			t.Errorf("%s: the message %q is not fit to read", what, message)
+		}
+	}
+
+	// A real second of 440 Hz.
+	tone := sineWAV(t, 44100, 1, 16, []float64{440}, []float64{0.5})
+	tonePath := tempFile(t, "tone 440.wav", tone)
+	load(tonePath, "tone 440.wav")
+	stats := p.text("#ac-source-stats")
+	for _, want := range []string{"1.00 s", "44.1 kHz", "mono"} {
+		if !strings.Contains(stats, want) {
+			t.Errorf("the metadata %q lacks %q", stats, want)
+		}
+	}
+	if !p.visible("#ac-wave") || !p.visible("#ac-audio-in") {
+		t.Error("the waveform and the player must be shown")
+	}
+
+	// The waveform is drawn in the colour of the text, in either theme.
+	ink := func() (pixels int, red float64) {
+		var got struct {
+			N int     `json:"n"`
+			R float64 `json:"r"`
+		}
+		p.run(&got, `() => {
+			const canvas = document.getElementById('ac-wave');
+			const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+			let n = 0;
+			let r = 0;
+			for (let i = 0; i < data.length; i += 4) if (data[i + 3] > 200) { n++; r += data[i]; }
+			return { n, r: n ? r / n : 0 };
+		}`)
+		return got.N, got.R
+	}
+	pixels, before := ink()
+	if pixels < 200 {
+		t.Errorf("the waveform has %d inked pixels", pixels)
+	}
+	p.click("#theme-toggle")
+	p.waitFor(waitTimeout, "the waveform in the other theme", `(was) => {
+		const canvas = document.getElementById('ac-wave');
+		const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+		let n = 0;
+		let r = 0;
+		for (let i = 0; i < data.length; i += 4) if (data[i + 3] > 200) { n++; r += data[i]; }
+		return n > 0 && Math.abs(r / n - was) > 100;
+	}`, before)
+	p.click("#theme-toggle")
+	p.waitFor(waitTimeout, "the waveform in the first theme again", `(was) => {
+		const canvas = document.getElementById('ac-wave');
+		const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+		let n = 0;
+		let r = 0;
+		for (let i = 0; i < data.length; i += 4) if (data[i + 3] > 200) { n++; r += data[i]; }
+		return n > 0 && Math.abs(r / n - was) < 20;
+	}`, before)
+
+	// WAV to Ogg Opus.
+	name, ogg := convertTo("ogg", map[string]string{"#ac-bitrate": "128"})
+	if name != "tone 440.ogg" {
+		t.Fatalf("saved %q, want tone 440.ogg", name)
+	}
+	info, err := audioconv.ReadOgg(ogg)
+	if err != nil {
+		t.Fatalf("the Ogg file is not valid: %v", err)
+	}
+	if info.Channels != 1 || info.InputRate != 48000 || len(info.Packets) < 50 {
+		t.Errorf("the Ogg file has %d channels, input rate %d and %d packets", info.Channels, info.InputRate, len(info.Packets))
+	}
+	if last := info.Granules[len(info.Granules)-1]; last != uint64(info.PreSkip)+48000 {
+		t.Errorf("the last granule is %d, want pre-skip %d + 48000", last, info.PreSkip)
+	}
+	sizes := p.text("#ac-result-stats")
+	for _, want := range []string{"Original", "Result", "Change", "smaller", "resampled to 48 kHz"} {
+		if !strings.Contains(sizes, want) {
+			t.Errorf("the size comparison %q lacks %q", sizes, want)
+		}
+	}
+	opus := p.hear(ogg, 48000, 440)
+	// Opus is written in packets of 20 ms, and a browser plays the last one whole.
+	if opus.Length < 48000 || opus.Length > 48000+960 || opus.Tone < 0.95 || math.Abs(opus.Hertz-440) > 5 {
+		t.Errorf("the browser hears %+v in the Ogg file, want 1 s of 440 Hz", opus)
+	}
+
+	// The Ogg file, fed back in, to MP3.
+	oggPath := tempFile(t, "tone 440.ogg", ogg)
+	load(oggPath, "tone 440.ogg")
+	stats = p.text("#ac-source-stats")
+	// Opus is written in packets of 20 ms, so the second may be a little longer.
+	for _, want := range []string{"1.0", "48 kHz", "mono"} {
+		if !strings.Contains(stats, want) {
+			t.Errorf("the metadata of the Ogg file %q lacks %q", stats, want)
+		}
+	}
+	name, mp3 := convertTo("mp3", map[string]string{"#ac-bitrate": "128"})
+	if name != "tone 440.mp3" {
+		t.Fatalf("saved %q, want tone 440.mp3", name)
+	}
+	m, err := audioconv.ReadMP3(mp3)
+	if err != nil {
+		t.Fatalf("the MP3 file is not valid: %v", err)
+	}
+	if !m.HasInfo || m.Samples < 48000 || m.Samples > 48000+960 || m.Frames[0].Rate != 48000 || m.Frames[1].Kbps != 128 || m.Frames[1].Channel != 1 {
+		t.Errorf("the MP3 file is %+v", m.Frames[:2])
+	}
+	for i, f := range m.Frames {
+		if mp3[f.Offset] != 0xff || mp3[f.Offset+1]&0xe0 != 0xe0 {
+			t.Fatalf("frame %d at %d does not start with the sync word", i, f.Offset)
+		}
+	}
+	heardMP3 := p.hear(mp3, 48000, 440)
+	if heardMP3.Length != m.Samples || heardMP3.Tone < 0.95 || math.Abs(heardMP3.Hertz-440) > 5 || heardMP3.RMS < 0.2 {
+		t.Errorf("the browser hears %+v in the MP3 file, want 1 s of 440 Hz", heardMP3)
+	}
+
+	// WAV to FLAC is lossless.
+	load(tonePath, "tone 440.wav")
+	name, flac := convertTo("flac", map[string]string{"#ac-depth": "16"})
+	if name != "tone 440.flac" || !bytes.HasPrefix(flac, []byte("fLaC")) {
+		t.Fatalf("saved %d bytes as %q, want a FLAC file", len(flac), name)
+	}
+	flacInfo, decoded, err := audioconv.DecodeFLAC(flac)
+	if err != nil {
+		t.Fatalf("the FLAC file fails its own checks: %v", err)
+	}
+	original, err := audioconv.DecodeWAV(tone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The browser's own decoder sets what "the audio that went in" is; it may differ from the file by a rounding.
+	var browser []int32
+	p.run(&browser, `async (encoded) => {
+		const bytes = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0));
+		const buffer = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(bytes.buffer);
+		return Array.from(buffer.getChannelData(0), (v) => Math.max(-32768, Math.min(32767, Math.floor(v * 32768 + 0.5))));
+	}`, base64.StdEncoding.EncodeToString(tone))
+	for i := range original.Ints[0] {
+		if d := browser[i] - original.Ints[0][i]; d < -1 || d > 1 {
+			t.Fatalf("the browser decoded sample %d of the WAV as %d, the file holds %d", i, browser[i], original.Ints[0][i])
+		}
+	}
+	if flacInfo.Rate != 44100 || flacInfo.Channels != 1 || flacInfo.Total != 44100 || !slices.Equal(decoded.Ints[0], browser) {
+		diff, first := int32(0), -1
+		for i := range min(len(decoded.Ints[0]), len(original.Ints[0])) {
+			if d := max(decoded.Ints[0][i]-original.Ints[0][i], original.Ints[0][i]-decoded.Ints[0][i]); d > diff {
+				diff = d
+				if first < 0 {
+					first = i
+				}
+			}
+		}
+		t.Errorf("the FLAC file holds %+v, which is not the audio that went in (largest difference %d, first at %d)", flacInfo, diff, first)
+	}
+	if len(flac) >= len(tone) {
+		t.Errorf("the FLAC file is %d bytes, not smaller than the WAV's %d", len(flac), len(tone))
+	}
+	if h := p.hear(flac, 44100, 440); h.Length != 44100 || h.Tone < 0.99 {
+		t.Errorf("the browser hears %+v in the FLAC file", h)
+	}
+
+	// WAV to WAV: two seconds of stereo, trimmed, mixed to mono and normalised.
+	stereo := sineWAV(t, 44100, 2, 16, []float64{440, 440}, []float64{0.2, 0.1})
+	stereoPath := tempFile(t, "stereo.wav", stereo)
+	load(stereoPath, "stereo.wav")
+	if stats := p.text("#ac-source-stats"); !strings.Contains(stats, "2.00 s") || !strings.Contains(stats, "stereo") {
+		t.Errorf("the metadata %q is not that of two seconds of stereo", stats)
+	}
+	p.click("#ac-normalize")
+	name, wav := convertTo("wav", map[string]string{"#ac-depth": "16", "#ac-channels": "1", "#ac-trim-start": "0.5", "#ac-trim-end": "1.5"})
+	if name != "stereo.wav" {
+		t.Fatalf("saved %q, want stereo.wav", name)
+	}
+	made, err := audioconv.DecodeWAV(wav)
+	if err != nil {
+		t.Fatalf("the WAV file is not valid: %v", err)
+	}
+	if made.Rate != 44100 || len(made.Channels) != 1 || len(made.Ints[0]) != 44100 || made.Bits != 16 {
+		t.Errorf("the WAV file has rate %d, %d channels, %d samples, %d bits; want 44100, 1, 44100, 16", made.Rate, len(made.Channels), len(made.Ints[0]), made.Bits)
+	}
+	peak := int32(0)
+	for _, v := range made.Ints[0] {
+		peak = max(peak, v, -v)
+	}
+	if want := int32(math.Round(math.Pow(10, -1.0/20) * 32768)); peak < want-3 || peak > want+1 {
+		t.Errorf("the peak is %d, want about %d (−1 dBFS)", peak, want)
+	}
+	if h := p.hear(wav, 44100, 440); h.Length != 44100 || h.Channels != 1 || h.Tone < 0.99 {
+		t.Errorf("the browser hears %+v in the WAV file", h)
+	}
+	if steps := p.text("#ac-result-stats"); !strings.Contains(steps, "trimmed to 1.00 s") || !strings.Contains(steps, "normalised") {
+		t.Errorf("the steps %q do not say what was done", steps)
+	}
+
+	// Mistakes are said plainly, and nothing is converted.
+	p.click("#ac-normalize")
+	p.set("#ac-trim-start", "5")
+	p.set("#ac-trim-end", "")
+	p.click("#ac-convert")
+	failure("a trim start beyond the audio", "outside the audio")
+	if p.visible("#ac-result") {
+		t.Error("a failed conversion must not show a result")
+	}
+	p.set("#ac-trim-start", "1.5")
+	p.set("#ac-trim-end", "0.5")
+	p.click("#ac-convert")
+	failure("a trim that ends before it starts", "before the trim end")
+	p.set("#ac-trim-start", "")
+	p.set("#ac-trim-end", "")
+
+	silent := tempFile(t, "silence.wav", sineWAV(t, 44100, 0.5, 16, []float64{440}, []float64{0}))
+	load(silent, "silence.wav")
+	p.click("#ac-normalize")
+	p.click("#ac-convert")
+	failure("normalising silence", "silent")
+	p.click("#ac-normalize")
+
+	p.choose("#ac-drop", tempFile(t, "notes.mp3", []byte("these are not the sound of anything at all, just words")))
+	failure("a file that is not audio", "not an audio file")
+	if p.visible("#ac-source") {
+		t.Error("a file that is not audio must not be shown as audio")
+	}
+	p.run(&disabled, `() => document.getElementById('ac-convert').disabled`)
+	if !disabled {
+		t.Error("Convert must be disabled when nothing could be read")
+	}
+	p.choose("#ac-drop", tempFile(t, "broken.flac", append([]byte("fLaC\x00\x00\x00\x22"), noise(300)...)))
+	failure("a damaged file", "The file broken.flac")
+
+	// What the browser can encode decides what is offered.
+	var support struct{ Opus, AAC, OpusOff, AACOff bool }
+	p.run(&support, `async () => {
+		const off = (format) => document.querySelector('#ac-formats [data-format="' + format + '"]').disabled;
+		const ask = async (config) => typeof AudioEncoder !== 'undefined' && (await AudioEncoder.isConfigSupported(config)).supported === true;
+		return {
+			opus: await ask({ codec: 'opus', sampleRate: 48000, numberOfChannels: 2, bitrate: 128000 }),
+			aac: await ask({ codec: 'mp4a.40.2', sampleRate: 44100, numberOfChannels: 2, bitrate: 128000, aac: { format: 'aac' } }),
+			opusOff: off('ogg') && off('webm'), aacOff: off('m4a'),
+		};
+	}`)
+	if !support.Opus || support.OpusOff {
+		t.Errorf("Opus: supported %v, offered %v", support.Opus, !support.OpusOff)
+	}
+	if support.AAC == support.AACOff {
+		t.Errorf("AAC: supported %v, disabled %v", support.AAC, support.AACOff)
+	}
+	if !support.AAC {
+		if note := p.text("#ac-format-note"); !strings.Contains(note, "M4A (AAC) is unavailable") {
+			t.Errorf("the note %q does not say why M4A is off", note)
+		}
+	}
+
+	// Several files at once: a list, and a ZIP of the results.
+	p.choose("#ac-drop", tonePath, stereoPath)
+	p.wait("two files listed", `() => !document.getElementById('ac-batch').hidden && document.querySelectorAll('#ac-queue tr').length === 2
+		&& !document.getElementById('ac-convert').disabled`)
+	p.click(`#ac-formats [data-format="webm"]`)
+	p.set("#ac-bitrate", "96")
+	p.set("#ac-channels", "0")
+	p.set("#ac-trim-start", "")
+	p.set("#ac-trim-end", "")
+	p.click("#ac-convert")
+	p.wait("both converted", `() => document.getElementById('ac-batch-summary').textContent.includes('→') && !document.getElementById('ac-convert').disabled`)
+	zipName, zipData := p.download(func() { p.click("#ac-download-zip") })
+	bundle, err := zip.NewReader(bytes.NewReader(zipData), int64(len(zipData)))
+	if err != nil || zipName != "converted-audio.zip" || len(bundle.File) != 2 {
+		t.Fatalf("saved %q, which reads as %v with %v", zipName, bundle, err)
+	}
+	for _, f := range bundle.File {
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(rc)
+		rc.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		web, err := audioconv.ReadWebM(data)
+		want := map[string]int{"tone 440.webm": 1, "stereo.webm": 2}[f.Name]
+		if err != nil || want == 0 || web.Channels != want {
+			t.Errorf("entry %q: %v, want a WebM file with %d channels", f.Name, err, want)
+		}
+	}
+
+	// M4A, where the browser can write AAC.
+	if support.AAC {
+		load(tonePath, "tone 440.wav")
+		name, m4a := convertTo("m4a", map[string]string{"#ac-bitrate": "128"})
+		mp4, err := audioconv.ReadM4A(m4a)
+		if name != "tone 440.m4a" || err != nil || mp4.SampleRate != 44100 || mp4.Samples != 44100 {
+			t.Errorf("saved %q as %+v (%v)", name, mp4, err)
+		}
+	}
+}
+
+func TestVideoConverter(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/video-converter/")
+
+	// Probe WebCodecs availability in Chromium; with LU_E2E_REQUIRE_BROWSER=1 it must work.
+	var hasWebCodecs bool
+	p.run(&hasWebCodecs, `() => typeof VideoEncoder === 'function' && typeof VideoDecoder === 'function'`)
+	if !hasWebCodecs {
+		t.Fatal("Chromium E2E browser lacks WebCodecs VideoEncoder/VideoDecoder")
+	}
+
+	// 1. Generate real synthetic 2-second 960x540 MP4 sample clip in-browser.
+	p.click("#vc-sample")
+	p.waitFor(time.Minute, "sample clip loaded", `() => !document.querySelector('#vc-meta-card').hidden && !document.querySelector('#vc-convert').disabled`)
+	if meta := p.text("#vc-meta"); !strings.Contains(meta, "MP4") || !strings.Contains(meta, "960×540") || strings.Contains(meta, "NaN") || strings.Contains(meta, "undefined") {
+		t.Fatalf("unexpected sample metadata: %q", meta)
+	}
+	var inSrc string
+	p.run(&inSrc, `() => document.querySelector('#vc-in-video').getAttribute('src') || ''`)
+	if !strings.HasPrefix(inSrc, "blob:") {
+		t.Errorf("expected blob: URL on input video preview, got %q", inSrc)
+	}
+
+	// Parse the generated sample MP4 size shown in the dropzone footer (avoids fetch(blob:) under connect-src 'self').
+	sampleSizeText := p.text("#vc-drop .dropzone-file-size")
+	var sampleApproxBytes float64
+	switch {
+	case strings.HasSuffix(sampleSizeText, " MB"):
+		v, err := strconv.ParseFloat(strings.TrimSuffix(sampleSizeText, " MB"), 64)
+		if err != nil {
+			t.Fatalf("parse sample MB size %q: %v", sampleSizeText, err)
+		}
+		sampleApproxBytes = v * 1024 * 1024
+	case strings.HasSuffix(sampleSizeText, " KB"):
+		v, err := strconv.ParseFloat(strings.TrimSuffix(sampleSizeText, " KB"), 64)
+		if err != nil {
+			t.Fatalf("parse sample KB size %q: %v", sampleSizeText, err)
+		}
+		sampleApproxBytes = v * 1024
+	default:
+		t.Fatalf("unexpected sample size text: %q", sampleSizeText)
+	}
+	if sampleApproxBytes < 10_000 {
+		t.Fatalf("generated sample MP4 unexpectedly small: %q", sampleSizeText)
+	}
+
+	// 2. Convert MP4 -> WebM: verify EBML 1A 45 DF A3 + webm DocType + VideoDecoder decodes frames!
+	p.click("#vc-fmt-webm")
+	p.click("#vc-convert")
+	msg, kind := p.waitStatus("#vc-status")
+	if kind != "ok" {
+		t.Fatalf("MP4->WebM failed: %q (%s)", msg, kind)
+	}
+	webmName, webmBytes := p.download(func() { p.click("#vc-download") })
+	if webmName != "sample-clip.webm" {
+		t.Errorf("WebM filename = %q, want sample-clip.webm", webmName)
+	}
+	if len(webmBytes) < 32 || !bytes.Equal(webmBytes[:4], []byte{0x1A, 0x45, 0xDF, 0xA3}) {
+		t.Fatalf("WebM output missing EBML magic: len=%d", len(webmBytes))
+	}
+	ebml, err := videoconv.ParseEBML(webmBytes)
+	if err != nil {
+		t.Fatalf("ParseEBML on downloaded WebM failed: %v", err)
+	}
+	if ebml.DocType != "webm" || !ebml.HasCues || len(ebml.Tracks) == 0 {
+		t.Fatalf("unexpected WebM structure: docType=%q cues=%v tracks=%d", ebml.DocType, ebml.HasCues, len(ebml.Tracks))
+	}
+	var webmVideo *videoconv.EBMLTrack
+	for i := range ebml.Tracks {
+		if ebml.Tracks[i].Kind == "video" {
+			webmVideo = &ebml.Tracks[i]
+			break
+		}
+	}
+	if webmVideo == nil || len(webmVideo.Samples) < 10 {
+		t.Fatalf("WebM missing decoded video samples: %+v", webmVideo)
+	}
+	// Verify browser VideoDecoder decodes the muxed WebM video frames!
+	type chunkSpec struct {
+		Data string `json:"data"`
+		Key  bool   `json:"key"`
+		Ts   int64  `json:"ts"`
+		Dur  int64  `json:"dur"`
+	}
+	decodeCount := min(len(webmVideo.Samples), 12)
+	chunks := make([]chunkSpec, decodeCount)
+	for i := range decodeCount {
+		s := webmVideo.Samples[i]
+		chunks[i] = chunkSpec{
+			Data: base64.StdEncoding.EncodeToString(webmBytes[s.Offset : s.Offset+int64(s.Size)]),
+			Key:  s.IsKeyframe,
+			Ts:   s.TimestampUs,
+			Dur:  s.DurationUs,
+		}
+	}
+	var decodedFrames struct {
+		Count  int `json:"count"`
+		Width  int `json:"width"`
+		Height int `json:"height"`
+	}
+	p.run(&decodedFrames, `async (codec, w, h, chunks) => {
+		let count = 0, outW = 0, outH = 0, err = null;
+		const dec = new VideoDecoder({
+			output: (frame) => {
+				count++;
+				outW = frame.displayWidth;
+				outH = frame.displayHeight;
+				frame.close();
+			},
+			error: (e) => { err = e; },
+		});
+		dec.configure({ codec, codedWidth: w, codedHeight: h });
+		for (const c of chunks) {
+			const bin = atob(c.data);
+			const u8 = new Uint8Array(bin.length);
+			for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+			dec.decode(new EncodedVideoChunk({ type: c.key ? 'key' : 'delta', timestamp: c.ts, duration: c.dur, data: u8 }));
+		}
+		await dec.flush();
+		dec.close();
+		if (err) throw err;
+		return { count, width: outW, height: outH };
+	}`, webmVideo.CodecString, webmVideo.Width, webmVideo.Height, chunks)
+	if decodedFrames.Count != decodeCount || decodedFrames.Width != 960 || decodedFrames.Height != 540 {
+		t.Errorf("WebM VideoDecoder check got %+v, want count=%d 960x540", decodedFrames, decodeCount)
+	}
+
+	// 3. Compress MP4 with Compact + 480p + Strip audio -> verify valid ftyp/moov/mdat MP4, 480p, no audio, smaller size!
+	p.click("#vc-fmt-mp4")
+	p.set("#vc-preset", "compact")
+	p.set("#vc-res", "480p")
+	p.click("#vc-strip-audio")
+	p.click("#vc-convert")
+	msg, kind = p.waitStatus("#vc-status")
+	if kind != "ok" {
+		t.Fatalf("MP4 compress failed: %q (%s)", msg, kind)
+	}
+	mp4Name, mp4Bytes := p.download(func() { p.click("#vc-download") })
+	if mp4Name != "sample-clip.mp4" {
+		t.Errorf("MP4 filename = %q, want sample-clip.mp4", mp4Name)
+	}
+	if len(mp4Bytes) < 32 || string(mp4Bytes[4:8]) != "ftyp" {
+		t.Fatalf("compressed MP4 missing ftyp box")
+	}
+	compMP4, err := videoconv.ParseMP4(mp4Bytes)
+	if err != nil {
+		t.Fatalf("ParseMP4 on compressed MP4 failed: %v", err)
+	}
+	if len(compMP4.Tracks) != 1 || compMP4.Tracks[0].Kind != "video" {
+		t.Fatalf("expected 1 video-only track after Strip audio, got %d tracks: %+v", len(compMP4.Tracks), compMP4.Tracks)
+	}
+	if compMP4.Tracks[0].Width != 854 || compMP4.Tracks[0].Height != 480 {
+		t.Errorf("compressed MP4 dims = %dx%d, want 854x480", compMP4.Tracks[0].Width, compMP4.Tracks[0].Height)
+	}
+	if float64(len(mp4Bytes)) >= sampleApproxBytes {
+		t.Errorf("compressed MP4 (%d B) is not smaller than sample input (%s)", len(mp4Bytes), sampleSizeText)
+	}
+	if statsText := p.text("#vc-result-stats"); strings.Contains(statsText, "NaN") || strings.Contains(statsText, "undefined") || !strings.Contains(statsText, "smaller") {
+		t.Errorf("unexpected result stats: %q", statsText)
+	}
+
+	// 4. Convert MP4 -> Animated GIF: verify GIF89a + Netscape loop + 0x3B terminator + stdlib decode!
+	p.click("#vc-fmt-gif")
+	p.click("#vc-convert")
+	msg, kind = p.waitStatus("#vc-status")
+	if kind != "ok" {
+		t.Fatalf("MP4->GIF failed: %q (%s)", msg, kind)
+	}
+	gifName, gifBytes := p.download(func() { p.click("#vc-download") })
+	if gifName != "sample-clip.gif" {
+		t.Errorf("GIF filename = %q, want sample-clip.gif", gifName)
+	}
+	if !bytes.HasPrefix(gifBytes, []byte("GIF89a")) || gifBytes[len(gifBytes)-1] != 0x3B {
+		t.Fatalf("invalid GIF header/terminator")
+	}
+	gifInfo, err := videoconv.InspectGIF(gifBytes)
+	if err != nil {
+		t.Fatalf("InspectGIF failed: %v", err)
+	}
+	if !gifInfo.HasNetscape || gifInfo.Width > 480 || gifInfo.Height > 480 || gifInfo.FrameCount < 2 {
+		t.Errorf("unexpected GIF metadata: %+v", gifInfo)
+	}
+	if decodedGIF, err := gif.DecodeAll(bytes.NewReader(gifBytes)); err != nil || len(decodedGIF.Image) != gifInfo.FrameCount {
+		t.Errorf("stdlib gif.DecodeAll failed: err=%v", err)
+	}
+
+	// 5. Extract Audio -> WAV: verify valid RIFF/WAVE header!
+	p.click("#vc-fmt-wav")
+	p.click("#vc-convert")
+	msg, kind = p.waitStatus("#vc-status")
+	if kind != "ok" {
+		t.Fatalf("Extract WAV failed: %q (%s)", msg, kind)
+	}
+	wavName, wavBytes := p.download(func() { p.click("#vc-download") })
+	if wavName != "sample-clip.wav" {
+		t.Errorf("WAV filename = %q, want sample-clip.wav", wavName)
+	}
+	if len(wavBytes) <= 44 || string(wavBytes[0:4]) != "RIFF" || string(wavBytes[8:12]) != "WAVE" {
+		t.Fatalf("invalid WAV output: len=%d", len(wavBytes))
+	}
+
+	// 6. Extract Audio -> OGG/Opus: verify OggS + OpusHead + CRCs!
+	p.click("#vc-fmt-ogg")
+	p.click("#vc-convert")
+	msg, kind = p.waitStatus("#vc-status")
+	if kind != "ok" {
+		t.Fatalf("Extract OGG/Opus failed: %q (%s)", msg, kind)
+	}
+	oggName, oggBytes := p.download(func() { p.click("#vc-download") })
+	if oggName != "sample-clip.ogg" {
+		t.Errorf("OGG filename = %q, want sample-clip.ogg", oggName)
+	}
+	oggInfo, err := videoconv.VerifyOggOpus(oggBytes)
+	if err != nil || oggInfo.DurationSec < 1.5 {
+		t.Fatalf("VerifyOggOpus failed: info=%+v err=%v", oggInfo, err)
+	}
+
+	// 7. Failure paths: corrupt non-video file, unsupported AVI, and >30s GIF guard!
+	badFile := tempFile(t, "corrupt.bin", []byte("definitely not a video file"))
+	p.choose("#vc-drop", badFile)
+	p.wait("corrupt error", `() => document.querySelector('#vc-status .status-error').textContent !== ''`)
+	if errMsg, errKind := p.status("#vc-status"); errKind != "error" || errMsg == "" {
+		t.Errorf("corrupt file status = %q (%s), want error", errMsg, errKind)
+	}
+
+	aviFile := tempFile(t, "legacy.avi", []byte{'R', 'I', 'F', 'F', 64, 0, 0, 0, 'A', 'V', 'I', ' ', 0, 0, 0, 0})
+	p.choose("#vc-drop", aviFile)
+	p.wait("AVI error", `() => document.querySelector('#vc-status .status-error').textContent.includes('AVI')`)
+	if errMsg, errKind := p.status("#vc-status"); errKind != "error" || !strings.Contains(errMsg, "AVI") {
+		t.Errorf("AVI file status = %q (%s), want AVI error", errMsg, errKind)
+	}
+
+	// Synthesize a valid 35-second MP4 container to verify the 30-second GIF cap!
+	longMP4, err := videoconv.MuxMP4(videoconv.MP4MuxConfig{
+		Width:       640,
+		Height:      360,
+		VideoConfig: []byte{0x01, 0x42, 0x00, 0x1F, 0xFF, 0xE1, 0x00, 0x04, 0x67, 0x42, 0x00, 0x1F, 0x01, 0x00, 0x02, 0x68, 0xCE},
+		VideoSamples: []videoconv.MP4Sample{
+			{TimestampUs: 0, DurationUs: 35_000_000, IsKeyframe: true, Data: []byte{0, 0, 0, 4, 0x65, 1, 2, 3}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	longFile := tempFile(t, "long-clip.mp4", longMP4)
+	p.choose("#vc-drop", longFile)
+	p.wait("long clip loaded", `() => document.querySelector('#vc-meta').textContent.includes('35.0 s')`)
+	p.click("#vc-fmt-gif")
+	p.wait("GIF >30s warning visible", `() => !document.querySelector('#vc-gif-warning').hidden && document.querySelector('#vc-convert').disabled`)
+	if warn := p.text("#vc-gif-warning"); !strings.Contains(warn, "30 seconds") {
+		t.Errorf("GIF warning = %q, want mention of 30 seconds", warn)
+	}
+
+	// 8. Global assertions: zero WASM calls, zero inline styles, zero external requests.
+	if calls := p.wasmCalls(); len(calls) != 0 {
+		t.Errorf("video-converter loaded WASM unexpectedly: %+v", calls)
+	}
+	p.noInlineStyles()
+	p.mu.Lock()
+	for _, reqURL := range p.requests {
+		if !strings.HasPrefix(reqURL, baseURL) && !strings.HasPrefix(reqURL, "blob:") && !strings.HasPrefix(reqURL, "data:") {
+			t.Errorf("unexpected external network request: %s", reqURL)
+		}
+	}
+	p.mu.Unlock()
 }
