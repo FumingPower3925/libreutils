@@ -647,6 +647,7 @@ func TestSmallScreens(t *testing.T) {
 		{"Import tab", "markdown-table", []string{"#mt-tab-import-tab", "#mt-import-sample-csv", "#mt-import-run"}, `() => document.getElementById('mt-output').textContent.trim() !== ''`},
 		{"Load sample", "audio-converter", []string{"#ac-sample"}, `() => !document.getElementById('ac-source').hidden && !document.getElementById('ac-convert').disabled`},
 		{"Load sample", "diff-checker", []string{"#dc-sample"}, `() => document.getElementById('dc-summary').textContent.trim() !== ''`},
+		{"Generate sample", "video-converter", []string{"#vc-sample"}, `() => !document.getElementById('vc-meta-card').hidden`},
 	} {
 		p.viewport(320, 640, true)
 		p.open(baseURL + "/tools/" + tc.tool + "/")

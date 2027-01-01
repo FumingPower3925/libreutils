@@ -70,6 +70,7 @@ import (
 	"github.com/FumingPower3925/libreutils/pkg/tools/totptool"
 	"github.com/FumingPower3925/libreutils/pkg/tools/urltool"
 	"github.com/FumingPower3925/libreutils/pkg/tools/uuidulid"
+	"github.com/FumingPower3925/libreutils/pkg/tools/videoconv"
 
 	"github.com/FumingPower3925/libreutils/pkg/tools/bindec"
 	"github.com/FumingPower3925/libreutils/pkg/tools/codefmt"
@@ -9512,4 +9513,271 @@ func TestAudioConverter(t *testing.T) {
 			t.Errorf("saved %q as %+v (%v)", name, mp4, err)
 		}
 	}
+}
+
+func TestVideoConverter(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/video-converter/")
+
+	// Probe WebCodecs availability in Chromium; with LU_E2E_REQUIRE_BROWSER=1 it must work.
+	var hasWebCodecs bool
+	p.run(&hasWebCodecs, `() => typeof VideoEncoder === 'function' && typeof VideoDecoder === 'function'`)
+	if !hasWebCodecs {
+		t.Fatal("Chromium E2E browser lacks WebCodecs VideoEncoder/VideoDecoder")
+	}
+
+	// 1. Generate real synthetic 2-second 960x540 MP4 sample clip in-browser.
+	p.click("#vc-sample")
+	p.waitFor(time.Minute, "sample clip loaded", `() => !document.querySelector('#vc-meta-card').hidden && !document.querySelector('#vc-convert').disabled`)
+	if meta := p.text("#vc-meta"); !strings.Contains(meta, "MP4") || !strings.Contains(meta, "960×540") || strings.Contains(meta, "NaN") || strings.Contains(meta, "undefined") {
+		t.Fatalf("unexpected sample metadata: %q", meta)
+	}
+	var inSrc string
+	p.run(&inSrc, `() => document.querySelector('#vc-in-video').getAttribute('src') || ''`)
+	if !strings.HasPrefix(inSrc, "blob:") {
+		t.Errorf("expected blob: URL on input video preview, got %q", inSrc)
+	}
+
+	// Parse the generated sample MP4 size shown in the dropzone footer (avoids fetch(blob:) under connect-src 'self').
+	sampleSizeText := p.text("#vc-drop .dropzone-file-size")
+	var sampleApproxBytes float64
+	switch {
+	case strings.HasSuffix(sampleSizeText, " MB"):
+		v, err := strconv.ParseFloat(strings.TrimSuffix(sampleSizeText, " MB"), 64)
+		if err != nil {
+			t.Fatalf("parse sample MB size %q: %v", sampleSizeText, err)
+		}
+		sampleApproxBytes = v * 1024 * 1024
+	case strings.HasSuffix(sampleSizeText, " KB"):
+		v, err := strconv.ParseFloat(strings.TrimSuffix(sampleSizeText, " KB"), 64)
+		if err != nil {
+			t.Fatalf("parse sample KB size %q: %v", sampleSizeText, err)
+		}
+		sampleApproxBytes = v * 1024
+	default:
+		t.Fatalf("unexpected sample size text: %q", sampleSizeText)
+	}
+	if sampleApproxBytes < 10_000 {
+		t.Fatalf("generated sample MP4 unexpectedly small: %q", sampleSizeText)
+	}
+
+	// 2. Convert MP4 -> WebM: verify EBML 1A 45 DF A3 + webm DocType + VideoDecoder decodes frames!
+	p.click("#vc-fmt-webm")
+	p.click("#vc-convert")
+	msg, kind := p.waitStatus("#vc-status")
+	if kind != "ok" {
+		t.Fatalf("MP4->WebM failed: %q (%s)", msg, kind)
+	}
+	webmName, webmBytes := p.download(func() { p.click("#vc-download") })
+	if webmName != "sample-clip.webm" {
+		t.Errorf("WebM filename = %q, want sample-clip.webm", webmName)
+	}
+	if len(webmBytes) < 32 || !bytes.Equal(webmBytes[:4], []byte{0x1A, 0x45, 0xDF, 0xA3}) {
+		t.Fatalf("WebM output missing EBML magic: len=%d", len(webmBytes))
+	}
+	ebml, err := videoconv.ParseEBML(webmBytes)
+	if err != nil {
+		t.Fatalf("ParseEBML on downloaded WebM failed: %v", err)
+	}
+	if ebml.DocType != "webm" || !ebml.HasCues || len(ebml.Tracks) == 0 {
+		t.Fatalf("unexpected WebM structure: docType=%q cues=%v tracks=%d", ebml.DocType, ebml.HasCues, len(ebml.Tracks))
+	}
+	var webmVideo *videoconv.EBMLTrack
+	for i := range ebml.Tracks {
+		if ebml.Tracks[i].Kind == "video" {
+			webmVideo = &ebml.Tracks[i]
+			break
+		}
+	}
+	if webmVideo == nil || len(webmVideo.Samples) < 10 {
+		t.Fatalf("WebM missing decoded video samples: %+v", webmVideo)
+	}
+	// Verify browser VideoDecoder decodes the muxed WebM video frames!
+	type chunkSpec struct {
+		Data string `json:"data"`
+		Key  bool   `json:"key"`
+		Ts   int64  `json:"ts"`
+		Dur  int64  `json:"dur"`
+	}
+	decodeCount := min(len(webmVideo.Samples), 12)
+	chunks := make([]chunkSpec, decodeCount)
+	for i := range decodeCount {
+		s := webmVideo.Samples[i]
+		chunks[i] = chunkSpec{
+			Data: base64.StdEncoding.EncodeToString(webmBytes[s.Offset : s.Offset+int64(s.Size)]),
+			Key:  s.IsKeyframe,
+			Ts:   s.TimestampUs,
+			Dur:  s.DurationUs,
+		}
+	}
+	var decodedFrames struct {
+		Count  int `json:"count"`
+		Width  int `json:"width"`
+		Height int `json:"height"`
+	}
+	p.run(&decodedFrames, `async (codec, w, h, chunks) => {
+		let count = 0, outW = 0, outH = 0, err = null;
+		const dec = new VideoDecoder({
+			output: (frame) => {
+				count++;
+				outW = frame.displayWidth;
+				outH = frame.displayHeight;
+				frame.close();
+			},
+			error: (e) => { err = e; },
+		});
+		dec.configure({ codec, codedWidth: w, codedHeight: h });
+		for (const c of chunks) {
+			const bin = atob(c.data);
+			const u8 = new Uint8Array(bin.length);
+			for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+			dec.decode(new EncodedVideoChunk({ type: c.key ? 'key' : 'delta', timestamp: c.ts, duration: c.dur, data: u8 }));
+		}
+		await dec.flush();
+		dec.close();
+		if (err) throw err;
+		return { count, width: outW, height: outH };
+	}`, webmVideo.CodecString, webmVideo.Width, webmVideo.Height, chunks)
+	if decodedFrames.Count != decodeCount || decodedFrames.Width != 960 || decodedFrames.Height != 540 {
+		t.Errorf("WebM VideoDecoder check got %+v, want count=%d 960x540", decodedFrames, decodeCount)
+	}
+
+	// 3. Compress MP4 with Compact + 480p + Strip audio -> verify valid ftyp/moov/mdat MP4, 480p, no audio, smaller size!
+	p.click("#vc-fmt-mp4")
+	p.set("#vc-preset", "compact")
+	p.set("#vc-res", "480p")
+	p.click("#vc-strip-audio")
+	p.click("#vc-convert")
+	msg, kind = p.waitStatus("#vc-status")
+	if kind != "ok" {
+		t.Fatalf("MP4 compress failed: %q (%s)", msg, kind)
+	}
+	mp4Name, mp4Bytes := p.download(func() { p.click("#vc-download") })
+	if mp4Name != "sample-clip.mp4" {
+		t.Errorf("MP4 filename = %q, want sample-clip.mp4", mp4Name)
+	}
+	if len(mp4Bytes) < 32 || string(mp4Bytes[4:8]) != "ftyp" {
+		t.Fatalf("compressed MP4 missing ftyp box")
+	}
+	compMP4, err := videoconv.ParseMP4(mp4Bytes)
+	if err != nil {
+		t.Fatalf("ParseMP4 on compressed MP4 failed: %v", err)
+	}
+	if len(compMP4.Tracks) != 1 || compMP4.Tracks[0].Kind != "video" {
+		t.Fatalf("expected 1 video-only track after Strip audio, got %d tracks: %+v", len(compMP4.Tracks), compMP4.Tracks)
+	}
+	if compMP4.Tracks[0].Width != 854 || compMP4.Tracks[0].Height != 480 {
+		t.Errorf("compressed MP4 dims = %dx%d, want 854x480", compMP4.Tracks[0].Width, compMP4.Tracks[0].Height)
+	}
+	if float64(len(mp4Bytes)) >= sampleApproxBytes {
+		t.Errorf("compressed MP4 (%d B) is not smaller than sample input (%s)", len(mp4Bytes), sampleSizeText)
+	}
+	if statsText := p.text("#vc-result-stats"); strings.Contains(statsText, "NaN") || strings.Contains(statsText, "undefined") || !strings.Contains(statsText, "smaller") {
+		t.Errorf("unexpected result stats: %q", statsText)
+	}
+
+	// 4. Convert MP4 -> Animated GIF: verify GIF89a + Netscape loop + 0x3B terminator + stdlib decode!
+	p.click("#vc-fmt-gif")
+	p.click("#vc-convert")
+	msg, kind = p.waitStatus("#vc-status")
+	if kind != "ok" {
+		t.Fatalf("MP4->GIF failed: %q (%s)", msg, kind)
+	}
+	gifName, gifBytes := p.download(func() { p.click("#vc-download") })
+	if gifName != "sample-clip.gif" {
+		t.Errorf("GIF filename = %q, want sample-clip.gif", gifName)
+	}
+	if !bytes.HasPrefix(gifBytes, []byte("GIF89a")) || gifBytes[len(gifBytes)-1] != 0x3B {
+		t.Fatalf("invalid GIF header/terminator")
+	}
+	gifInfo, err := videoconv.InspectGIF(gifBytes)
+	if err != nil {
+		t.Fatalf("InspectGIF failed: %v", err)
+	}
+	if !gifInfo.HasNetscape || gifInfo.Width > 480 || gifInfo.Height > 480 || gifInfo.FrameCount < 2 {
+		t.Errorf("unexpected GIF metadata: %+v", gifInfo)
+	}
+	if decodedGIF, err := gif.DecodeAll(bytes.NewReader(gifBytes)); err != nil || len(decodedGIF.Image) != gifInfo.FrameCount {
+		t.Errorf("stdlib gif.DecodeAll failed: err=%v", err)
+	}
+
+	// 5. Extract Audio -> WAV: verify valid RIFF/WAVE header!
+	p.click("#vc-fmt-wav")
+	p.click("#vc-convert")
+	msg, kind = p.waitStatus("#vc-status")
+	if kind != "ok" {
+		t.Fatalf("Extract WAV failed: %q (%s)", msg, kind)
+	}
+	wavName, wavBytes := p.download(func() { p.click("#vc-download") })
+	if wavName != "sample-clip.wav" {
+		t.Errorf("WAV filename = %q, want sample-clip.wav", wavName)
+	}
+	if len(wavBytes) <= 44 || string(wavBytes[0:4]) != "RIFF" || string(wavBytes[8:12]) != "WAVE" {
+		t.Fatalf("invalid WAV output: len=%d", len(wavBytes))
+	}
+
+	// 6. Extract Audio -> OGG/Opus: verify OggS + OpusHead + CRCs!
+	p.click("#vc-fmt-ogg")
+	p.click("#vc-convert")
+	msg, kind = p.waitStatus("#vc-status")
+	if kind != "ok" {
+		t.Fatalf("Extract OGG/Opus failed: %q (%s)", msg, kind)
+	}
+	oggName, oggBytes := p.download(func() { p.click("#vc-download") })
+	if oggName != "sample-clip.ogg" {
+		t.Errorf("OGG filename = %q, want sample-clip.ogg", oggName)
+	}
+	oggInfo, err := videoconv.VerifyOggOpus(oggBytes)
+	if err != nil || oggInfo.DurationSec < 1.5 {
+		t.Fatalf("VerifyOggOpus failed: info=%+v err=%v", oggInfo, err)
+	}
+
+	// 7. Failure paths: corrupt non-video file, unsupported AVI, and >30s GIF guard!
+	badFile := tempFile(t, "corrupt.bin", []byte("definitely not a video file"))
+	p.choose("#vc-drop", badFile)
+	p.wait("corrupt error", `() => document.querySelector('#vc-status .status-error').textContent !== ''`)
+	if errMsg, errKind := p.status("#vc-status"); errKind != "error" || errMsg == "" {
+		t.Errorf("corrupt file status = %q (%s), want error", errMsg, errKind)
+	}
+
+	aviFile := tempFile(t, "legacy.avi", []byte{'R', 'I', 'F', 'F', 64, 0, 0, 0, 'A', 'V', 'I', ' ', 0, 0, 0, 0})
+	p.choose("#vc-drop", aviFile)
+	p.wait("AVI error", `() => document.querySelector('#vc-status .status-error').textContent.includes('AVI')`)
+	if errMsg, errKind := p.status("#vc-status"); errKind != "error" || !strings.Contains(errMsg, "AVI") {
+		t.Errorf("AVI file status = %q (%s), want AVI error", errMsg, errKind)
+	}
+
+	// Synthesize a valid 35-second MP4 container to verify the 30-second GIF cap!
+	longMP4, err := videoconv.MuxMP4(videoconv.MP4MuxConfig{
+		Width:       640,
+		Height:      360,
+		VideoConfig: []byte{0x01, 0x42, 0x00, 0x1F, 0xFF, 0xE1, 0x00, 0x04, 0x67, 0x42, 0x00, 0x1F, 0x01, 0x00, 0x02, 0x68, 0xCE},
+		VideoSamples: []videoconv.MP4Sample{
+			{TimestampUs: 0, DurationUs: 35_000_000, IsKeyframe: true, Data: []byte{0, 0, 0, 4, 0x65, 1, 2, 3}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	longFile := tempFile(t, "long-clip.mp4", longMP4)
+	p.choose("#vc-drop", longFile)
+	p.wait("long clip loaded", `() => document.querySelector('#vc-meta').textContent.includes('35.0 s')`)
+	p.click("#vc-fmt-gif")
+	p.wait("GIF >30s warning visible", `() => !document.querySelector('#vc-gif-warning').hidden && document.querySelector('#vc-convert').disabled`)
+	if warn := p.text("#vc-gif-warning"); !strings.Contains(warn, "30 seconds") {
+		t.Errorf("GIF warning = %q, want mention of 30 seconds", warn)
+	}
+
+	// 8. Global assertions: zero WASM calls, zero inline styles, zero external requests.
+	if calls := p.wasmCalls(); len(calls) != 0 {
+		t.Errorf("video-converter loaded WASM unexpectedly: %+v", calls)
+	}
+	p.noInlineStyles()
+	p.mu.Lock()
+	for _, reqURL := range p.requests {
+		if !strings.HasPrefix(reqURL, baseURL) && !strings.HasPrefix(reqURL, "blob:") && !strings.HasPrefix(reqURL, "data:") {
+			t.Errorf("unexpected external network request: %s", reqURL)
+		}
+	}
+	p.mu.Unlock()
 }

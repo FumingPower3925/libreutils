@@ -122,6 +122,8 @@ var toolGlyphs = map[string]glyphPath{
 	"url-parser": {"M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM3.5 12h17M12 3.5c-2.4 2.3-3.6 5.1-3.6 8.5s1.2 6.2 3.6 8.5M12 3.5c2.4 2.3 3.6 5.1 3.6 8.5s-1.2 6.2-3.6 8.5"},
 	// An identifier card with segmented hexadecimal groups.
 	"uuid-ulid": {"M3 5.5h18v13H3zM6 10h4.5M12.5 10h2M16.5 10h1.5M6 14h2M10 14h4.5M16.5 14h1.5"},
+	// A film frame with a play triangle in the center.
+	"video-converter": {"M3.5 5h17v14h-17zM7 5v14M17 5v14M3.5 9.5H7M3.5 14.5H7M17 9.5h3.5M17 14.5h3.5M10.5 9.5l4.5 2.5-4.5 2.5z"},
 	// Lines of text, the last one short, and the caret after it.
 	"word-counter": {"M4 6.5h16M4 11h16M4 15.5h8M15.5 13.5v4.5"},
 }

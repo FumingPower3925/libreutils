@@ -63,6 +63,7 @@ import (
 	unicodeinspector "github.com/FumingPower3925/libreutils/internal/tools/unicode-inspector"
 	urlparser "github.com/FumingPower3925/libreutils/internal/tools/url-parser"
 	uuidulidtool "github.com/FumingPower3925/libreutils/internal/tools/uuid-ulid"
+	videoconverter "github.com/FumingPower3925/libreutils/internal/tools/video-converter"
 	wordcounter "github.com/FumingPower3925/libreutils/internal/tools/word-counter"
 )
 
@@ -123,5 +124,6 @@ var All = []registry.Tool{
 	unicodeinspector.Tool,
 	urlparser.Tool,
 	uuidulidtool.Tool,
+	videoconverter.Tool,
 	wordcounter.Tool,
 }
