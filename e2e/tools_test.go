@@ -51,6 +51,7 @@ import (
 	"github.com/FumingPower3925/libreutils/pkg/tools/envelope"
 	envelopev2 "github.com/FumingPower3925/libreutils/pkg/tools/envelope/v2"
 	"github.com/FumingPower3925/libreutils/pkg/tools/imagecompress"
+	"github.com/FumingPower3925/libreutils/pkg/tools/imgconv"
 	"github.com/FumingPower3925/libreutils/pkg/tools/jsonfmt"
 	"github.com/FumingPower3925/libreutils/pkg/tools/jwttool"
 	"github.com/FumingPower3925/libreutils/pkg/tools/metadatascrubber"
@@ -58,6 +59,7 @@ import (
 	"github.com/FumingPower3925/libreutils/pkg/tools/numbase"
 	"github.com/FumingPower3925/libreutils/pkg/tools/passhash"
 	"github.com/FumingPower3925/libreutils/pkg/tools/password"
+	"github.com/FumingPower3925/libreutils/pkg/tools/pdfconv"
 	"github.com/FumingPower3925/libreutils/pkg/tools/pdftool"
 	"github.com/FumingPower3925/libreutils/pkg/tools/qrcode"
 	"github.com/FumingPower3925/libreutils/pkg/tools/regextool"
@@ -8809,5 +8811,305 @@ func TestConfigConverter(t *testing.T) {
 	p.wait("the size", `() => document.querySelector('#cc-input-size').textContent.startsWith('2 lines')`)
 	if p.value("#cc-output") != "" {
 		t.Error("white space converts to something")
+	}
+}
+
+func makeAlphaPNG(t *testing.T, w, h int) []byte {
+	t.Helper()
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	for y := range h {
+		for x := range w {
+			a := uint8(255)
+			if x < w/2 {
+				a = 0
+			}
+			img.SetNRGBA(x, y, color.NRGBA{R: 200, G: 67, B: 38, A: a})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func makeRichJPEG(t *testing.T, w, h, quality int) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := range h {
+		for x := range w {
+			img.SetRGBA(x, y, color.RGBA{
+				R: uint8((x * 255) / max(1, w)),
+				G: uint8((y * 255) / max(1, h)),
+				B: uint8(((x ^ y) * 3) & 0xFF),
+				A: 255,
+			})
+		}
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: quality}); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestImageConverter(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/image-converter/")
+
+	pngPath := tempFile(t, "badge.png", makeAlphaPNG(t, 128, 64))
+	jpgPath := tempFile(t, "photo.jpg", makeRichJPEG(t, 160, 120, 90))
+
+	// Batch upload two images and convert to WebP (default).
+	p.choose("#iconv-drop", pngPath, jpgPath)
+	p.wait("batch converted", `() => document.querySelectorAll('#iconv-table-body tr').length === 2 && !document.querySelector('#iconv-download-zip').disabled`)
+
+	bodyText := p.text("#iconv-table-body")
+	if strings.Contains(bodyText, "NaN") || strings.Contains(bodyText, "undefined") {
+		t.Errorf("queue table contains NaN/undefined: %q", bodyText)
+	}
+
+	// Switch to 24-bit BMP with custom matte #112233 and verify single download via Go imgconv.DecodeBMP.
+	p.set("#iconv-format", "bmp")
+	p.wait("BMP auto-converted", `() => !document.querySelector('#iconv-convert-btn').disabled && document.querySelector('#iconv-table-body').textContent.includes('badge.bmp')`)
+	p.fill("#iconv-matte", "#112233")
+	p.click("#iconv-convert-btn")
+	p.wait("BMP matte converted", `() => !document.querySelector('#iconv-convert-btn').disabled && document.querySelector('#iconv-table-body').textContent.includes('badge.bmp')`)
+
+	dlFirst := p.find(`() => document.querySelector('#iconv-table-body tr:first-child button[aria-label^="Download "]')`)
+	bmpName, bmpBytes := p.download(func() { p.click(dlFirst) })
+	if bmpName != "badge.bmp" {
+		t.Errorf("BMP download name = %q, want badge.bmp", bmpName)
+	}
+	dec, err := imgconv.DecodeBMP(bmpBytes)
+	if err != nil || dec.Width != 128 || dec.Height != 64 || dec.BitsPerPixel != 24 {
+		t.Fatalf("DecodeBMP failed: err=%v dec=%dx%d bpp=%d", err, dec.Width, dec.Height, dec.BitsPerPixel)
+	}
+	// Left half was transparent -> composited onto matte #112233 (17, 34, 51).
+	if dec.RGBA[0] != 0x11 || dec.RGBA[1] != 0x22 || dec.RGBA[2] != 0x33 {
+		t.Errorf("BMP matte pixel = [%02x %02x %02x], want [11 22 33]", dec.RGBA[0], dec.RGBA[1], dec.RGBA[2])
+	}
+
+	// Switch to multi-size ICO and download batch ZIP.
+	p.set("#iconv-format", "ico")
+	p.wait("ICO converted", `() => document.querySelector('#iconv-table-body').textContent.includes('badge.ico') && !document.querySelector('#iconv-download-zip').disabled`)
+	zipName, zipBytes := p.download(func() { p.click("#iconv-download-zip") })
+	if zipName != "converted-images.zip" {
+		t.Errorf("ZIP name = %q, want converted-images.zip", zipName)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
+	if err != nil || len(zr.File) != 2 {
+		t.Fatalf("ZIP invalid: err=%v files=%d", err, len(zr.File))
+	}
+	for _, f := range zr.File {
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := io.ReadAll(rc)
+		rc.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if imgconv.SniffFormat(b) != imgconv.FormatICO || binary.LittleEndian.Uint16(b[4:6]) != 4 {
+			t.Errorf("ZIP entry %q is not a 4-frame ICO (len=%d)", f.Name, len(b))
+		}
+	}
+
+	// Resize with aspect lock (PNG, exact width 64 -> badge 128x64 becomes 64x32).
+	p.set("#iconv-format", "png")
+	p.wait("PNG auto-converted", `() => !document.querySelector('#iconv-convert-btn').disabled && document.querySelector('#iconv-table-body').textContent.includes('badge.png')`)
+	p.set("#iconv-resize-mode", "exact")
+	p.fill("#iconv-width", "64")
+	p.click("#iconv-convert-btn")
+	p.wait("resized PNG", `() => !document.querySelector('#iconv-convert-btn').disabled && document.querySelector('#iconv-table-body').textContent.includes('64x32')`)
+
+	// Failure paths: oversized resize dimension and non-image file.
+	p.fill("#iconv-width", "99999")
+	p.click("#iconv-convert-btn")
+	p.wait("oversized error", `() => document.querySelector('#iconv-status').textContent.includes('16384')`)
+	if msg, kind := p.status("#iconv-status"); kind != "error" || !strings.Contains(msg, "16384") {
+		t.Errorf("oversized resize status = %q (%s), want error mentioning 16384", msg, kind)
+	}
+	p.set("#iconv-resize-mode", "none")
+	p.wait("reset resize converted", `() => !document.querySelector('#iconv-convert-btn').disabled`)
+
+	badPath := tempFile(t, "notes.txt", []byte("plain text not an image"))
+	p.choose("#iconv-drop", badPath)
+	p.wait("non-image error", `() => document.querySelector('#iconv-status').textContent.includes('notes.txt')`)
+	if msg, kind := p.status("#iconv-status"); kind != "error" || !strings.Contains(msg, "notes.txt") {
+		t.Errorf("non-image status = %q (%s), want error mentioning notes.txt", msg, kind)
+	}
+
+	if calls := p.wasmCalls(); len(calls) != 0 {
+		t.Errorf("image-converter loaded WASM unexpectedly: %+v", calls)
+	}
+	var styled int
+	p.run(&styled, `() => document.querySelectorAll('[style]').length`)
+	if styled != 0 {
+		t.Errorf("image-converter has %d elements with inline style attribute", styled)
+	}
+}
+
+func TestPDFConverter(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/pdf-converter/")
+
+	// --- Tab 1: Images -> PDF ---
+	jpgBytes := makeRichJPEG(t, 200, 140, 90)
+	pngBytes := makeAlphaPNG(t, 120, 160)
+	jpgPath := tempFile(t, "slide1.jpg", jpgBytes)
+	pngPath := tempFile(t, "slide2.png", pngBytes)
+
+	p.choose("#pdfc-i2p-drop", jpgPath, pngPath)
+	p.wait("images listed", `() => document.querySelectorAll('#pdfc-i2p-list .pdf-file-row').length === 2`)
+
+	// Reorder slide2.png up to first page.
+	moveUp := p.find(`() => document.querySelector('#pdfc-i2p-list .pdf-file-row:nth-child(2) button[aria-label="Move slide2.png up"]')`)
+	p.click(moveUp)
+	p.wait("reordered images", `() => document.querySelector('#pdfc-i2p-list .pdf-file-row:first-child .pdf-file-name').textContent === 'slide2.png'`)
+
+	p.set("#pdfc-page-size", "a4")
+	p.set("#pdfc-orientation", "auto")
+	p.set("#pdfc-margin", "small")
+
+	pdfName, builtPDF := p.download(func() { p.click("#pdfc-i2p-build") })
+	if pdfName != "images.pdf" {
+		t.Errorf("built PDF filename = %q, want images.pdf", pdfName)
+	}
+	insp, err := pdfconv.InspectPDFPages(builtPDF, "all")
+	if err != nil {
+		t.Fatalf("InspectPDFPages on browser-built PDF failed: %v", err)
+	}
+	if insp.TotalPages != 2 {
+		t.Fatalf("built PDF page count = %d, want 2", insp.TotalPages)
+	}
+	// Page 1 is slide2.png (FlateDecode + SMask, portrait A4), Page 2 is slide1.jpg (DCTDecode, landscape A4).
+	if len(insp.Pages[0].Images) != 1 || insp.Pages[0].Images[0].Filter != "FlateDecode" || !insp.Pages[0].Images[0].HasSMask {
+		t.Errorf("page 1 image unexpected: %+v", insp.Pages[0].Images)
+	}
+	if len(insp.Pages[1].Images) != 1 || insp.Pages[1].Images[0].Filter != "DCTDecode" {
+		t.Errorf("page 2 image unexpected: %+v", insp.Pages[1].Images)
+	}
+
+	// Tab 1 failure path: non-image file.
+	badImg := tempFile(t, "bad.txt", []byte("not an image"))
+	p.choose("#pdfc-i2p-drop", badImg)
+	p.wait("non-image error", `() => document.querySelector('#pdfc-i2p-status').textContent.includes('bad.txt')`)
+	if msg, kind := p.status("#pdfc-i2p-status"); kind != "error" || !strings.Contains(msg, "bad.txt") {
+		t.Errorf("non-image status = %q (%s), want error", msg, kind)
+	}
+
+	// --- Tab 2: PDF -> Images ---
+	p.click("#pdfc-tab-pdf2img-tab")
+	builtPath := tempFile(t, "deck.pdf", builtPDF)
+	p.choose("#pdfc-p2i-drop", builtPath)
+	p.wait("pdf loaded", `() => !document.querySelector('#pdfc-p2i-controls').hidden`)
+
+	// Invalid page range rejected cleanly.
+	p.fill("#pdfc-p2i-range", "99")
+	p.click("#pdfc-p2i-render")
+	p.wait("bad page range error", `() => document.querySelector('#pdfc-p2i-status .status-error').textContent.toLowerCase().includes('out of range')`)
+	if msg, kind := p.status("#pdfc-p2i-status"); kind != "error" || !strings.Contains(strings.ToLower(msg), "out of range") {
+		t.Errorf("bad page range status = %q (%s), want out of range error", msg, kind)
+	}
+
+	// Render both pages at 1x as PNG and download both single image and ZIP.
+	p.fill("#pdfc-p2i-range", "1-2")
+	p.set("#pdfc-p2i-format", "png")
+	p.set("#pdfc-p2i-scale", "1")
+	p.click("#pdfc-p2i-render")
+	p.wait("thumbnails rendered", `() => document.querySelectorAll('#pdfc-p2i-grid .pdfc-thumb-card').length === 2 && !document.querySelector('#pdfc-p2i-zip').disabled`)
+
+	dlPage1 := p.find(`() => document.querySelector('#pdfc-p2i-grid .pdfc-thumb-card:first-child button')`)
+	p1Name, p1Bytes := p.download(func() { p.click(dlPage1) })
+	if p1Name != "deck-page-1.png" {
+		t.Errorf("page 1 PNG name = %q, want deck-page-1.png", p1Name)
+	}
+	if cfg, err := png.DecodeConfig(bytes.NewReader(p1Bytes)); err != nil || cfg.Width < 100 || cfg.Height < 100 {
+		t.Fatalf("rendered page 1 PNG invalid: cfg=%+v err=%v", cfg, err)
+	}
+
+	zipName, zipBytes := p.download(func() { p.click("#pdfc-p2i-zip") })
+	if zipName != "deck-pages.zip" {
+		t.Errorf("pages ZIP name = %q, want deck-pages.zip", zipName)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
+	if err != nil || len(zr.File) != 2 {
+		t.Fatalf("pages ZIP invalid: err=%v files=%d", err, len(zr.File))
+	}
+
+	// Tab 2 failure path: encrypted PDF rejected.
+	encBytes := bytes.Replace(
+		pdftool.BuildSamplePDF([]pdftool.SamplePage{{Text: "Secret"}}),
+		[]byte("/Root 1 0 R >>"),
+		[]byte("/Root 1 0 R /Encrypt << /V 2 /R 3 >> >>"),
+		1,
+	)
+	encPath := tempFile(t, "locked.pdf", encBytes)
+	p.choose("#pdfc-p2i-drop", encPath)
+	p.wait("encrypted PDF error", `() => document.querySelector('#pdfc-p2i-status').textContent.includes('locked.pdf')`)
+	if msg, kind := p.status("#pdfc-p2i-status"); kind != "error" || !strings.Contains(strings.ToLower(msg), "encrypted") {
+		t.Errorf("encrypted PDF status = %q (%s), want encrypted error", msg, kind)
+	}
+
+	// --- Tab 3: PDF Compressor ---
+	p.click("#pdfc-tab-compress-tab")
+	hiJPG := makeRichJPEG(t, 640, 480, 98)
+	var bloat bytes.Buffer
+	bloat.WriteString("%PDF-1.7\n%\xE2\xE3\xCF\xD3\n")
+	offs := make([]int, 9)
+	wObj := func(num int, body string) {
+		offs[num] = bloat.Len()
+		fmt.Fprintf(&bloat, "%d 0 obj\n%s\nendobj\n", num, body)
+	}
+	wObj(1, "<< /Type /Catalog /Pages 2 0 R /Metadata 7 0 R >>")
+	wObj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+	wObj(3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Im1 5 0 R >> >> /Contents 4 0 R >>")
+	cont := "q 500 0 0 375 56 200 cm /Im1 Do Q\n% " + strings.Repeat("padding-", 50) + "\n"
+	wObj(4, fmt.Sprintf("<< /Length %d >>\nstream\n%sendstream", len(cont), cont))
+	offs[5] = bloat.Len()
+	fmt.Fprintf(&bloat, "5 0 obj\n<< /Type /XObject /Subtype /Image /Width 640 /Height 480 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length %d >>\nstream\n", len(hiJPG))
+	bloat.Write(hiJPG)
+	bloat.WriteString("\nendstream\nendobj\n")
+	wObj(6, "<< /Author (Private Author) /Title (Draft) >>")
+	xmp := "<x:xmpmeta>" + strings.Repeat("meta-", 80) + "</x:xmpmeta>"
+	wObj(7, fmt.Sprintf("<< /Type /Metadata /Subtype /XML /Length %d >>\nstream\n%s\nendstream", len(xmp), xmp))
+	wObj(8, fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", 1000, strings.Repeat("X", 1000)))
+	xrefOff := bloat.Len()
+	bloat.WriteString("xref\n0 9\n0000000000 65535 f \n")
+	for i := 1; i <= 8; i++ {
+		fmt.Fprintf(&bloat, "%010d 00000 n \n", offs[i])
+	}
+	fmt.Fprintf(&bloat, "trailer\n<< /Size 9 /Root 1 0 R /Info 6 0 R >>\nstartxref\n%d\n%%%%EOF\n", xrefOff)
+
+	bloatPath := tempFile(t, "bloated.pdf", bloat.Bytes())
+	p.choose("#pdfc-cmp-drop", bloatPath)
+	p.wait("compress loaded", `() => !document.querySelector('#pdfc-cmp-controls').hidden`)
+	p.set("#pdfc-cmp-preset", "maximum")
+	p.click("#pdfc-cmp-run")
+	p.wait("compressed result", `() => !document.querySelector('#pdfc-cmp-result').hidden && !document.querySelector('#pdfc-cmp-download').disabled`)
+
+	cmpName, cmpBytes := p.download(func() { p.click("#pdfc-cmp-download") })
+	if cmpName != "bloated-compressed.pdf" {
+		t.Errorf("compressed filename = %q, want bloated-compressed.pdf", cmpName)
+	}
+	if len(cmpBytes) >= bloat.Len() {
+		t.Errorf("compressed PDF did not shrink: before=%d after=%d", bloat.Len(), len(cmpBytes))
+	}
+	if bytes.Contains(cmpBytes, []byte("Private Author")) || bytes.Contains(cmpBytes, []byte("xmpmeta")) {
+		t.Error("compressed PDF still contains stripped metadata")
+	}
+	if doc, err := pdftool.Parse(cmpBytes); err != nil || len(doc.Pages) != 1 {
+		t.Fatalf("compressed PDF failed pdftool.Parse: err=%v doc=%+v", err, doc)
+	}
+
+	if calls := p.wasmCalls(); len(calls) != 0 {
+		t.Errorf("pdf-converter loaded WASM unexpectedly: %+v", calls)
+	}
+	var styled int
+	p.run(&styled, `() => document.querySelectorAll('[style]').length`)
+	if styled != 0 {
+		t.Errorf("pdf-converter has %d elements with inline style attribute", styled)
 	}
 }

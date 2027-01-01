@@ -34,6 +34,7 @@ import (
 	htmljsxtool "github.com/FumingPower3925/libreutils/internal/tools/html-jsx"
 	httpheaders "github.com/FumingPower3925/libreutils/internal/tools/http-headers"
 	imagecompressor "github.com/FumingPower3925/libreutils/internal/tools/image-compressor"
+	imageconverter "github.com/FumingPower3925/libreutils/internal/tools/image-converter"
 	jsonformatter "github.com/FumingPower3925/libreutils/internal/tools/json-formatter"
 	jsontotypes "github.com/FumingPower3925/libreutils/internal/tools/json-to-types"
 	jwtinspector "github.com/FumingPower3925/libreutils/internal/tools/jwt-inspector"
@@ -45,6 +46,7 @@ import (
 	ogpreview "github.com/FumingPower3925/libreutils/internal/tools/og-preview"
 	passwordgenerator "github.com/FumingPower3925/libreutils/internal/tools/password-generator"
 	passwordhasher "github.com/FumingPower3925/libreutils/internal/tools/password-hasher"
+	pdfconverter "github.com/FumingPower3925/libreutils/internal/tools/pdf-converter"
 	pdftools "github.com/FumingPower3925/libreutils/internal/tools/pdf-tools"
 	qrcode "github.com/FumingPower3925/libreutils/internal/tools/qr-code"
 	regextester "github.com/FumingPower3925/libreutils/internal/tools/regex-tester"
@@ -89,6 +91,7 @@ var All = []registry.Tool{
 	htmljsxtool.Tool,
 	httpheaders.Tool,
 	imagecompressor.Tool,
+	imageconverter.Tool,
 	jsonformatter.Tool,
 	jsontotypes.Tool,
 	jwtinspector.Tool,
@@ -100,6 +103,7 @@ var All = []registry.Tool{
 	ogpreview.Tool,
 	passwordgenerator.Tool,
 	passwordhasher.Tool,
+	pdfconverter.Tool,
 	pdftools.Tool,
 	qrcode.Tool,
 	regextester.Tool,

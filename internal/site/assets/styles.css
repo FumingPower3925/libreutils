@@ -8761,6 +8761,66 @@ details.license > summary:hover {
   color: var(--lu-error-text);
 }
 
+/* Batch Image Converter & PDF Converter ----------------------------------- */
+
+.iconv-resize-box {
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--lu-border);
+}
+
+.pdfc-thumb-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  gap: 0.875rem;
+  margin-top: 1rem;
+}
+
+.pdfc-thumb-card {
+  margin: 0;
+  border: 1px solid var(--lu-border);
+  border-radius: 3px;
+  background: var(--lu-bg);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.pdfc-thumb-frame {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.5rem;
+  background: var(--lu-bg-subtle);
+  border-bottom: 1px solid var(--lu-border);
+  min-height: 8rem;
+}
+
+.pdfc-thumb-img {
+  display: block;
+  max-width: 100%;
+  max-height: 14rem;
+  height: auto;
+  border: 1px solid var(--lu-border);
+}
+
+.pdfc-thumb-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.5rem 0.625rem;
+}
+
+.pdfc-thumb-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-width: 0;
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     transition: none !important;

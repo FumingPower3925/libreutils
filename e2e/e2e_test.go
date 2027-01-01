@@ -443,7 +443,7 @@ func TestHomeSearchAndCategories(t *testing.T) {
 	if focused.ID != "tool-search" || focused.Value != "" {
 		t.Errorf("after pressing /, the focus is on %q and the search holds %q", focused.ID, focused.Value)
 	}
-	p.fill("#tool-search", "exif")
+	p.fill("#tool-search", "iptc")
 	if got := p.text("#tools-tally"); got != "01 / "+total {
 		t.Errorf("the tally says %q for one match", got)
 	}

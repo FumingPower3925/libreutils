@@ -64,6 +64,8 @@ var toolGlyphs = map[string]glyphPath{
 	"http-headers": {"M3.5 4.5h17v15h-17zM7 9h3M12 9h5M7 12h3M12 12h5M7 15h3M12 15h3"},
 	// A picture frame with a horizon and a sun.
 	"image-compressor": {"M3.5 5h17v14h-17zM3.5 15.5l5-5 5 5 2.5-2.5 4.5 4.5M15.5 7.75a1.25 1.25 0 1 0 0 2.5 1.25 1.25 0 0 0 0-2.5z"},
+	// Overlapping image frames with opposite conversion arrows.
+	"image-converter": {"M3.5 4.5h9.5v9.5H3.5zM11 10h9.5v9.5H11zM16 4.5h4.5V9M20.5 4.5 16 9M8 19.5H3.5V15M3.5 19.5 8 15"},
 	// Curly braces, as around an object.
 	"json-formatter": {"M8.5 4.5C6 4.5 5.5 5.5 5.5 7.5v2.25c0 1.1-.7 2.25-2.25 2.25 1.55 0 2.25 1.15 2.25 2.25v2.25c0 2 .5 3 3 3M15.5 4.5c2.5 0 3 1 3 3v2.25c0 1.1.7 2.25 2.25 2.25-1.55 0-2.25 1.15-2.25 2.25v2.25c0 2-.5 3-3 3"},
 	// A capital T and a closing brace: a type drawn from a document.
@@ -86,6 +88,8 @@ var toolGlyphs = map[string]glyphPath{
 	"password-generator": {"M5 7.5v6M2.4 9l5.2 3M2.4 12l5.2-3M12 7.5v6M9.4 9l5.2 3M9.4 12l5.2-3M19 7.5v6M16.4 9l5.2 3M16.4 12l5.2-3M3 18h18"},
 	// A padlock sealed with a hash sign.
 	"password-hasher": {"M4.5 10.5h15v9.5h-15zM8 10.5V7.5a4 4 0 0 1 8 0v3M10.5 13l-1 4.5M14.5 13l-1 4.5M8.5 14.5h7M8 16.5h7"},
+	// A PDF page with a folded corner and bidirectional conversion arrows.
+	"pdf-converter": {"M5.5 3.5h8.5l4.5 4.5v12.5h-13zM14 3.5V8h4.5M8.5 12h7M13.5 10l2 2-2 2M15.5 16h-7M10.5 14l-2 2 2 2"},
 	// Stacked pages with a folded corner.
 	"pdf-tools": {"M6.5 3.5h8l4 4v13h-12zM14.5 3.5v4h4M4.5 6.5v14h10M9 12h6M9 15.5h4"},
 	// Three QR finder squares and data modules.
