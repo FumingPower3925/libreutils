@@ -6837,3 +6837,251 @@ func TestCSSEffects(t *testing.T) {
 		t.Errorf("css-effects has %d elements with inline style attribute", styled)
 	}
 }
+
+func TestLineToolkit(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/line-toolkit/")
+
+	// Load sample text and check before/after stats.
+	p.click("#lt-sample")
+	p.wait("sample loaded", `() => document.querySelector('#lt-stat-in').textContent === '11'`)
+	if got := p.text("#lt-stat-out"); got != "11" {
+		t.Errorf("initial output lines = %q, want 11", got)
+	}
+
+	// Quick preset: natural numeric sort + case-insensitive deduplicate + trim + remove blanks.
+	p.click(`[data-preset="sort-dedup"]`)
+	p.wait("sort-dedup preset", `() => document.querySelector('#lt-stat-out').textContent === '6'`)
+	gotOut := p.value("#lt-output")
+	wantOut := strings.Join([]string{
+		"cache-3.example.com",
+		"server-1.example.com",
+		"server-2.example.com",
+		"server-10.example.com",
+		"worker-4.example.com",
+		"worker-12.example.com",
+	}, "\n")
+	if gotOut != wantOut {
+		t.Errorf("sort-dedup output:\ngot:  %q\nwant: %q", gotOut, wantOut)
+	}
+	if delta := p.text("#lt-stat-delta"); delta != "-5" {
+		t.Errorf("delta = %q, want -5", delta)
+	}
+
+	// Frequency count preset (uniq -c style).
+	p.click(`[data-preset="frequency"]`)
+	p.wait("frequency preset", `() => document.querySelector('#lt-output').value.startsWith('3  server-2.example.com')`)
+
+	// Filter with regex (happy path).
+	p.click("#lt-reset")
+	p.set("#lt-trim", "both")
+	p.click("#lt-remove-blank")
+	p.set("#lt-filter-mode", "keep")
+	p.click("#lt-filter-regex")
+	p.fill("#lt-filter-pattern", `^worker-\d+`)
+	p.wait("regex keep filter", `() => document.querySelector('#lt-stat-out').textContent === '2'`)
+	if got := p.value("#lt-output"); got != "worker-12.example.com\nworker-4.example.com" {
+		t.Errorf("regex filter output = %q", got)
+	}
+
+	// Failure path: invalid filter regex reports an error status and clears output.
+	p.fill("#lt-filter-pattern", "[unclosed")
+	if text, kind := p.waitStatus("#lt-status"); kind != "error" || !strings.Contains(strings.ToLower(text), "regex") {
+		t.Errorf("invalid regex status = %q (%s), want error mentioning regex", text, kind)
+	}
+	if got := p.value("#lt-output"); got != "" {
+		t.Errorf("output after invalid regex = %q, want empty", got)
+	}
+
+	// Split + trim + wrap + number + join.
+	p.click("#lt-clear")
+	p.fill("#lt-input", "alpha, beta, gamma")
+	p.fill("#lt-split", ",")
+	p.set("#lt-trim", "both")
+	p.fill("#lt-prefix", "[")
+	p.fill("#lt-suffix", "]")
+	p.set("#lt-number-mode", "dot")
+	p.click("#lt-join")
+	p.fill("#lt-join-delim", " | ")
+	p.wait("split/wrap/number/join", `() => document.querySelector('#lt-output').value === '1. [alpha] | 2. [beta] | 3. [gamma]'`)
+
+	if calls := p.wasmCalls(); len(calls) != 0 {
+		t.Errorf("unexpected WASM calls: %+v", calls)
+	}
+	var styled int
+	p.run(&styled, `() => document.querySelectorAll('[style]').length`)
+	if styled != 0 {
+		t.Errorf("%d elements carry a style attribute", styled)
+	}
+}
+
+func TestUnicodeInspector(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/unicode-inspector/")
+
+	// Empty state.
+	if got := p.text("#uc-stat-cps"); got != "0" {
+		t.Errorf("initial code points = %q, want 0", got)
+	}
+	if p.visible("#uc-banner") {
+		t.Error("warning banner visible on empty input")
+	}
+
+	// Catalan, CJK, and emoji ZWJ sample.
+	p.click(`[data-sample="mixed"]`)
+	p.wait("mixed sample rendered", `() => document.querySelectorAll('#uc-chars-body tr').length > 10`)
+	tableText := p.text("#uc-chars-body")
+	for _, want := range []string{"U+1F680", "F0 9F 9A 80", "D83D DE80", "&#x1F680;", `\U0001F680`, `\u{1F680}`, "[ZWJ]", "Transport and Map Symbols"} {
+		if !strings.Contains(tableText, want) {
+			t.Errorf("table missing %q", want)
+		}
+	}
+
+	// Trojan Source BiDi + BOM + ZWSP sample -> warning banner + Strip invisible chars.
+	p.click(`[data-sample="hidden"]`)
+	p.wait("hidden warning banner", `() => !document.querySelector('#uc-banner').hidden`)
+	bannerText := p.text("#uc-banner")
+	for _, want := range []string{"Trojan Source", "Byte Order Mark", "Zero-width"} {
+		if !strings.Contains(strings.ToLower(bannerText), strings.ToLower(want)) {
+			t.Errorf("warning banner missing %q: %q", want, bannerText)
+		}
+	}
+	hiddenTable := p.text("#uc-chars-body")
+	for _, pill := range []string{"[BOM]", "[ZWSP]", "[NBSP]", "[RLO]"} {
+		if !strings.Contains(hiddenTable, pill) {
+			t.Errorf("table missing pill %q", pill)
+		}
+	}
+
+	p.click("#uc-strip")
+	p.wait("invisible stripped", `() => document.querySelector('#uc-stat-inv').textContent === '0'`)
+	if p.visible("#uc-banner") {
+		t.Error("warning banner still visible after stripping invisible characters")
+	}
+	if text, kind := p.status("#uc-status"); kind != "ok" || !strings.Contains(text, "Stripped") {
+		t.Errorf("strip status = %q (%s)", text, kind)
+	}
+
+	// Homoglyph + Normalization comparison tab.
+	p.click(`[data-sample="norm"]`)
+	p.wait("homoglyph detected", `() => document.querySelector('#uc-stat-homo').textContent === '1'`)
+	if !p.visible("#uc-banner") || !strings.Contains(p.text("#uc-banner"), "homoglyph") {
+		t.Errorf("expected homoglyph warning in banner: %q", p.text("#uc-banner"))
+	}
+
+	p.click("#uc-tab-norm-tab")
+	p.wait("normalization cards visible", `() => document.querySelectorAll('#uc-norm-grid .uc-norm-card').length === 4`)
+	normText := p.text("#uc-norm-grid")
+	for _, want := range []string{"NFC", "NFD", "NFKC", "NFKD", "fi2"} {
+		if !strings.Contains(normText, want) {
+			t.Errorf("normalization grid missing %q: %q", want, normText)
+		}
+	}
+
+	// Clear resets cleanly.
+	p.click("#uc-clear")
+	p.wait("cleared", `() => document.querySelector('#uc-stat-cps').textContent === '0'`)
+	if p.visible("#uc-norm-grid") {
+		t.Error("normalization grid still visible after clear")
+	}
+
+	if calls := p.wasmCalls(); len(calls) != 0 {
+		t.Errorf("unexpected WASM calls: %+v", calls)
+	}
+	var styled int
+	p.run(&styled, `() => document.querySelectorAll('[style]').length`)
+	if styled != 0 {
+		t.Errorf("%d elements carry a style attribute", styled)
+	}
+}
+
+func TestEncodingConverter(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/encoding-converter/")
+
+	// File dropzone happy path: Windows-1252 with smart quotes, Euro, accented e, CRLF.
+	dir := t.TempDir()
+	win1252Path := filepath.Join(dir, "legacy.txt")
+	win1252Bytes := []byte{0x93, 'C', 'a', 'f', 0xE9, 0x94, ' ', 0x80, '5', '\r', '\n', 'O', 'K', '\r', '\n'}
+	if err := os.WriteFile(win1252Path, win1252Bytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	p.choose("#ec-dropzone", win1252Path)
+	p.wait("file inspected", `() => !document.querySelector('#ec-results').hidden && document.querySelector('#ec-stat-encoding').textContent === 'Windows-1252'`)
+	if eol := p.text("#ec-stat-eol"); eol != "CRLF" {
+		t.Errorf("line endings = %q, want CRLF", eol)
+	}
+	// HTML textarea.value normalizes CRLF to LF for display; conversion reads the raw bytes.
+	if preview := p.value("#ec-preview"); preview != "\u201CCaf\u00E9\u201D \u20AC5\nOK\n" {
+		t.Errorf("decoded preview = %q", preview)
+	}
+
+	// Convert Windows-1252 CRLF -> UTF-8 LF and download.
+	p.set("#ec-target-enc", "utf-8")
+	p.set("#ec-target-eol", "lf")
+	name, downloaded := p.download(func() { p.click("#ec-download") })
+	if !strings.HasSuffix(name, "-utf-8.txt") {
+		t.Errorf("download name = %q, want *-utf-8.txt", name)
+	}
+	wantUTF8 := "\u201CCaf\u00E9\u201D \u20AC5\nOK\n"
+	if string(downloaded) != wantUTF8 {
+		t.Errorf("downloaded UTF-8 = %q, want %q", string(downloaded), wantUTF8)
+	}
+
+	// Lossy conversion warning: UTF-8 BOM sample (contains Euro and Rocket) -> ISO-8859-1.
+	p.click(`[data-sample="utf8bom"]`)
+	p.wait("utf8bom sample", `() => document.querySelector('#ec-stat-bom').textContent === 'UTF-8 BOM'`)
+	p.set("#ec-target-enc", "iso-8859-1")
+	p.wait("lossy banner shown", `() => !document.querySelector('#ec-lossy-banner').hidden`)
+	if banner := p.text("#ec-lossy-banner"); !strings.Contains(banner, "2 character(s)") || !strings.Contains(banner, "U+20AC") || !strings.Contains(banner, "U+1F680") {
+		t.Errorf("lossy banner = %q", banner)
+	}
+	_, lossyOut := p.download(func() { p.click("#ec-download") })
+	if !bytes.Contains(lossyOut, []byte("? ?")) {
+		t.Errorf("expected '?' lossy replacements in ISO-8859-1 output: %q", string(lossyOut))
+	}
+
+	// Mojibake / invalid UTF-8 byte diagnostics.
+	p.click(`[data-sample="mojibake"]`)
+	p.wait("mojibake sample", `() => document.querySelector('#ec-stat-utf8').textContent.startsWith('Invalid')`)
+	p.set("#ec-source-enc", "utf-8")
+	p.wait("utf8 diagnostics rows", `() => document.querySelectorAll('#ec-diags-body tr').length >= 2`)
+	var badBytes int
+	p.run(&badBytes, `() => document.querySelectorAll('#ec-hex-dump .ec-byte-bad').length`)
+	if badBytes < 2 {
+		t.Errorf("highlighted bad bytes = %d, want >= 2", badBytes)
+	}
+
+	// Failure path: invalid hex input.
+	p.click("#ec-tab-hex-tab")
+	p.fill("#ec-hex-input", "ZZ 123")
+	p.click("#ec-hex-load")
+	if text, kind := p.waitStatus("#ec-status"); kind != "error" || !strings.Contains(strings.ToLower(text), "hex") {
+		t.Errorf("invalid hex status = %q (%s), want hex error", text, kind)
+	}
+	if p.visible("#ec-results") {
+		t.Error("results should be hidden after invalid hex error")
+	}
+
+	// Failure path: empty 0-byte file.
+	p.click("#ec-hex-clear")
+	p.click("#ec-tab-file-tab")
+	emptyPath := filepath.Join(dir, "empty.txt")
+	if err := os.WriteFile(emptyPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p.choose("#ec-dropzone", emptyPath)
+	if text, kind := p.waitStatus("#ec-status"); kind != "error" || !strings.Contains(strings.ToLower(text), "empty") {
+		t.Errorf("empty file status = %q (%s), want empty error", text, kind)
+	}
+
+	if calls := p.wasmCalls(); len(calls) != 0 {
+		t.Errorf("unexpected WASM calls: %+v", calls)
+	}
+	var styled int
+	p.run(&styled, `() => document.querySelectorAll('[style]').length`)
+	if styled != 0 {
+		t.Errorf("%d elements carry a style attribute", styled)
+	}
+}

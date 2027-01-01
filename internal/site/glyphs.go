@@ -36,6 +36,8 @@ var toolGlyphs = map[string]glyphPath{
 	"css-effects": {"M4 4h11v11H4zM9 15v5h11V9h-5M6.5 7.5l6 6M10 6.5l3.5 3.5"},
 	// A split comparison frame: minus on the left, plus on the right.
 	"diff-checker": {"M3.5 4.5h17v15h-17zM12 4.5v15M5.75 12h4M14.25 12h4M16.25 10v4"},
+	// A document with bidirectional encoding-conversion arrows.
+	"encoding-converter": {"M4 4.5h10l5 5V20H4zM14 4.5v5h5M8 13h8M13.5 10.5 16 13l-2.5 2.5M16 17H8M10.5 14.5 8 17l2.5 2.5"},
 	// A padlock.
 	"encryption-decryption": {"M5 11h14v9.5H5zM8 11V7.5a4 4 0 0 1 8 0V11M12 14.5v2.5"},
 	// Side-by-side environment key-value columns.
@@ -52,6 +54,8 @@ var toolGlyphs = map[string]glyphPath{
 	"json-formatter": {"M8.5 4.5C6 4.5 5.5 5.5 5.5 7.5v2.25c0 1.1-.7 2.25-2.25 2.25 1.55 0 2.25 1.15 2.25 2.25v2.25c0 2 .5 3 3 3M15.5 4.5c2.5 0 3 1 3 3v2.25c0 1.1.7 2.25 2.25 2.25-1.55 0-2.25 1.15-2.25 2.25v2.25c0 2-.5 3-3 3"},
 	// A token in its three parts: header, payload and signature.
 	"jwt-inspector": {"M3.5 6.5h17v11h-17zM9.25 6.5v11M14.75 6.5v11M5.25 12h2.25M10.875 12h2.25M16.5 12h2.25"},
+	// Text lines beside an up-and-down sort arrow.
+	"line-toolkit": {"M4 6.5h10M4 12h10M4 17.5h7M18 5.5v13M15.5 8 18 5.5 20.5 8M15.5 16 18 18.5 20.5 16"},
 	// An eye, struck through.
 	"metadata-scrubber": {"M2.5 12S6 6.5 12 6.5s9.5 5.5 9.5 5.5-3.5 5.5-9.5 5.5S2.5 12 2.5 12zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM4.5 19.5l15-15"},
 	// A social share card with cover frame and headline lines.
@@ -80,6 +84,8 @@ var toolGlyphs = map[string]glyphPath{
 	"timestamp-converter": {"M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 3.5V5.5M20.5 12H18.5M12 20.5V18.5M3.5 12H5.5M12 8v4l3.25 1.9"},
 	// A shield holding a rotating 2FA dial and keyhole tick.
 	"totp-authenticator": {"M12 3L4.5 6v5.5c0 4.6 3.2 8.2 7.5 9.5 4.3-1.3 7.5-4.9 7.5-9.5V6L12 3zM12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM12 10.5v1.5l1.25 1"},
+	// A magnifying glass inspecting a U glyph for Unicode.
+	"unicode-inspector": {"M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.2 15.2 20 20M8.25 7.75v3.25a2.25 2.25 0 0 0 4.5 0V7.75"},
 	// A globe: a circle with its equator and two meridians.
 	"url-parser": {"M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM3.5 12h17M12 3.5c-2.4 2.3-3.6 5.1-3.6 8.5s1.2 6.2 3.6 8.5M12 3.5c2.4 2.3 3.6 5.1 3.6 8.5s-1.2 6.2-3.6 8.5"},
 	// An identifier card with segmented hexadecimal groups.

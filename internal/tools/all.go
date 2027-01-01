@@ -20,6 +20,7 @@ import (
 	cronparser "github.com/FumingPower3925/libreutils/internal/tools/cron-parser"
 	csseffects "github.com/FumingPower3925/libreutils/internal/tools/css-effects"
 	diffchecker "github.com/FumingPower3925/libreutils/internal/tools/diff-checker"
+	encodingconverter "github.com/FumingPower3925/libreutils/internal/tools/encoding-converter"
 	encryptiondecryption "github.com/FumingPower3925/libreutils/internal/tools/encryption-decryption"
 	envcompare "github.com/FumingPower3925/libreutils/internal/tools/env-compare"
 	favicongenerator "github.com/FumingPower3925/libreutils/internal/tools/favicon-generator"
@@ -28,6 +29,7 @@ import (
 	imagecompressor "github.com/FumingPower3925/libreutils/internal/tools/image-compressor"
 	jsonformatter "github.com/FumingPower3925/libreutils/internal/tools/json-formatter"
 	jwtinspector "github.com/FumingPower3925/libreutils/internal/tools/jwt-inspector"
+	linetoolkit "github.com/FumingPower3925/libreutils/internal/tools/line-toolkit"
 	metadatascrubber "github.com/FumingPower3925/libreutils/internal/tools/metadata-scrubber"
 	ogpreview "github.com/FumingPower3925/libreutils/internal/tools/og-preview"
 	passwordgenerator "github.com/FumingPower3925/libreutils/internal/tools/password-generator"
@@ -42,6 +44,7 @@ import (
 	textencoder "github.com/FumingPower3925/libreutils/internal/tools/text-encoder"
 	timestampconverter "github.com/FumingPower3925/libreutils/internal/tools/timestamp-converter"
 	totpauthenticator "github.com/FumingPower3925/libreutils/internal/tools/totp-authenticator"
+	unicodeinspector "github.com/FumingPower3925/libreutils/internal/tools/unicode-inspector"
 	urlparser "github.com/FumingPower3925/libreutils/internal/tools/url-parser"
 	uuidulidtool "github.com/FumingPower3925/libreutils/internal/tools/uuid-ulid"
 )
@@ -60,6 +63,7 @@ var All = []registry.Tool{
 	cronparser.Tool,
 	csseffects.Tool,
 	diffchecker.Tool,
+	encodingconverter.Tool,
 	encryptiondecryption.Tool,
 	envcompare.Tool,
 	favicongenerator.Tool,
@@ -68,6 +72,7 @@ var All = []registry.Tool{
 	imagecompressor.Tool,
 	jsonformatter.Tool,
 	jwtinspector.Tool,
+	linetoolkit.Tool,
 	metadatascrubber.Tool,
 	ogpreview.Tool,
 	passwordgenerator.Tool,
@@ -82,6 +87,7 @@ var All = []registry.Tool{
 	textencoder.Tool,
 	timestampconverter.Tool,
 	totpauthenticator.Tool,
+	unicodeinspector.Tool,
 	urlparser.Tool,
 	uuidulidtool.Tool,
 }
