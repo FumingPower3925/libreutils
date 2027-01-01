@@ -4146,6 +4146,10 @@ func TestTimestampConverter(t *testing.T) {
 		if got := p.text("#tc-out-seconds"); got != "–" {
 			t.Errorf("%q: the results still show %q", c.text, got)
 		}
+		// The date field must not keep the moment from before next to the error.
+		if got := p.value("#tc-datetime"); got != "" {
+			t.Errorf("%q: the date field still shows %q", c.text, got)
+		}
 		var disabled int
 		p.run(&disabled, `() => document.querySelectorAll('.tc-quick:disabled').length`)
 		if disabled != 7 {
@@ -4158,6 +4162,9 @@ func TestTimestampConverter(t *testing.T) {
 	p.fill("#tc-input", "")
 	if text, kind := status(); text != "" || kind == "error" || p.text("#tc-out-seconds") != "–" {
 		t.Errorf("an empty field: %q (%s), %q", text, kind, p.text("#tc-out-seconds"))
+	}
+	if got := p.value("#tc-datetime"); got != "" {
+		t.Errorf("an empty field leaves %q in the date field", got)
 	}
 
 	// The time zone: a preset, a name typed in, an offset, a name that does not exist.

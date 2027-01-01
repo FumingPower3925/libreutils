@@ -319,6 +319,42 @@ pre,
   color: var(--lu-text);
 }
 
+.palette-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  height: 2rem;
+  padding: 0 0.5rem 0 0.75rem;
+  border: 1px solid var(--lu-border);
+  border-radius: 3px;
+  background: transparent;
+  color: var(--lu-text-secondary);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease;
+}
+
+.palette-trigger:hover {
+  border-color: var(--lu-border-strong);
+  color: var(--lu-text);
+}
+
+.palette-trigger-icon {
+  flex: none;
+  width: 0.875rem;
+  height: 0.875rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+}
+
+.palette-trigger-kbd {
+  min-width: 0;
+  height: 1.25rem;
+}
+
 .site-main {
   flex: 1;
 }
@@ -705,6 +741,62 @@ pre,
   border-radius: 4px;
   text-align: center;
   color: var(--lu-text-muted);
+}
+
+/* The tools opened lately, above the catalog. Hidden until there is one. */
+.recent {
+  border-top: 1px solid var(--lu-border);
+}
+
+.recent-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  padding-top: 0.875rem;
+  padding-bottom: 0.875rem;
+}
+
+.recent-label {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--lu-text-muted);
+}
+
+.recent-list {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.recent-clear {
+  flex: none;
+}
+
+.recent-chip {
+  display: inline-block;
+  padding: 0.25rem 0.625rem;
+  border: 1px solid var(--lu-border-strong);
+  border-radius: 3px;
+  background: var(--lu-bg-card);
+  color: var(--lu-text);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  text-decoration: none;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.recent-chip:hover {
+  border-color: var(--lu-primary);
+  background: var(--lu-bg-hover);
 }
 
 .principles {
@@ -1987,6 +2079,120 @@ progress::-moz-progress-bar {
 
 .ms-pager {
   margin-top: 0.75rem;
+}
+
+/* The quick search palette: a modal dialog over any page. */
+.palette {
+  width: min(38rem, calc(100vw - 2rem));
+  max-height: min(34rem, calc(100dvh - 2rem));
+  margin-top: 12vh;
+  padding: 0;
+  border: 1px solid var(--lu-border-strong);
+  border-radius: 4px;
+  background: var(--lu-bg-card);
+  color: var(--lu-text);
+  box-shadow: 0 12px 32px var(--lu-shadow);
+  overflow: hidden;
+}
+
+.palette[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.palette::backdrop {
+  background: var(--lu-shadow);
+}
+
+.palette-box {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: inherit;
+}
+
+.palette-bar {
+  padding: 0.75rem;
+  border-bottom: 1px solid var(--lu-border);
+}
+
+.palette-input {
+  min-height: 2.25rem;
+}
+
+.palette-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0.375rem;
+  list-style: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.palette-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  padding: 0.5rem 0.625rem;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.palette-item[aria-selected="true"] {
+  background: var(--lu-bg-hover);
+  box-shadow: inset 2px 0 0 var(--lu-primary);
+}
+
+.palette-item-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.palette-item-name {
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.palette-item-tag {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--lu-link);
+}
+
+.palette-item-category {
+  margin-left: auto;
+  font-size: 0.75rem;
+  color: var(--lu-text-muted);
+}
+
+.palette-item-desc {
+  overflow: hidden;
+  font-size: 0.8125rem;
+  color: var(--lu-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.palette-empty {
+  margin: 0;
+  padding: 2rem 1rem;
+  text-align: center;
+  color: var(--lu-text-muted);
+}
+
+.palette-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem 1rem;
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border-top: 1px solid var(--lu-border);
+  font-size: 0.75rem;
+  color: var(--lu-text-muted);
 }
 
 /* The inspector of a queue row, as a centred dialog over the page. */
@@ -3369,6 +3575,23 @@ details.license > summary:hover {
 
   .site-nav {
     gap: 0.25rem 1.125rem;
+  }
+
+  /* The search button keeps its name and shows only its magnifier. */
+  .palette-trigger {
+    width: 2rem;
+    padding: 0;
+    justify-content: center;
+    font-size: 0;
+  }
+
+  .palette-trigger-kbd {
+    display: none;
+  }
+
+  .palette-item-category,
+  .palette-foot {
+    display: none;
   }
 
   /* The theme switch keeps its name for assistive technology and shows
@@ -5240,7 +5463,9 @@ details.license > summary:hover {
 }
 
 @media (hover: none) {
-  .search-box .kbd {
+  .search-box .kbd,
+  .palette-trigger-kbd,
+  .palette-foot {
     display: none;
   }
 }

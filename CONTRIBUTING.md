@@ -49,7 +49,7 @@ What the site promises, and how each promise is checked rather than trusted:
 - **A strict content security policy.** `default-src 'none'`, with scripts, styles, workers and connections limited to the site's own origin. There are no inline scripts, no `style=` attributes anywhere in the HTML (CI greps the build for them), no `eval`, no CDN, no web fonts, no analytics, no ads and no accounts. The policy is generated into `dist/_headers`.
 - **Reproducible builds.** `go run ./cmd/build` names every script, style sheet and WebAssembly module after a hash of its content. CI builds twice and runs `diff -r`: the two outputs must be byte-identical.
 - **No npm, anywhere.** Not at build time and not at run time. Node.js is only used to run tests.
-- **No cookies.** The one thing stored is the light or dark theme choice, in `localStorage`.
+- **No cookies.** Two things are stored in `localStorage`: the light or dark theme choice, and the slugs of the last six tools opened (`libreutils-recent`), which the home page and the `Ctrl+K` search offer again and the home page can clear. Neither leaves the device.
 
 ## Architecture
 

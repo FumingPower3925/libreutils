@@ -29,7 +29,7 @@
   <tr>
     <td width="42%" valign="middle">
       <h3>Instant static pages, zero clutter</h3>
-      <p>Pure-Go <a href="https://www.gomponents.com/">gomponents</a> renders every page as static HTML, so search with <kbd>/</kbd> and category filters feel instant in light or dark. <b>0 bytes</b> of what you type or open ever leave your device.</p>
+      <p>Pure-Go <a href="https://www.gomponents.com/">gomponents</a> renders every page as static HTML, so search with <kbd>/</kbd>, jump to any tool from any page with <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>⌘</kbd>+<kbd>K</kbd>) and category filters feel instant in light or dark. <b>0 bytes</b> of what you type or open ever leave your device.</p>
     </td>
     <td width="58%" valign="middle">
       <img src="docs/assets/demos/catalog-search-theme.gif" alt="Searching the catalog with the slash key, switching category pills and toggling between the light and dark themes" width="100%">
