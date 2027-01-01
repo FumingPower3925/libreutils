@@ -112,10 +112,11 @@ libreutils/
 ├── pkg/tools/                 # The engines: plain Go, no syscall/js
 │   ├── archive/  asciiart/  aspectratio/  bindec/  caseconv/
 │   ├── certtool/  checksum/  chmodtool/  codefmt/  colortool/
-│   ├── crontool/  csseffects/  cssunit/  datasize/  diffcheck/
-│   ├── encodingconv/  envcmp/  envelope/  favicon/  globtool/
-│   ├── htmljsx/  httpheaders/  imagecompress/  jsonfmt/  jwttool/
-│   ├── linetool/  loremgen/  mdtable/  metadatascrubber/  netcalc/
+│   ├── configfmt/  crontool/  csseffects/  cssunit/  csvjson/
+│   ├── datasize/  diffcheck/  encodingconv/  envcmp/  envelope/
+│   ├── favicon/  globtool/  htmljsx/  httpheaders/  imagecompress/
+│   ├── jsonfmt/  jsontree/  jsontypes/  jwttool/  linetool/
+│   ├── loremgen/  mdtable/  metadatascrubber/  mockdata/  netcalc/
 │   ├── numbase/  ogmeta/  passhash/  password/  pdftool/  qrcode/
 │   ├── regextool/  sqlfmt/  sshkey/  svgopt/  textencode/  timestamp/
 │   └── totptool/  unicodeinfo/  urltool/  uuidulid/  wordcount/

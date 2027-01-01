@@ -16,7 +16,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/home-dark.png">
-  <img src="docs/assets/home-light.png" alt="The LibreUtils catalog: fourteen numbered tools, a search bar and a category filter" width="100%">
+  <img src="docs/assets/home-light.png" alt="The LibreUtils catalog: fifty-one numbered tools, a search bar and a category filter" width="100%">
 </picture>
 
 <sub>No upload · No account · No cookies · Works offline · Open source</sub>
@@ -57,7 +57,7 @@
 
 ## Tools
 
-Forty-seven tools, all running on your device. The runtime column says what does the work.
+Fifty-one tools, all running on your device. The runtime column says what does the work.
 
 | Tool | What it does | Runtime |
 |------|--------------|---------|
@@ -68,9 +68,11 @@ Forty-seven tools, all running on your device. The runtime column says what does
 | [**Checksum Generator**](https://libreutils.org/tools/checksum-generator/) | 25 hashes of text or files of any size, and a one-paste verifier. | TinyGo WASM |
 | [**Chmod Permissions Calculator**](https://libreutils.org/tools/chmod-calculator/) | Tick permissions or type an octal or symbolic mode, read it back in every form, and copy the chmod commands. | JavaScript |
 | [**Color Studio**](https://libreutils.org/tools/color-studio/) | Convert HEX, RGB, HSL, HSV, CMYK and OKLCH, check WCAG contrast and extract palettes from images. | Browser Canvas |
+| [**Config Format Converter**](https://libreutils.org/tools/config-converter/) | Convert between JSON, JSONC, JSON Lines, YAML, TOML and TOON, with format detection and errors that name the line and column. | JavaScript |
 | [**Cron Expression and Crontab Validator**](https://libreutils.org/tools/cron-parser/) | Explain a cron expression in plain English, build it field by field and list the next 10 runs in UTC and local time. | JavaScript |
 | [**CSS Box Shadow & Gradient**](https://libreutils.org/tools/css-effects/) | Build layered box shadows and linear, radial or conic gradients with live previews and copy-ready CSS. | Browser Canvas |
 | [**CSS Unit Converter and Fluid clamp() Calculator**](https://libreutils.org/tools/css-units/) | Convert px, rem, em, %, pt, pc, cm, mm, in, vw, vh, vmin and vmax in both directions for your own root size, viewport and DPI, and build a fluid `clamp()` font size rule. | JavaScript |
+| [**CSV and JSON Converter**](https://libreutils.org/tools/csv-json/) | Convert CSV, TSV, semicolon and pipe data to JSON and back, with delimiter detection, type inference and a table preview. | JavaScript |
 | [**Data Size and Byte Converter**](https://libreutils.org/tools/byte-converter/) | Convert between SI, IEC and bit units, see the 1000 vs 1024 gap and estimate transfer times. | JavaScript |
 | [**Diff Checker**](https://libreutils.org/tools/diff-checker/) | Compare two texts side by side or unified, and export a `.patch`. | JavaScript |
 | [**Encoding Detector and Converter**](https://libreutils.org/tools/encoding-converter/) | Detect BOMs, UTF-8 validity, Windows-1252, ISO-8859 and UTF-16/32, inspect byte offsets and convert text files. | JavaScript |
@@ -83,6 +85,8 @@ Forty-seven tools, all running on your device. The runtime column says what does
 | [**IP and Subnet CIDR Calculator**](https://libreutils.org/tools/subnet-calculator/) | Calculate IPv4 and IPv6 blocks, split them into subnets and check whether one contains another. | JavaScript |
 | [**JavaScript, CSS & HTML Formatter**](https://libreutils.org/tools/code-formatter/) | Beautify or minify HTML, CSS and JavaScript with lexer-safe handling of strings, templates and regexes. | JavaScript |
 | [**JSON Formatter, Validator and Path Query**](https://libreutils.org/tools/json-formatter/) | Format and validate JSON, browse it as a tree and query it with JSONPath. | JavaScript |
+| [**JSON Mock Data Generator**](https://libreutils.org/tools/mock-data/) | Build a schema of fields and get 1 to 500 rows of realistic fake data as JSON, JSON Lines or CSV, repeatable from a seed. | JavaScript |
+| [**JSON to Go, TypeScript and JSON Schema**](https://libreutils.org/tools/json-to-types/) | Paste a JSON sample and get Go structs, TypeScript types or a JSON Schema, with optional and nullable fields worked out from every item. | JavaScript |
 | [**JWT Inspector & Signer**](https://libreutils.org/tools/jwt-inspector/) | Decode, verify and sign JSON Web Tokens, and read exp, nbf and iat in plain time. | Web Crypto |
 | [**Line-Based Text Toolkit**](https://libreutils.org/tools/line-toolkit/) | Sort, deduplicate, count, filter with regex, trim, wrap, number, split and join lines with live before and after stats. | JavaScript |
 | [**Lorem Ipsum & Placeholder Data Generator**](https://libreutils.org/tools/lorem-ipsum/) | Generate lorem ipsum paragraphs and sentences or placeholder names, emails and other sample data, with a seed for repeatable output. | JavaScript |
