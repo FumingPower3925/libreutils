@@ -160,7 +160,7 @@ For another domain, add `-site-url https://your.domain` to the build command so 
    - `tool.go`: the catalog entry, a `registry.Tool` value with the slug, name, description (50 to 160 characters), category, engine and keywords.
    - `page.go`: the workspace of the tool, built from the components in `internal/ui`.
    - `tool.js`: an ES module that exports `init(lu)`. `lu` offers the shared helpers of `internal/site/assets/core.js`: status messages, dropzones, tabs, downloads and `callWasm`.
-3. Add the tool to `All` in `internal/tools/all.go`.
+3. Add the tool to `All` in `internal/tools/all.go`. The list is in the order of the catalog, from the tools everyone uses every day to the most specialized, so put it where it belongs in that order, and add the same row to the table in `README.md`.
 4. If the tool needs Go in the browser, add `cmd/wasm/<module>/main.go`, which maps action names to handlers with `internal/wasmrt`, assign its compiler in `cmd/build/wasm.go`, and list the module and the actions the script calls in the tool's `Modules`. An existing module can take a new action instead.
 5. Add tests next to the tool that hold `tool.js` to the Go engine (see `internal/jstest`), and a scenario in `e2e/` that uses the tool the way a person would.
 

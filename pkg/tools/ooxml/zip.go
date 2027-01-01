@@ -206,19 +206,30 @@ type File struct {
 func Write(files []File, store bool) ([]byte, error) {
 	var out, central bytes.Buffer
 	le := binary.LittleEndian
+	// One compressor and one buffer serve every entry: a flate writer holds
+	// several hundred KiB, and a package may have thousands of entries. Reset
+	// gives the same output as a new writer, so the bytes do not change.
+	var (
+		z  bytes.Buffer
+		fw *flate.Writer
+	)
 	for _, f := range files {
 		data := f.Data
 		method := uint16(0)
 		if !store && !f.Store && len(data) > 0 {
-			var z bytes.Buffer
-			w, err := flate.NewWriter(&z, flate.BestCompression)
-			if err != nil {
+			z.Reset()
+			if fw == nil {
+				var err error
+				if fw, err = flate.NewWriter(&z, flate.BestCompression); err != nil {
+					return nil, err
+				}
+			} else {
+				fw.Reset(&z)
+			}
+			if _, err := fw.Write(data); err != nil {
 				return nil, err
 			}
-			if _, err := w.Write(data); err != nil {
-				return nil, err
-			}
-			if err := w.Close(); err != nil {
+			if err := fw.Close(); err != nil {
 				return nil, err
 			}
 			if z.Len() < len(data) {
