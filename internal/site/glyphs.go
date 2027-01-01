@@ -14,6 +14,8 @@ import (
 var toolGlyphs = map[string]glyphPath{
 	// A crate with its lid lifted.
 	"archive-manager": {"M3.5 8.5h17V20h-17zM2.5 4.5h19v4h-19zM10 12.5h4"},
+	// A certificate document with a wax seal and ribbon tails.
+	"cert-decoder": {"M4 4.5h16v12H4zM7.5 8.5h9M7.5 11.5h5M15.5 13a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM14.25 17.5V21l1.25-1 1.25 1v-3.5"},
 	// The number sign, as in a digest.
 	"checksum-generator": {"M10 3.5 8 20.5M16 3.5l-2 17M4.5 8.75h16M3.5 15.25h16"},
 	// A split comparison frame: minus on the left, plus on the right.
@@ -30,12 +32,18 @@ var toolGlyphs = map[string]glyphPath{
 	"metadata-scrubber": {"M2.5 12S6 6.5 12 6.5s9.5 5.5 9.5 5.5-3.5 5.5-9.5 5.5S2.5 12 2.5 12zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM4.5 19.5l15-15"},
 	// A masked field: three asterisks on a line.
 	"password-generator": {"M5 7.5v6M2.4 9l5.2 3M2.4 12l5.2-3M12 7.5v6M9.4 9l5.2 3M9.4 12l5.2-3M19 7.5v6M16.4 9l5.2 3M16.4 12l5.2-3M3 18h18"},
+	// A padlock sealed with a hash sign.
+	"password-hasher": {"M4.5 10.5h15v9.5h-15zM8 10.5V7.5a4 4 0 0 1 8 0v3M10.5 13l-1 4.5M14.5 13l-1 4.5M8.5 14.5h7M8 16.5h7"},
 	// A regex literal: /.* / — two slashes around a dot and an asterisk.
 	"regex-tester": {"M6.5 4.5l-3.5 15M21 4.5l-3.5 15M8.5 15.25a1 1 0 1 0 0 2 1 1 0 1 0 0-2zM14 7v7M11 8.75l6 3.5M11 12.25l6-3.5"},
+	// A key with a bow ring and notched bit.
+	"ssh-keygen": {"M7.5 8a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9zM7.5 11.25a1.25 1.25 0 1 0 0 2.5 1.25 1.25 0 0 0 0-2.5zM12 12.5h9M17.5 12.5V16M20.5 12.5V15"},
 	// Angle brackets around a slash.
 	"text-encoder": {"M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 4.5l-3 15"},
 	// A clock dial with ticks at the quarter hours and its hands.
 	"timestamp-converter": {"M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 3.5V5.5M20.5 12H18.5M12 20.5V18.5M3.5 12H5.5M12 8v4l3.25 1.9"},
+	// A shield holding a rotating 2FA dial and keyhole tick.
+	"totp-authenticator": {"M12 3L4.5 6v5.5c0 4.6 3.2 8.2 7.5 9.5 4.3-1.3 7.5-4.9 7.5-9.5V6L12 3zM12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM12 10.5v1.5l1.25 1"},
 	// A globe: a circle with its equator and two meridians.
 	"url-parser": {"M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM3.5 12h17M12 3.5c-2.4 2.3-3.6 5.1-3.6 8.5s1.2 6.2 3.6 8.5M12 3.5c2.4 2.3 3.6 5.1 3.6 8.5s-1.2 6.2-3.6 8.5"},
 	// An identifier card with segmented hexadecimal groups.

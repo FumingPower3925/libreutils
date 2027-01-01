@@ -5470,6 +5470,280 @@ details.license > summary:hover {
   }
 }
 
+/* TOTP / 2FA Authenticator ------------------------------------------------ */
+
+.totp-stage {
+  margin-bottom: 1.25rem;
+  padding: 1.25rem;
+  border: 1px solid var(--lu-border);
+  border-radius: 4px;
+  background: var(--lu-bg-subtle);
+}
+
+.totp-stage-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin-bottom: 0.75rem;
+  font-size: 0.8125rem;
+  color: var(--lu-text-secondary);
+}
+
+.totp-code-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  margin-bottom: 0.75rem;
+}
+
+.totp-code {
+  font-size: 2.25rem;
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: 0.08em;
+  color: var(--lu-text);
+  overflow-wrap: anywhere;
+}
+
+.totp-timer {
+  margin-bottom: 1rem;
+}
+
+.totp-neighbors {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+  padding-top: 0.875rem;
+  border-top: 1px solid var(--lu-border);
+}
+
+.totp-neighbor {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.5rem 0.625rem;
+  border: 1px solid var(--lu-border);
+  border-radius: 3px;
+  background: var(--lu-bg-card);
+  text-align: center;
+}
+
+.totp-neighbor[data-active="true"] {
+  border-color: var(--lu-primary);
+  background: var(--lu-accent-bg);
+}
+
+.totp-neighbor-label {
+  font-size: 0.6875rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--lu-text-muted);
+}
+
+.totp-neighbor-code {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--lu-text);
+}
+
+.totp-warnings {
+  margin: 0 0 1.25rem;
+  padding: 0.75rem 1rem 0.75rem 2rem;
+  border: 1px solid var(--lu-border);
+  border-radius: 3px;
+  background: var(--lu-warn-bg);
+  color: var(--lu-warn-text);
+  font-size: 0.8125rem;
+}
+
+.totp-warnings li + li {
+  margin-top: 0.25rem;
+}
+
+@media (max-width: 36rem) {
+  .totp-code {
+    font-size: 1.75rem;
+  }
+
+  .totp-neighbors {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* SSL/TLS Certificate Decoder --------------------------------------------- */
+
+.cert-card {
+  margin-top: 1.25rem;
+}
+
+.cert-chain-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+.cert-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 1.25rem;
+}
+
+.cert-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.25rem 0.625rem;
+  border: 1px solid var(--lu-border);
+  border-radius: 3px;
+  background: var(--lu-bg-subtle);
+  color: var(--lu-text-secondary);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.cert-pill[data-state="ok"] {
+  background: var(--lu-ok-bg);
+  color: var(--lu-ok-text);
+  border-color: transparent;
+}
+
+.cert-pill[data-state="warn"] {
+  background: var(--lu-warn-bg);
+  color: var(--lu-warn-text);
+  border-color: transparent;
+}
+
+.cert-pill[data-state="error"] {
+  background: var(--lu-error-bg);
+  color: var(--lu-error-text);
+  border-color: transparent;
+}
+
+.cert-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  margin-bottom: 1.25rem;
+}
+
+.cert-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1875rem 0.5rem;
+  border: 1px solid var(--lu-border);
+  border-radius: 2px;
+  background: var(--lu-bg-subtle);
+  color: var(--lu-text);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.cert-fp-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.625rem;
+  margin-bottom: 0.625rem;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--lu-border);
+  border-radius: 3px;
+  background: var(--lu-bg-subtle);
+}
+
+.cert-fp-val {
+  flex: 1 1 14rem;
+  min-width: 0;
+  font-size: 0.75rem;
+  color: var(--lu-text);
+  word-break: break-all;
+}
+
+/* SSH Key Generator & Fingerprint ----------------------------------------- */
+
+.ssh-result {
+  margin-top: 1.25rem;
+}
+
+.ssh-fp-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-bottom: 1.25rem;
+}
+
+.ssh-fp-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--lu-border);
+  border-radius: 3px;
+  background: var(--lu-bg-subtle);
+}
+
+.ssh-fp-val {
+  flex: 1 1 14rem;
+  min-width: 0;
+  font-size: 0.75rem;
+  color: var(--lu-text);
+  word-break: break-all;
+}
+
+.ssh-randomart {
+  display: inline-block;
+  max-width: 100%;
+  margin: 0;
+  padding: 0.875rem 1.125rem;
+  border: 1px solid var(--lu-border);
+  border-radius: 3px;
+  background: var(--lu-bg-subtle);
+  color: var(--lu-text);
+  font-size: 0.8125rem;
+  line-height: 1.25;
+  overflow-x: auto;
+}
+
+/* Password Hasher (Bcrypt & Argon2) --------------------------------------- */
+
+.ph-summary {
+  margin: 0 0 1rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--lu-border);
+  border-radius: 3px;
+  background: var(--lu-bg-subtle);
+  color: var(--lu-text-secondary);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.ph-verdict {
+  display: inline-flex;
+  align-items: center;
+  margin: 0 0 0.75rem;
+  padding: 0.375rem 0.75rem;
+  border-radius: 3px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  background: var(--lu-bg-subtle);
+  color: var(--lu-text);
+}
+
+.ph-verdict[data-state="ok"] {
+  background: var(--lu-ok-bg);
+  color: var(--lu-ok-text);
+}
+
+.ph-verdict[data-state="error"] {
+  background: var(--lu-error-bg);
+  color: var(--lu-error-text);
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     transition: none !important;

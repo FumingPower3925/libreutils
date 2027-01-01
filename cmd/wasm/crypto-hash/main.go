@@ -8,14 +8,16 @@ package main
 import "github.com/FumingPower3925/libreutils/internal/wasmrt"
 
 var handlers = wasmrt.Handlers{
-	"hashInit":      hashInit,
-	"hashText":      hashText,
-	"hashUpdate":    hashUpdate,
-	"hashFinal":     hashFinal,
-	"hashAbort":     hashAbort,
-	"encrypt":       encrypt,
-	"decrypt":       decrypt,
-	"decryptLegacy": decryptLegacy,
+	"hashInit":       hashInit,
+	"hashText":       hashText,
+	"hashUpdate":     hashUpdate,
+	"hashFinal":      hashFinal,
+	"hashAbort":      hashAbort,
+	"encrypt":        encrypt,
+	"decrypt":        decrypt,
+	"decryptLegacy":  decryptLegacy,
+	"hashPassword":   hashPassword,
+	"verifyPassword": verifyPassword,
 }
 
 func main() {

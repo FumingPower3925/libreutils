@@ -9,6 +9,7 @@ package tools
 import (
 	"github.com/FumingPower3925/libreutils/internal/registry"
 	archivemanager "github.com/FumingPower3925/libreutils/internal/tools/archive-manager"
+	certdecoder "github.com/FumingPower3925/libreutils/internal/tools/cert-decoder"
 	checksumgenerator "github.com/FumingPower3925/libreutils/internal/tools/checksum-generator"
 	diffchecker "github.com/FumingPower3925/libreutils/internal/tools/diff-checker"
 	encryptiondecryption "github.com/FumingPower3925/libreutils/internal/tools/encryption-decryption"
@@ -17,9 +18,12 @@ import (
 	jwtinspector "github.com/FumingPower3925/libreutils/internal/tools/jwt-inspector"
 	metadatascrubber "github.com/FumingPower3925/libreutils/internal/tools/metadata-scrubber"
 	passwordgenerator "github.com/FumingPower3925/libreutils/internal/tools/password-generator"
+	passwordhasher "github.com/FumingPower3925/libreutils/internal/tools/password-hasher"
 	regextester "github.com/FumingPower3925/libreutils/internal/tools/regex-tester"
+	sshkeygen "github.com/FumingPower3925/libreutils/internal/tools/ssh-keygen"
 	textencoder "github.com/FumingPower3925/libreutils/internal/tools/text-encoder"
 	timestampconverter "github.com/FumingPower3925/libreutils/internal/tools/timestamp-converter"
+	totpauthenticator "github.com/FumingPower3925/libreutils/internal/tools/totp-authenticator"
 	urlparser "github.com/FumingPower3925/libreutils/internal/tools/url-parser"
 	uuidulidtool "github.com/FumingPower3925/libreutils/internal/tools/uuid-ulid"
 )
@@ -27,6 +31,7 @@ import (
 // All is every tool, sorted by slug.
 var All = []registry.Tool{
 	archivemanager.Tool,
+	certdecoder.Tool,
 	checksumgenerator.Tool,
 	diffchecker.Tool,
 	encryptiondecryption.Tool,
@@ -35,9 +40,12 @@ var All = []registry.Tool{
 	jwtinspector.Tool,
 	metadatascrubber.Tool,
 	passwordgenerator.Tool,
+	passwordhasher.Tool,
 	regextester.Tool,
+	sshkeygen.Tool,
 	textencoder.Tool,
 	timestampconverter.Tool,
+	totpauthenticator.Tool,
 	urlparser.Tool,
 	uuidulidtool.Tool,
 }

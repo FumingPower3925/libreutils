@@ -13,6 +13,7 @@ import (
 	cryptorand "crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -41,6 +42,7 @@ import (
 	"golang.org/x/image/tiff"
 
 	"github.com/FumingPower3925/libreutils/pkg/tools/archive"
+	"github.com/FumingPower3925/libreutils/pkg/tools/certtool"
 	"github.com/FumingPower3925/libreutils/pkg/tools/diffcheck"
 	"github.com/FumingPower3925/libreutils/pkg/tools/envelope"
 	envelopev2 "github.com/FumingPower3925/libreutils/pkg/tools/envelope/v2"
@@ -48,10 +50,13 @@ import (
 	"github.com/FumingPower3925/libreutils/pkg/tools/jsonfmt"
 	"github.com/FumingPower3925/libreutils/pkg/tools/jwttool"
 	"github.com/FumingPower3925/libreutils/pkg/tools/metadatascrubber"
+	"github.com/FumingPower3925/libreutils/pkg/tools/passhash"
 	"github.com/FumingPower3925/libreutils/pkg/tools/password"
 	"github.com/FumingPower3925/libreutils/pkg/tools/regextool"
+	"github.com/FumingPower3925/libreutils/pkg/tools/sshkey"
 	"github.com/FumingPower3925/libreutils/pkg/tools/textencode"
 	"github.com/FumingPower3925/libreutils/pkg/tools/timestamp"
+	"github.com/FumingPower3925/libreutils/pkg/tools/totptool"
 	"github.com/FumingPower3925/libreutils/pkg/tools/urltool"
 	"github.com/FumingPower3925/libreutils/pkg/tools/uuidulid"
 )
@@ -4342,5 +4347,409 @@ func TestTimestampConverter(t *testing.T) {
 	p.run(&styled, `() => document.querySelectorAll('[style]').length`)
 	if styled != 0 {
 		t.Errorf("%d elements carry a style attribute", styled)
+	}
+}
+
+func TestTOTPAuthenticator(t *testing.T) {
+	p := newPage(t)
+	// Pin Date.now() to RFC 6238 vector timestamp 1234567890s.
+	const fixedSec = 1234567890
+	p.cmd("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": `(() => {
+		Date.now = () => ` + strconv.Itoa(fixedSec*1000) + `;
+	})()`})
+	p.open(baseURL + "/tools/totp-authenticator/")
+	p.run(nil, `() => {
+		window.__copied = [];
+		Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { window.__copied.push(text); } }, configurable: true });
+	}`)
+
+	// 1. Load sample TOTP secret and verify exact RFC 6238 window against Go engine.
+	p.click("#totp-sample")
+	p.wait("TOTP code", `() => !document.getElementById('totp-stage').hidden && document.getElementById('totp-code').textContent.trim() !== ''`)
+	sampleSec, _, err := totptool.DecodeSecret("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantWin, err := totptool.TOTPWindow(sampleSec, fixedSec, 30, 6, totptool.AlgSHA1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.text("#totp-code"); got != totptool.FormatCode(wantWin.Current) {
+		t.Errorf("TOTP current code = %q, want %q", got, totptool.FormatCode(wantWin.Current))
+	}
+	if got := p.text("#totp-prev-code"); got != totptool.FormatCode(wantWin.Previous) {
+		t.Errorf("TOTP previous code = %q, want %q", got, totptool.FormatCode(wantWin.Previous))
+	}
+	if got := p.text("#totp-next-code"); got != totptool.FormatCode(wantWin.Next) {
+		t.Errorf("TOTP next code = %q, want %q", got, totptool.FormatCode(wantWin.Next))
+	}
+	// Copy button copies unspaced raw digits.
+	p.click("#totp-copy")
+	var copied []string
+	p.run(&copied, `() => window.__copied`)
+	if len(copied) == 0 || copied[len(copied)-1] != wantWin.Current {
+		t.Errorf("copied TOTP = %v, want %q", copied, wantWin.Current)
+	}
+
+	// 2. Switch to 8 digits + SHA-256 and check built otpauth:// URI.
+	p.set("#totp-digits", "8")
+	p.set("#totp-alg", "SHA256")
+	want8, _, _, err := totptool.TOTP(sampleSec, fixedSec, 30, 8, totptool.AlgSHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.wait("8-digit SHA256 TOTP", `(want) => document.getElementById('totp-code').textContent === want`, totptool.FormatCode(want8))
+	if uri := p.value("#totp-built-uri"); !strings.Contains(uri, "algorithm=SHA256") || !strings.Contains(uri, "digits=8") {
+		t.Errorf("built URI = %q", uri)
+	}
+
+	// 3. Switch to HOTP mode and verify RFC 4226 counter=0 and +1 increment.
+	p.set("#totp-mode", "hotp")
+	p.set("#totp-alg", "SHA1")
+	p.set("#totp-digits", "6")
+	p.wait("HOTP counter 0", `() => document.getElementById('totp-code').textContent === '755 224'`)
+	p.click("#totp-counter-inc")
+	p.wait("HOTP counter 1", `() => document.getElementById('totp-code').textContent === '287 082'`)
+
+	// 4. Error path: invalid Base32 secret shows error status and hides stage.
+	p.fill("#totp-secret", "INVALID189!")
+	if msg, kind := p.waitStatus("#totp-status"); kind != "error" || !strings.Contains(msg, "Base32") {
+		t.Errorf("invalid Base32 status = (%q, %q)", msg, kind)
+	}
+	if p.visible("#totp-stage") {
+		t.Error("stage remained visible after invalid secret")
+	}
+
+	// 5. Inspect otpauth:// URI tab (valid URI, warnings URI, invalid URI, Load into generator).
+	p.click("#totp-tab-inspect-tab")
+	p.click("#totp-uri-sample")
+	p.wait("inspected URI result", `() => !document.getElementById('totp-uri-result').hidden && document.getElementById('totp-uri-code').textContent !== ''`)
+	if got := p.text("#totp-uri-code"); got != totptool.FormatCode(wantWin.Current) {
+		t.Errorf("inspector TOTP code = %q, want %q", got, totptool.FormatCode(wantWin.Current))
+	}
+
+	// URI with warnings (short secret + issuer mismatch + extra param).
+	p.fill("#totp-uri-input", "otpauth://hotp/Acme:bob@example.com?secret=JBSWY3DPEHPK3PXP&issuer=Other&counter=0&foo=bar")
+	if msg, kind := p.waitStatus("#totp-uri-status"); kind != "warn" || !strings.Contains(msg, "warning") {
+		t.Errorf("warning URI status = (%q, %q)", msg, kind)
+	}
+	if !p.visible("#totp-uri-warnings") {
+		t.Error("expected warning list to be visible")
+	}
+
+	// Load into generator switches tab and populates fields.
+	p.click("#totp-uri-load")
+	if !p.visible("#totp-tab-generate") || p.value("#totp-mode") != "hotp" || p.value("#totp-secret") != "JBSWY3DPEHPK3PXP" {
+		t.Errorf("load into generator state: visible=%v mode=%q secret=%q", p.visible("#totp-tab-generate"), p.value("#totp-mode"), p.value("#totp-secret"))
+	}
+
+	// Error path in URI inspector.
+	p.click("#totp-tab-inspect-tab")
+	p.fill("#totp-uri-input", "https://example.com/not-otpauth")
+	if msg, kind := p.waitStatus("#totp-uri-status"); kind != "error" || !strings.Contains(msg, "otpauth") {
+		t.Errorf("bad URI status = (%q, %q)", msg, kind)
+	}
+
+	// Zero inline styles and zero horizontal overflow at 320px.
+	var styled int
+	p.run(&styled, `() => document.querySelectorAll('[style]').length`)
+	if styled != 0 {
+		t.Errorf("TOTP page has %d inline style attributes", styled)
+	}
+	p.viewport(320, 640, true)
+	p.click("#totp-tab-generate-tab")
+	p.click("#totp-sample")
+	if wide := overflow(p); wide != "" {
+		t.Errorf("TOTP at 320px: %s", wide)
+	}
+}
+
+func TestCertDecoder(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/cert-decoder/")
+
+	// 1. Load sample certificate and verify details match Go certtool.Parse.
+	p.click("#cert-sample")
+	p.wait("sample cert decoded", `() => !document.getElementById('cert-output').hidden`)
+	samplePEM := p.value("#cert-input")
+	wantSample, err := certtool.Parse([]byte(samplePEM), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.text("#cert-fp-sha256"); got != wantSample[0].FingerprintSHA256 {
+		t.Errorf("sample SHA-256 = %q, want %q", got, wantSample[0].FingerprintSHA256)
+	}
+	if got := p.text("#cert-fp-sha1"); got != wantSample[0].FingerprintSHA1 {
+		t.Errorf("sample SHA-1 = %q, want %q", got, wantSample[0].FingerprintSHA1)
+	}
+	if !strings.Contains(p.text("#cert-sans"), "DNS: example.libreutils.org") {
+		t.Errorf("sample SANs missing DNS entry: %q", p.text("#cert-sans"))
+	}
+
+	// 2. Upload a 2-cert PEM chain (leaf + CA) and switch between certificates.
+	now := time.Now().UTC()
+	caKey, err := ecdsa.GenerateKey(elliptic.P256(), cryptorand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caTmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(100),
+		Subject:               pkix.Name{CommonName: "E2E Test CA"},
+		NotBefore:             now.Add(-24 * time.Hour),
+		NotAfter:              now.Add(365 * 24 * time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}
+	caDER, err := x509.CreateCertificate(cryptorand.Reader, caTmpl, caTmpl, &caKey.PublicKey, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafKey, err := rsa.GenerateKey(cryptorand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafTmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(200),
+		Subject:               pkix.Name{CommonName: "leaf.e2e.test"},
+		NotBefore:             now.Add(-24 * time.Hour),
+		NotAfter:              now.Add(90 * 24 * time.Hour),
+		KeyUsage:              x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true,
+		IsCA:                  false,
+		DNSNames:              []string{"leaf.e2e.test"},
+	}
+	leafDER, err := x509.CreateCertificate(cryptorand.Reader, leafTmpl, caTmpl, &leafKey.PublicKey, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chainPEM := append(
+		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER}),
+		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})...,
+	)
+	wantChain, err := certtool.Parse(chainPEM, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.choose("#cert-drop", tempFile(t, "chain.pem", chainPEM))
+	p.wait("chain decoded", `() => !document.getElementById('cert-chain-nav').hidden && document.querySelectorAll('#cert-chain-nav button').length === 2`)
+	if got := p.text("#cert-fp-sha256"); got != wantChain[0].FingerprintSHA256 {
+		t.Errorf("leaf SHA-256 = %q, want %q", got, wantChain[0].FingerprintSHA256)
+	}
+	p.click("#cert-chain-nav button:nth-child(2)")
+	if got := p.text("#cert-fp-sha256"); got != wantChain[1].FingerprintSHA256 {
+		t.Errorf("CA SHA-256 = %q, want %q", got, wantChain[1].FingerprintSHA256)
+	}
+	if !strings.Contains(p.text("#cert-ca-pill"), "CA: true") {
+		t.Errorf("CA pill = %q, want CA: true", p.text("#cert-ca-pill"))
+	}
+
+	// 3. Upload raw binary .der file.
+	p.choose("#cert-drop", tempFile(t, "leaf.der", leafDER))
+	p.wait("DER decoded", `(want) => document.getElementById('cert-fp-sha256').textContent === want && document.getElementById('cert-chain-nav').hidden`, wantChain[0].FingerprintSHA256)
+
+	// 4. Error paths: private key accidentally pasted, CSR, and malformed PEM.
+	p.fill("#cert-input", "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n")
+	if msg, kind := p.waitStatus("#cert-status"); kind != "error" || !strings.Contains(strings.ToLower(msg), "private key") {
+		t.Errorf("private key warning = (%q, %q)", msg, kind)
+	}
+	if p.visible("#cert-output") {
+		t.Error("output remained visible after private key error")
+	}
+	p.fill("#cert-input", "-----BEGIN CERTIFICATE-----\nNOTVALID\n")
+	if msg, kind := p.waitStatus("#cert-status"); kind != "error" || msg == "" {
+		t.Errorf("malformed PEM status = (%q, %q)", msg, kind)
+	}
+
+	// Zero inline styles and zero horizontal overflow at 320px.
+	var styled int
+	p.run(&styled, `() => document.querySelectorAll('[style]').length`)
+	if styled != 0 {
+		t.Errorf("Cert Decoder page has %d inline style attributes", styled)
+	}
+	p.viewport(320, 640, true)
+	p.click("#cert-sample")
+	p.wait("sample cert at 320px", `() => !document.getElementById('cert-output').hidden`)
+	if wide := overflow(p); wide != "" {
+		t.Errorf("Cert Decoder at 320px: %s", wide)
+	}
+}
+
+func TestSSHKeygen(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/ssh-keygen/")
+
+	// 1. Generate Ed25519 keypair with comment and verify Go parses both public and private keys.
+	p.set("#ssh-alg", "ed25519")
+	p.fill("#ssh-comment", "alice@libreutils")
+	p.click("#ssh-generate")
+	if msg, kind := p.waitStatus("#ssh-gen-status"); kind != "ok" || !strings.Contains(msg, "ED25519") {
+		t.Fatalf("Ed25519 generate status = (%q, %q)", msg, kind)
+	}
+	pubLine := p.value("#ssh-pub-out")
+	privPEM := p.value("#ssh-priv-out")
+	pubInfo, err := sshkey.InspectPublicKey(pubLine)
+	if err != nil {
+		t.Fatalf("Go InspectPublicKey failed on browser Ed25519: %v", err)
+	}
+	privInfo, err := sshkey.ParsePrivateKey(privPEM)
+	if err != nil {
+		t.Fatalf("Go ParsePrivateKey failed on browser Ed25519: %v", err)
+	}
+	if p.text("#ssh-gen-sha256") != pubInfo.SHA256 || p.text("#ssh-gen-md5") != pubInfo.MD5 || p.text("#ssh-gen-art") != pubInfo.Randomart {
+		t.Errorf("Ed25519 fingerprint/art mismatch against Go engine")
+	}
+	if privInfo.SHA256 != pubInfo.SHA256 || privInfo.Comment != "alice@libreutils" {
+		t.Errorf("Ed25519 private key info = %+v", privInfo)
+	}
+
+	// Downloads (.pub and private key).
+	pubName, pubBytes := p.download(func() { p.click("#ssh-pub-download") })
+	if pubName != "id_ed25519.pub" || strings.TrimSpace(string(pubBytes)) != pubLine {
+		t.Errorf("downloaded pub = %q (%d B)", pubName, len(pubBytes))
+	}
+	privName, privBytes := p.download(func() { p.click("#ssh-priv-download") })
+	if privName != "id_ed25519" || string(privBytes) != privPEM {
+		t.Errorf("downloaded priv = %q (%d B)", privName, len(privBytes))
+	}
+
+	// 2. Generate ECDSA P-256 and RSA 2048 keypairs and verify Go parses both.
+	for _, alg := range []string{"ecdsa-p256", "rsa-2048"} {
+		p.set("#ssh-alg", alg)
+		p.click("#ssh-generate")
+		if msg, kind := p.waitStatus("#ssh-gen-status"); kind != "ok" {
+			t.Fatalf("%s generate status = (%q, %q)", alg, msg, kind)
+		}
+		if _, err := sshkey.ParsePrivateKey(p.value("#ssh-priv-out")); err != nil {
+			t.Errorf("Go ParsePrivateKey failed on browser %s: %v", alg, err)
+		}
+	}
+
+	// 3. Inspect & fingerprint tab: sample key + Go-generated ECDSA P-384 + error paths.
+	p.click("#ssh-tab-inspect-tab")
+	p.click("#ssh-inspect-sample")
+	p.wait("sample SSH key inspected", `() => !document.getElementById('ssh-inspect-result').hidden`)
+	sampleInfo, err := sshkey.InspectPublicKey(p.value("#ssh-inspect-input"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.text("#ssh-inspect-sha256") != sampleInfo.SHA256 || p.text("#ssh-inspect-md5") != sampleInfo.MD5 || p.text("#ssh-inspect-art") != sampleInfo.Randomart {
+		t.Errorf("sample SSH inspect mismatch")
+	}
+
+	goP384, err := sshkey.Generate(sshkey.AlgECDSAP384, "ops@prod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.fill("#ssh-inspect-input", goP384.PublicKey)
+	p.wait("P-384 fingerprint", `(want) => document.getElementById('ssh-inspect-sha256').textContent === want`, goP384.Info.SHA256)
+	if p.text("#ssh-inspect-md5") != goP384.Info.MD5 || p.text("#ssh-inspect-art") != goP384.Info.Randomart {
+		t.Errorf("P-384 MD5/randomart mismatch")
+	}
+
+	// Error paths: private key pasted into Inspect, and malformed key.
+	p.fill("#ssh-inspect-input", privPEM)
+	if msg, kind := p.waitStatus("#ssh-inspect-status"); kind != "error" || !strings.Contains(strings.ToLower(msg), "private key") {
+		t.Errorf("private key in inspect = (%q, %q)", msg, kind)
+	}
+	p.fill("#ssh-inspect-input", "ssh-ed25519 !!!invalid!!!")
+	if msg, kind := p.waitStatus("#ssh-inspect-status"); kind != "error" || msg == "" {
+		t.Errorf("malformed SSH key status = (%q, %q)", msg, kind)
+	}
+
+	// Zero inline styles and zero horizontal overflow at 320px.
+	var styled int
+	p.run(&styled, `() => document.querySelectorAll('[style]').length`)
+	if styled != 0 {
+		t.Errorf("SSH Keygen page has %d inline style attributes", styled)
+	}
+	p.viewport(320, 640, true)
+	p.click("#ssh-inspect-sample")
+	p.wait("sample SSH at 320px", `() => !document.getElementById('ssh-inspect-result').hidden`)
+	if wide := overflow(p); wide != "" {
+		t.Errorf("SSH Keygen at 320px: %s", wide)
+	}
+}
+
+func TestPasswordHasher(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/password-hasher/")
+
+	// 1. Generate Argon2id hash in TinyGo WASM and verify with native Go passhash.
+	p.set("#ph-alg", "argon2id")
+	p.fill("#ph-password", "e2e-argon2id-secret")
+	p.fill("#ph-memory", "4096")
+	p.fill("#ph-time", "2")
+	p.fill("#ph-threads", "1")
+	p.click("#ph-generate")
+	if msg, kind := p.waitStatus("#ph-gen-status"); kind != "ok" {
+		t.Fatalf("Argon2id generate status = (%q, %q)", msg, kind)
+	}
+	argonHash := p.value("#ph-hash-out")
+	if ok, _, err := passhash.Verify("e2e-argon2id-secret", argonHash); err != nil || !ok {
+		t.Fatalf("Go passhash.Verify failed on WASM Argon2id hash %q: ok=%v err=%v", argonHash, ok, err)
+	}
+
+	// 2. Send to Verify tab -> confirm Match and Mismatch verdicts.
+	p.click("#ph-send-verify")
+	if !p.visible("#ph-tab-verify") || p.value("#ph-verify-hash") != argonHash {
+		t.Fatalf("Verify this hash did not switch tab or populate hash")
+	}
+	p.click("#ph-verify-btn")
+	if msg, kind := p.waitStatus("#ph-verify-status"); kind != "ok" {
+		t.Fatalf("Argon2id verify match status = (%q, %q)", msg, kind)
+	}
+	if !strings.Contains(p.text("#ph-verdict"), "Password matches") {
+		t.Errorf("verdict = %q", p.text("#ph-verdict"))
+	}
+
+	p.fill("#ph-verify-password", "wrong-password")
+	p.click("#ph-verify-btn")
+	if msg, kind := p.waitStatus("#ph-verify-status"); kind != "error" {
+		t.Fatalf("Argon2id verify mismatch status = (%q, %q)", msg, kind)
+	}
+	if !strings.Contains(p.text("#ph-verdict"), "does not match") {
+		t.Errorf("mismatch verdict = %q", p.text("#ph-verdict"))
+	}
+
+	// 3. Bcrypt ($2b$, cost 6) generation and verification.
+	p.click("#ph-tab-generate-tab")
+	p.set("#ph-alg", "bcrypt-2b")
+	p.set("#ph-cost", "6")
+	p.fill("#ph-password", "e2e-bcrypt-secret")
+	p.click("#ph-generate")
+	if msg, kind := p.waitStatus("#ph-gen-status"); kind != "ok" {
+		t.Fatalf("Bcrypt generate status = (%q, %q)", msg, kind)
+	}
+	bcryptHash := p.value("#ph-hash-out")
+	if !strings.HasPrefix(bcryptHash, "$2b$06$") {
+		t.Errorf("unexpected bcrypt hash %q", bcryptHash)
+	}
+	if ok, _, err := passhash.Verify("e2e-bcrypt-secret", bcryptHash); err != nil || !ok {
+		t.Fatalf("Go passhash.Verify failed on WASM bcrypt hash: ok=%v err=%v", ok, err)
+	}
+
+	// 4. Error paths: >72 byte password in Bcrypt, empty password, malformed hash in Verify.
+	p.fill("#ph-password", strings.Repeat("x", 73))
+	p.click("#ph-generate")
+	if msg, kind := p.waitStatus("#ph-gen-status"); kind != "error" || !strings.Contains(msg, "72 bytes") {
+		t.Errorf("bcrypt >72 bytes status = (%q, %q)", msg, kind)
+	}
+	p.click("#ph-tab-verify-tab")
+	p.fill("#ph-verify-hash", "$not-a-valid-hash$")
+	if msg, kind := p.waitStatus("#ph-verify-status"); kind != "error" || !strings.Contains(msg, "Unrecognized hash format") {
+		t.Errorf("malformed hash status = (%q, %q)", msg, kind)
+	}
+
+	// Zero inline styles and zero horizontal overflow at 320px.
+	var styled int
+	p.run(&styled, `() => document.querySelectorAll('[style]').length`)
+	if styled != 0 {
+		t.Errorf("Password Hasher page has %d inline style attributes", styled)
+	}
+	p.viewport(320, 640, true)
+	if wide := overflow(p); wide != "" {
+		t.Errorf("Password Hasher at 320px: %s", wide)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/FumingPower3925/libreutils/pkg/tools/checksum"
 	"github.com/FumingPower3925/libreutils/pkg/tools/envelope"
 	envelopev2 "github.com/FumingPower3925/libreutils/pkg/tools/envelope/v2"
+	"github.com/FumingPower3925/libreutils/pkg/tools/passhash"
 )
 
 const (
@@ -430,5 +431,93 @@ func decryptLegacy(a wasmrt.Args) (any, error) {
 		"mimeType":   opened.MIMEType,
 		"algorithm":  opened.Algorithm,
 		"iterations": opened.Iterations,
+	}, nil
+}
+
+// hashPassword(password, algorithm, memoryKiB, time, threads, keyLen, bcryptCost)
+// generates an Argon2id, Argon2i, or Bcrypt hash in PHC/modular crypt format.
+func hashPassword(a wasmrt.Args) (any, error) {
+	password, err := a.String(0)
+	if err != nil {
+		return nil, err
+	}
+	algorithm, err := a.String(1)
+	if err != nil {
+		return nil, err
+	}
+	memoryKiB, err := a.Int(2)
+	if err != nil {
+		return nil, err
+	}
+	iterations, err := a.Int(3)
+	if err != nil {
+		return nil, err
+	}
+	threads, err := a.Int(4)
+	if err != nil {
+		return nil, err
+	}
+	keyLen, err := a.Int(5)
+	if err != nil {
+		return nil, err
+	}
+	bcryptCost, err := a.Int(6)
+	if err != nil {
+		return nil, err
+	}
+	if memoryKiB < 0 || iterations < 0 || threads < 0 || threads > 255 || keyLen < 0 {
+		return nil, errors.New("password hash parameter out of range")
+	}
+	encoded, info, err := passhash.Hash(password, passhash.HashOptions{
+		Algorithm:  algorithm,
+		MemoryKiB:  uint32(memoryKiB),
+		Time:       uint32(iterations),
+		Threads:    uint8(threads),
+		KeyLen:     uint32(keyLen),
+		BcryptCost: bcryptCost,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return wasmrt.Object{
+		"hash":       encoded,
+		"family":     info.Family,
+		"version":    info.Version,
+		"memoryKiB":  int(info.MemoryKiB),
+		"time":       int(info.Time),
+		"threads":    int(info.Threads),
+		"saltLen":    info.SaltLen,
+		"hashLen":    info.HashLen,
+		"bcryptCost": info.BcryptCost,
+		"summary":    info.Summary,
+	}, nil
+}
+
+// verifyPassword(password, encodedHash) checks password against a PHC Argon2
+// or modular crypt Bcrypt hash.
+func verifyPassword(a wasmrt.Args) (any, error) {
+	password, err := a.String(0)
+	if err != nil {
+		return nil, err
+	}
+	encodedHash, err := a.String(1)
+	if err != nil {
+		return nil, err
+	}
+	match, info, err := passhash.Verify(password, encodedHash)
+	if err != nil {
+		return nil, err
+	}
+	return wasmrt.Object{
+		"match":      match,
+		"family":     info.Family,
+		"version":    info.Version,
+		"memoryKiB":  int(info.MemoryKiB),
+		"time":       int(info.Time),
+		"threads":    int(info.Threads),
+		"saltLen":    info.SaltLen,
+		"hashLen":    info.HashLen,
+		"bcryptCost": info.BcryptCost,
+		"summary":    info.Summary,
 	}, nil
 }
