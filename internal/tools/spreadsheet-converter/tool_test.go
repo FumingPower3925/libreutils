@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/FumingPower3925/libreutils/internal/jstest"
 	"github.com/FumingPower3925/libreutils/pkg/tools/ooxml"
@@ -275,6 +276,9 @@ func TestScriptMatchesEngine(t *testing.T) {
 	} {
 		add("bomb-"+name+".ods", odsFixture(`<table:table table:name="S">`+body+`</table:table>`))
 	}
+	for name, data := range hostileWorkbooks() {
+		add(name, data)
+	}
 	add("not-sheet.ods", zip(ooxml.File{Name: "mimetype", Data: []byte("application/vnd.oasis.opendocument.text"), Store: true}, ooxml.File{Name: "content.xml", Data: []byte("<a/>")}))
 	var many []ooxml.File
 	for i := range 5000 {
@@ -342,10 +346,13 @@ func TestScriptMatchesEngine(t *testing.T) {
 
 	var writeBooks []*sheetconv.Workbook
 	writeBooks = append(writeBooks, sampleBook(), &sheetconv.Workbook{})
+	// A cell that is too long is refused by both writers, in every format.
+	longCell := &sheetconv.Workbook{Sheets: []sheetconv.Sheet{{Name: "S", Rows: [][]sheetconv.Cell{{{Kind: sheetconv.Text, Value: strings.Repeat("x", sheetconv.MaxCellChars+1)}}}}}}
 	r := rand.New(rand.NewPCG(7, 11))
 	for range 40 {
 		writeBooks = append(writeBooks, randomBook(r))
 	}
+	writeBooks = append(writeBooks, longCell)
 	optionSets := []sheetconv.Options{
 		{}, {Header: true, Objects: true, Pretty: true}, {Objects: true}, {Header: true, BOM: true, Delimiter: ';'}, {AllSheets: true, Pretty: true, Header: true, Objects: true}, {Header: true, Pretty: true},
 	}
@@ -485,4 +492,109 @@ func clip(b []byte) string {
 		return string(b[:300]) + "…"
 	}
 	return string(b)
+}
+
+// --- Hostile workbooks ----------------------------------------------------------
+
+// randomText is text that does not compress, so that a file made of it does not
+// trip the limit on how far a package may unpack before the limits under test.
+func randomText(r *rand.Rand, n int) string {
+	const letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = letters[r.IntN(len(letters))]
+	}
+	return string(b)
+}
+
+// sharedStringBook is a workbook of one shared string that cells refer to refs
+// times over.
+func sharedStringBook(text string, refs int) []byte {
+	const ns = `xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"`
+	var sheet strings.Builder
+	sheet.WriteString(`<worksheet ` + ns + `><sheetData>`)
+	for range refs {
+		sheet.WriteString(`<row><c t="s"><v>0</v></c></row>`)
+	}
+	sheet.WriteString(`</sheetData></worksheet>`)
+	return zip(
+		ooxml.File{Name: "xl/workbook.xml", Data: []byte(`<workbook ` + ns + `><sheets><sheet name="A" id="r1"/></sheets></workbook>`)},
+		ooxml.File{Name: "xl/sharedStrings.xml", Data: []byte(`<sst ` + ns + `><si><t>` + text + `</t></si></sst>`)},
+		ooxml.File{Name: "xl/worksheets/sheet1.xml", Data: []byte(sheet.String())},
+	)
+}
+
+func hostileWorkbooks() map[string][]byte {
+	r := rand.New(rand.NewPCG(3, 5))
+	cell := randomText(r, 60000)
+	return map[string][]byte{
+		// One shared string that 32000 cells share: 1.9 billion characters.
+		"text-shared-string.xlsx": sharedStringBook(cell, 32000),
+		// A single cell that is longer than a cell may be.
+		"text-long-cell.xlsx": sharedStringBook(randomText(r, sheetconv.MaxCellChars+1), 1),
+		// The same, just short enough.
+		"text-longest-cell.xlsx": sharedStringBook(randomText(r, sheetconv.MaxCellChars), 1),
+		// A text cell repeated over columns and rows.
+		"text-repeated-cells.ods": odsFixture(`<table:table table:name="S"><table:table-row table:number-rows-repeated="1000"><table:table-cell table:number-columns-repeated="100" office:value-type="string"><text:p>` + cell[:2000] + `</text:p></table:table-cell></table:table-row></table:table>`),
+		"text-repeated-row.ods":   odsFixture(`<table:table table:name="S"><table:table-row table:number-rows-repeated="5000"><table:table-cell office:value-type="string"><text:p>` + cell + `</text:p></table:table-cell></table:table-row></table:table>`),
+		"text-long-cell.ods":      odsFixture(`<table:table table:name="S"><table:table-row><table:table-cell office:value-type="string"><text:p>` + randomText(r, sheetconv.MaxCellChars+1) + `</text:p></table:table-cell></table:table-row></table:table>`),
+	}
+}
+
+func TestHostileWorkbooks(t *testing.T) {
+	cases := hostileWorkbooks()
+	want := map[string]string{
+		"text-shared-string.xlsx": "characters of cell text",
+		"text-long-cell.xlsx":     "a cell holds more than 65536 characters",
+		"text-longest-cell.xlsx":  "",
+		"text-repeated-cells.ods": "characters of cell text",
+		"text-repeated-row.ods":   "characters of cell text",
+		"text-long-cell.ods":      "a cell holds more than 65536 characters",
+	}
+	var in struct {
+		Cases []map[string]string `json:"cases"`
+	}
+	for name, data := range cases {
+		in.Cases = append(in.Cases, map[string]string{"name": name, "data": base64.StdEncoding.EncodeToString(data)})
+	}
+	var js map[string]struct {
+		Ms    float64 `json:"ms"`
+		Error string  `json:"error"`
+	}
+	jstest.Run(t, "testdata/hostile.mjs", in, &js)
+
+	for name, data := range cases {
+		start := time.Now()
+		wb, err := sheetconv.Read(data, name)
+		if err == nil {
+			for _, format := range []string{sheetconv.FormatCSV, sheetconv.FormatJSON, sheetconv.FormatXLSX} {
+				if _, cerr := sheetconv.Convert(wb, format, 0, sheetconv.Options{Store: true}); cerr != nil {
+					err = cerr
+					break
+				}
+			}
+		}
+		took := time.Since(start)
+		if took > 200*time.Millisecond && name != "text-longest-cell.xlsx" {
+			t.Errorf("%s: Go took %v, want under 200ms", name, took)
+		}
+		goErr := ""
+		if err != nil {
+			goErr = err.Error()
+		}
+		if w := want[name]; (w == "") != (goErr == "") || !strings.Contains(goErr, w) {
+			t.Errorf("%s: Go says %q, want something with %q", name, goErr, w)
+		}
+		r, ok := js[name]
+		if !ok {
+			t.Errorf("%s: the script did not answer", name)
+			continue
+		}
+		if r.Error != goErr {
+			t.Errorf("%s: the script says %q, Go says %q", name, r.Error, goErr)
+		}
+		if r.Ms > 200 && name != "text-longest-cell.xlsx" {
+			t.Errorf("%s: the script took %.0f ms, want under 200", name, r.Ms)
+		}
+	}
 }

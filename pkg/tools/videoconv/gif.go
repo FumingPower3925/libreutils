@@ -32,6 +32,9 @@ func EncodeGIF(width, height int, frames []GIFFrame) ([]byte, error) {
 	if len(frames) == 0 {
 		return nil, fmt.Errorf("%w: at least one frame is required", ErrInvalidArg)
 	}
+	if len(frames) > MaxGIFFrames {
+		return nil, ErrGIFTooLong
+	}
 	pixelCount := width * height
 	totalCs := 0
 	for i, f := range frames {

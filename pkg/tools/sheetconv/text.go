@@ -238,6 +238,9 @@ func Convert(wb *Workbook, format string, sheet int, opt Options) ([]byte, error
 	if sheet < 0 || sheet >= len(wb.Sheets) {
 		return nil, errors.New("there is no such sheet")
 	}
+	if err := CheckText(wb); err != nil {
+		return nil, err
+	}
 	switch format {
 	case FormatXLSX:
 		return WriteXLSX(wb, opt)

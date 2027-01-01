@@ -1115,6 +1115,10 @@ export const MAX_AREA = 16_000_000;
 export const MAX_STRINGS = 2_000_000;
 export const MAX_XML_DEPTH = 64;
 export const MAX_REPEAT = MAX_ROWS;
+// The longest text of one cell, and the most text all cells hold together, in
+// UTF-16 code units: shared and repeated cells count each time they are used.
+export const MAX_CELL_CHARS = 64 * 1024;
+export const MAX_TOTAL_CHARS = 16 * 1024 * 1024;
 
 export const LIMITS = { maxArchive: MAX_INPUT, maxEntries: 4000, maxEntry: 96 * 1024 * 1024, maxTotal: 256 * 1024 * 1024, maxRatio: 200 };
 
@@ -1132,6 +1136,29 @@ const ERR_NO_TEXT = 'the file is not valid UTF-8 text';
 const ERR_NOT_BOOK = 'this ZIP file is not a spreadsheet: it has neither xl/workbook.xml nor an OpenDocument content.xml';
 const ERR_NOT_ODS_SHEET = 'this OpenDocument file is not a spreadsheet';
 
+const errCellChars = () => new Error(`a cell holds more than ${MAX_CELL_CHARS} characters of text`);
+const errTotalChars = () => new Error(`the workbook holds more than ${MAX_TOTAL_CHARS} characters of cell text; the limit is ${MAX_TOTAL_CHARS}`);
+
+// charge counts the text of a cell that is used `times` times, and refuses a
+// cell that is too long and a workbook whose text is too much.
+function charge(counter, c, times) {
+  const l = c.value.length;
+  if (l > MAX_CELL_CHARS) throw errCellChars();
+  counter.chars += l * times;
+  if (counter.chars > MAX_TOTAL_CHARS) throw errTotalChars();
+}
+
+// checkText refuses a workbook with a cell of too much text, or too much text in
+// all its cells, so that no output can grow beyond what the input looks like.
+export function checkText(wb) {
+  const counter = { n: 0, chars: 0 };
+  for (const sh of wb.sheets) {
+    for (const row of sh.rows) {
+      for (const c of row) if (c.kind !== EMPTY) charge(counter, c, 1);
+    }
+  }
+}
+
 const tooMany = (what, limit) => new Error(`the workbook has more than ${limit} ${what}; the limit is ${limit}`);
 
 export const sheetWidth = (sheet) => sheet.rows.reduce((w, row) => Math.max(w, row.length), 0);
@@ -1147,6 +1174,7 @@ class Grid {
     if (row >= MAX_ROWS || col >= MAX_COLS) throw new Error(`a cell lies beyond row ${MAX_ROWS} or column ${MAX_COLS}, the limits of a sheet`);
     if (c.kind === EMPTY) return;
     if (++this.counter.n > MAX_CELLS) throw tooMany('cells', MAX_CELLS);
+    charge(this.counter, c, 1);
     while (this.rows.length <= row) this.rows.push([]);
     const r = this.rows[row];
     while (r.length <= col) r.push(E);
@@ -1546,7 +1574,7 @@ function readXLSX(pkg) {
   const shared = readSharedStrings(pkg);
   const dateStyles = readDateStyles(pkg);
   const wb = { sheets: [] };
-  const counter = { n: 0 };
+  const counter = { n: 0, chars: 0 };
   refs.forEach((ref, i) => {
     const target = targets.get(ref.rid) || `xl/worksheets/sheet${i + 1}.xml`;
     wb.sheets.push({ name: ref.name, rows: readWorksheet(pkg, target, shared, dateStyles, date1904, counter) });
@@ -1599,7 +1627,7 @@ function readODS(pkg) {
   if (!sc) throw new Error(ERR_NOT_BOOK);
 
   const wb = { sheets: [] };
-  const counter = { n: 0 };
+  const counter = { n: 0, chars: 0 };
   let g = new Grid(counter);
   let tableDepth = 0;
   let sheetName = '';
@@ -1653,6 +1681,7 @@ function readODS(pkg) {
     }
     if (colPos + cellRepeat > MAX_COLS) throw new Error(`a row has more than ${MAX_COLS} columns, the limit of a sheet`);
     if (counter.n + cellRepeat > MAX_CELLS) throw tooMany('cells', MAX_CELLS);
+    charge(counter, c, cellRepeat);
     for (let i = 0; i < cellRepeat; i++) {
       while (row.length < colPos) row.push(E);
       row[colPos] = c;
@@ -1671,7 +1700,11 @@ function readODS(pkg) {
     if (rowPos + rowRepeat > MAX_ROWS) throw new Error(`a sheet has more than ${MAX_ROWS} rows`);
     if (rowRepeat > 1) {
       if (counter.n + (rowRepeat - 1) * row.length > MAX_CELLS) throw tooMany('cells', MAX_CELLS);
-      for (const c of row) if (c.kind !== EMPTY) counter.n += rowRepeat - 1;
+      for (const c of row) {
+        if (c.kind === EMPTY) continue;
+        counter.n += rowRepeat - 1;
+        charge(counter, c, rowRepeat - 1);
+      }
     }
     while (g.rows.length < rowPos) g.rows.push([]);
     for (let i = 0; i < rowRepeat; i++) g.rows.push(row);
@@ -1837,7 +1870,7 @@ export function parseCSVWorkbook(text, delimiter = '', inferTypes = true) {
     if (sheet.rows.length >= MAX_ROWS) throw new Error(`the table has more than ${MAX_ROWS} rows, the limit of a sheet`);
     sheet.rows.push(row);
   }
-  const g = new Grid({ n: 0 });
+  const g = new Grid({ n: 0, chars: 0 });
   g.rows = sheet.rows;
   sheet.rows = g.finish();
   if (sheet.rows.length === 0) throw new Error(ERR_EMPTY);
@@ -1897,7 +1930,7 @@ function jsonSheet(name, v, counter) {
   } else if (v.items.length !== 0) {
     throw new Error('the JSON array mixes objects, arrays and plain values; use only objects or only arrays');
   }
-  const g = new Grid({ n: 0 });
+  const g = new Grid({ n: 0, chars: 0 });
   g.rows = sheet.rows;
   sheet.rows = g.finish();
   return sheet;
@@ -1913,7 +1946,7 @@ export function parseJSONWorkbook(text) {
     throw new Error(`the JSON is not valid: ${err.message}`);
   }
   const wb = { sheets: [] };
-  const counter = { n: 0 };
+  const counter = { n: 0, chars: 0 };
   if (v.kind === 'Array') wb.sheets.push(jsonSheet('Sheet1', v, counter));
   else if (v.kind === 'Object') {
     if (v.members.length > MAX_SHEETS) throw new Error(`the object has more than ${MAX_SHEETS} keys, the sheet limit`);
@@ -2282,6 +2315,7 @@ export function writeMarkdown(sheet, opt = {}) {
 // sheet; JSON may write all of them.
 export async function convert(wb, format, sheet, opt = {}) {
   if (sheet < 0 || sheet >= wb.sheets.length) throw new Error('there is no such sheet');
+  checkText(wb);
   switch (format) {
     case 'xlsx': return writeXLSX(wb, opt);
     case 'ods': return writeODS(wb, opt);

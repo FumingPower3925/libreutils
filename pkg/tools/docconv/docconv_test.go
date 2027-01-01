@@ -13,6 +13,7 @@ import (
 	"image/png"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/FumingPower3925/libreutils/pkg/tools/ooxml"
 )
@@ -684,4 +685,42 @@ func FuzzRead(f *testing.F) {
 			}
 		}
 	})
+}
+
+// Text made of brackets, links that never close and reference lines must read
+// in time that grows with the text, not with its square.
+func TestHostileMarkdownIsLinear(t *testing.T) {
+	cases := map[string]string{
+		"brackets":   strings.Repeat("[", 80000),
+		"images":     strings.Repeat("![a](b", 100000),
+		"references": strings.Repeat("[a]: http://x\n", 50000) + strings.Repeat("[a] ", 50000),
+		"titles":     strings.Repeat(`[a](b "`, 60000),
+		"angle":      strings.Repeat("[a](<", 60000),
+		"spaces":     "[a](" + strings.Repeat(" ", 200000),
+	}
+	for name, text := range cases {
+		start := time.Now()
+		if _, err := ParseMarkdown(text); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if d, limit := time.Since(start), raceSlowdown*500*time.Millisecond; d > limit {
+			t.Errorf("%s took %v, want under %v", name, d, limit)
+		}
+	}
+}
+
+// A link that is there is still found among other text.
+func TestLinksSurviveTheScanBudget(t *testing.T) {
+	d := mustDoc(t, "See [the docs](https://example.com/a \"title\") and ![pic](x.png) for [more](<https://example.com/b>).")
+	var links []string
+	for _, b := range d.Blocks {
+		for _, in := range b.Inlines {
+			if in.Link != "" {
+				links = append(links, in.Link)
+			}
+		}
+	}
+	if len(links) != 2 {
+		t.Errorf("links = %v, want 2", links)
+	}
 }

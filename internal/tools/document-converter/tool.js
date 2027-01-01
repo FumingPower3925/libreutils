@@ -2013,27 +2013,27 @@ class MdReader {
 
   inlineIn(text, base, depth) {
     const nodes = [];
-    let lit = '';
+    const lit = new LitBuffer();
+    // What the scans for links may read in all, so that text made of brackets
+    // that never close cannot make reading quadratic. Past it, a bracket is text.
+    const budget = { left: 16 * text.length + 1024 };
     const flush = () => {
       if (lit.length > 0) {
-        nodes.push({ text: lit, inlines: null, ch: '', count: 0, orig: 0, open: false, cls: false, opens: [0, 0], closes: [0, 0], underline: 0, atom: false });
-        lit = '';
+        nodes.push({ text: lit.take(), inlines: null, ch: '', count: 0, orig: 0, open: false, cls: false, opens: [0, 0], closes: [0, 0], underline: 0, atom: false });
       }
     };
     const node = (o) => ({ text: '', inlines: null, ch: '', count: 0, orig: 0, open: false, cls: false, opens: [0, 0], closes: [0, 0], underline: 0, atom: false, ...o });
     for (let i = 0; i < text.length; ) {
       const c = text[i];
       if (c === '\\' && i + 1 < text.length && text[i + 1] === '\n') {
-        lit += '\n';
+        lit.add('\n');
         i += 2;
         while (i < text.length && text[i] === ' ') i++;
       } else if (c === '\\' && i + 1 < text.length && ASCII_PUNCT.includes(text[i + 1])) {
-        lit += text[i + 1];
+        lit.add(text[i + 1]);
         i += 2;
       } else if (c === '\n') {
-        const s = lit;
-        const trimmed = trimRightChars(s, ' ');
-        lit = s.length - trimmed.length >= 2 ? trimmed + '\n' : trimmed + ' ';
+        lit.add(lit.trimSpaces() >= 2 ? '\n' : ' ');
         i++;
         while (i < text.length && text[i] === ' ') i++;
       } else if (c === '&') {
@@ -2041,12 +2041,12 @@ class MdReader {
         if (m) {
           const [d, ok] = decodeEntity(m[0]);
           if (ok) {
-            lit += d;
+            lit.add(d);
             i += m[0].length;
             continue;
           }
         }
-        lit += c;
+        lit.add(c);
         i++;
       } else if (c === '`') {
         let n = 0;
@@ -2064,7 +2064,7 @@ class MdReader {
           j = k + m;
         }
         if (end < 0) {
-          lit += text.slice(i, i + n);
+          lit.add(text.slice(i, i + n));
           i += n;
           continue;
         }
@@ -2086,7 +2086,7 @@ class MdReader {
           flush();
           const name = m[2].toLowerCase();
           if (name === 'br') {
-            lit += '\n';
+            lit.add('\n');
           } else if (name === 'u' || name === 'ins') {
             nodes.push(node({ underline: m[1] === '/' ? -1 : 1, atom: true }));
           } else if (['b', 'strong', 'i', 'em'].includes(name)) {
@@ -2100,15 +2100,15 @@ class MdReader {
           note(this.doc, 'Raw HTML in the Markdown was reduced to its text.');
           continue;
         }
-        lit += c;
+        lit.add(c);
         i++;
       } else if ((c === '!' && i + 1 < text.length && text[i + 1] === '[') || c === '[') {
         const isImage = c === '!';
         const start = i;
         if (isImage) i++;
-        const lk = linkAt(text, i);
+        const lk = linkAt(text, i, budget);
         if (!lk) {
-          lit += text.slice(start, start + 1);
+          lit.add(text.slice(start, start + 1));
           i = start + 1;
           continue;
         }
@@ -2128,7 +2128,7 @@ class MdReader {
         let n = 0;
         while (i + n < text.length && text[i + n] === c) n++;
         if (c === '~' && n !== 2) {
-          lit += text.slice(i, i + n);
+          lit.add(text.slice(i, i + n));
           i += n;
           continue;
         }
@@ -2149,7 +2149,7 @@ class MdReader {
         i += n;
       } else {
         const r = runeAt(text, i);
-        lit += r;
+        lit.add(r);
         i += r.length;
       }
     }
@@ -2182,20 +2182,33 @@ class MdReader {
   }
 }
 
-// linkAt reads [label](destination "title") at text[i], which is a [.
-function linkAt(text, i) {
+// linkAt reads [label](destination "title") at text[i], which is a [. Every
+// step it takes is paid from budget.left; when that is spent it finds no link.
+function linkAt(text, i, budget) {
+  const spend = (n) => {
+    budget.left -= n;
+    return budget.left >= 0;
+  };
+  if (!spend(1)) return null;
   let depth = 0;
   let j = i;
   for (; j < text.length; j++) {
+    if (!spend(1)) return null;
     const ch = text[j];
     if (ch === '\\') {
       j++;
     } else if (ch === '`') {
       let n = 0;
       while (j + n < text.length && text[j + n] === '`') n++;
+      if (!spend(n)) return null;
       const k = text.indexOf('`'.repeat(n), j + n);
-      if (k >= 0) j += k - j + n - 1;
-      else j += n - 1;
+      if (k >= 0) {
+        if (!spend(k - j)) return null;
+        j += k - j + n - 1;
+      } else {
+        if (!spend(text.length - (j + n))) return null;
+        j += n - 1;
+      }
     } else if (ch === '[') {
       depth++;
     } else if (ch === ']') {
@@ -2206,17 +2219,25 @@ function linkAt(text, i) {
   if (j >= text.length || text[j] !== ']' || j + 1 >= text.length || text[j + 1] !== '(') return null;
   const label = text.slice(i + 1, j);
   let k = j + 2;
-  while (k < text.length && (text[k] === ' ' || text[k] === '\n')) k++;
+  while (k < text.length && (text[k] === ' ' || text[k] === '\n')) {
+    if (!spend(1)) return null;
+    k++;
+  }
   let dest = '';
   if (k < text.length && text[k] === '<') {
     const e = text.indexOf('>', k);
-    if (e < 0 || /[\n<]/.test(text.slice(k, e))) return null;
+    if (e < 0) {
+      spend(text.length - k);
+      return null;
+    }
+    if (!spend(2 * (e - k)) || /[\n<]/.test(text.slice(k, e))) return null;
     dest = text.slice(k + 1, e);
     k = e + 1;
   } else {
     let parens = 0;
     const s = k;
     while (k < text.length && text[k] !== ' ' && text[k] !== '\n') {
+      if (!spend(1)) return null;
       if (text[k] === '\\' && k + 1 < text.length) {
         k++;
       } else if (text[k] === '(') {
@@ -2229,16 +2250,68 @@ function linkAt(text, i) {
     }
     dest = text.slice(s, k);
   }
-  while (k < text.length && (text[k] === ' ' || text[k] === '\n')) k++;
+  while (k < text.length && (text[k] === ' ' || text[k] === '\n')) {
+    if (!spend(1)) return null;
+    k++;
+  }
   if (k < text.length && (text[k] === '"' || text[k] === "'" || text[k] === '(')) {
     const closer = { '"': '"', "'": "'", '(': ')' }[text[k]];
     const e = text.indexOf(closer, k + 1);
-    if (e < 0) return null;
+    if (e < 0) {
+      spend(text.length - k);
+      return null;
+    }
+    if (!spend(e - k - 1)) return null;
     k = e + 1;
-    while (k < text.length && (text[k] === ' ' || text[k] === '\n')) k++;
+    while (k < text.length && (text[k] === ' ' || text[k] === '\n')) {
+      if (!spend(1)) return null;
+      k++;
+    }
   }
   if (k >= text.length || text[k] !== ')') return null;
   return { label, dest: dest.split('\\').join(''), end: k + 1 };
+}
+
+// LitBuffer collects literal text. Trimming the spaces at its end costs no more
+// than the spaces, however much text came before: a string that is added to
+// and read over and over would be copied each time.
+class LitBuffer {
+  constructor() {
+    this.parts = [];
+    this.length = 0;
+  }
+
+  add(s) {
+    if (s.length === 0) return;
+    this.parts.push(s);
+    this.length += s.length;
+  }
+
+  // trimSpaces removes the spaces at the end and says how many there were.
+  trimSpaces() {
+    let removed = 0;
+    while (this.parts.length > 0) {
+      const last = this.parts[this.parts.length - 1];
+      let n = last.length;
+      while (n > 0 && last.charCodeAt(n - 1) === 32) n--;
+      removed += last.length - n;
+      this.length -= last.length - n;
+      if (n === 0) {
+        this.parts.pop();
+        continue;
+      }
+      if (n < last.length) this.parts[this.parts.length - 1] = last.slice(0, n);
+      break;
+    }
+    return removed;
+  }
+
+  take() {
+    const s = this.parts.join('');
+    this.parts = [];
+    this.length = 0;
+    return s;
+  }
 }
 
 function resolveEmphasis(nodes) {
@@ -2270,8 +2343,8 @@ function resolveEmphasis(nodes) {
       }
       o.count -= use;
       c.count -= use;
-      stack = stack.slice(0, found + 1);
-      if (o.count === 0) stack = stack.slice(0, found);
+      stack.length = found + 1;
+      if (o.count === 0) stack.length = found;
     }
     if (c.count > 0 && c.open) stack.push(ci);
   }

@@ -676,3 +676,24 @@ func clipAt(b []byte, at int) string {
 	to := min(len(b), at+60)
 	return string(b[from:to])
 }
+
+// The script reads text that is made to make a reader slow as fast as the Go
+// engine does: the time it takes grows with the text.
+func TestHostileMarkdownIsLinear(t *testing.T) {
+	var got map[string]struct {
+		Ms    float64 `json:"ms"`
+		Error string  `json:"error"`
+	}
+	jstest.Run(t, "testdata/hostile.mjs", nil, &got)
+	if len(got) != 6 {
+		t.Fatalf("the script answered %d cases, want 6", len(got))
+	}
+	for name, r := range got {
+		if r.Error != "" {
+			t.Errorf("%s: %s", name, r.Error)
+		}
+		if r.Ms > 500 {
+			t.Errorf("%s took %.0f ms, want under 500", name, r.Ms)
+		}
+	}
+}

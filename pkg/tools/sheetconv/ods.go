@@ -64,7 +64,7 @@ func readODS(pkg *ooxml.Package) (*Workbook, error) {
 	}
 
 	wb := &Workbook{}
-	cells := 0
+	cnt := &counter{}
 	var (
 		g          grid
 		tableDepth int
@@ -83,7 +83,7 @@ func readODS(pkg *ooxml.Package) (*Workbook, error) {
 		paragraphs           int
 		valueType, valueAttr string
 	)
-	g.cells = &cells
+	g.n = cnt
 
 	endCell := func() error {
 		c := cell
@@ -128,15 +128,18 @@ func readODS(pkg *ooxml.Package) (*Workbook, error) {
 		if colPos+cellRepeat > MaxCols {
 			return fmt.Errorf("a row has more than %d columns, the limit of a sheet", MaxCols)
 		}
-		if cells+cellRepeat > MaxCells {
+		if cnt.cells+cellRepeat > MaxCells {
 			return tooMany("cells", MaxCells)
+		}
+		if err := cnt.charge(c, cellRepeat); err != nil {
+			return err
 		}
 		for range cellRepeat {
 			row = append(row, make([]Cell, colPos+1-len(row))...)
 			row[colPos] = c
 			colPos++
 		}
-		cells += cellRepeat
+		cnt.cells += cellRepeat
 		return nil
 	}
 
@@ -159,12 +162,15 @@ func readODS(pkg *ooxml.Package) (*Workbook, error) {
 			return fmt.Errorf("a sheet has more than %d rows", MaxRows)
 		}
 		if rowRepeat > 1 {
-			if cells+(rowRepeat-1)*len(row) > MaxCells {
+			if cnt.cells+(rowRepeat-1)*len(row) > MaxCells {
 				return tooMany("cells", MaxCells)
 			}
 			for _, c := range row {
 				if c.Kind != Empty {
-					cells += rowRepeat - 1
+					cnt.cells += rowRepeat - 1
+					if err := cnt.charge(c, rowRepeat-1); err != nil {
+						return err
+					}
 				}
 			}
 		}
@@ -198,7 +204,7 @@ func readODS(pkg *ooxml.Package) (*Workbook, error) {
 						return nil, tooMany("sheets", MaxSheets)
 					}
 					sheetName = tok.Attr("name")
-					g = grid{cells: &cells}
+					g = grid{n: cnt}
 					rowPos = 0
 				}
 				tableDepth++

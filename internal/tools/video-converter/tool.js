@@ -5,9 +5,11 @@ const MAX_FILE_BYTES = 512 * 1024 * 1024;
 const MAX_CONTAINER_DEPTH = 32;
 const MAX_SAMPLES_PER_TRACK = 1_000_000;
 const MAX_TRACKS = 32;
+const MAX_TOTAL_SAMPLES = 1_000_000; // all tracks of one MP4 together
 const MAX_GIF_DURATION_SEC = 30.0;
 const MAX_GIF_DIMENSION = 480;
 const MAX_GIF_FPS = 15;
+const MAX_GIF_FRAMES = 450; // MAX_GIF_DURATION_SEC x MAX_GIF_FPS
 const TINY_PAYLOAD_BYTES = 7_200_000;
 
 const latin1Decoder = new TextDecoder('latin1');
@@ -443,6 +445,7 @@ export function parseMP4(bytes) {
   if (data.length > MAX_FILE_BYTES) throw new Error('MP4 exceeds size limit.');
 
   const out = { brand: '', timescale: 0, durationSec: 0, tracks: [] };
+  const budget = { samples: MAX_TOTAL_SAMPLES };
   let sawMoov = false;
   let pos = 0;
   while (pos < data.length) {
@@ -451,7 +454,7 @@ export function parseMP4(bytes) {
       out.brand = readAscii(data, bodyStart, bodyStart + 4);
     } else if (type === 'moov') {
       sawMoov = true;
-      parseMoov(data, bodyStart, boxEnd, out, 1);
+      parseMoov(data, bodyStart, boxEnd, out, 1, budget);
     }
     pos = boxEnd;
   }
@@ -459,7 +462,7 @@ export function parseMP4(bytes) {
   return out;
 }
 
-function parseMoov(data, start, end, out, depth) {
+function parseMoov(data, start, end, out, depth, budget) {
   if (depth > MAX_CONTAINER_DEPTH) throw new Error('Corrupt MP4: box nesting too deep.');
   let pos = start;
   while (pos < end) {
@@ -479,14 +482,14 @@ function parseMoov(data, start, end, out, depth) {
       }
     } else if (type === 'trak') {
       if (out.tracks.length >= MAX_TRACKS) throw new Error('Corrupt MP4: too many tracks.');
-      const tr = parseTrak(data, bodyStart, boxEnd, depth + 1);
+      const tr = parseTrak(data, bodyStart, boxEnd, depth + 1, budget);
       if (tr.kind === 'video' || tr.kind === 'audio') out.tracks.push(tr);
     }
     pos = boxEnd;
   }
 }
 
-function parseTrak(data, start, end, depth) {
+function parseTrak(data, start, end, depth, budget) {
   if (depth > MAX_CONTAINER_DEPTH) throw new Error('Corrupt MP4: trak nesting too deep.');
   const tr = {
     id: 0, kind: '', codec: '', codecString: '', timescale: 0, durationSec: 0,
@@ -532,7 +535,7 @@ function parseTrak(data, start, end, depth) {
     tr.channels = stbl.channels;
   }
 
-  const { samples, totalDurUs } = buildMP4Samples(data, tr.kind, tr.timescale, stbl);
+  const { samples, totalDurUs } = buildMP4Samples(data, tr.kind, tr.timescale, stbl, budget);
   tr.samples = samples;
   if (tr.durationSec === 0 && totalDurUs > 0) tr.durationSec = totalDurUs / 1_000_000;
   return tr;
@@ -714,9 +717,33 @@ function parseStsd(body, kind, stbl) {
   }
 }
 
-function buildMP4Samples(data, kind, timescale, stbl) {
+function buildMP4Samples(data, kind, timescale, stbl, budget) {
   const count = stbl.sampleCount;
   if (count === 0) return { samples: [], totalDurUs: 0 };
+  // A sample table without chunk tables describes nothing that can be read,
+  // and must not make the parser allocate one object per claimed sample.
+  if (stbl.offsets.length === 0 || stbl.stsc.length === 0) {
+    throw new Error('Corrupt MP4: sample table without chunk tables.');
+  }
+  if (count > budget.samples) throw new Error('Corrupt MP4: too many samples in all tracks together.');
+  // The samples cannot hold more bytes than the file does.
+  let declared = 0;
+  if (stbl.sampleSize > 0) {
+    declared = count * stbl.sampleSize;
+  } else {
+    if (stbl.stsz.length < count) throw new Error('Corrupt MP4: truncated stsz table.');
+    for (let i = 0; i < count; i++) declared += stbl.stsz[i];
+  }
+  if (declared > data.length) throw new Error('Corrupt MP4: samples declare more bytes than the file holds.');
+  const chunkCount = stbl.offsets.length;
+  let prevFirst = 0;
+  for (const e of stbl.stsc) {
+    if (e.firstChunk === 0 || e.firstChunk <= prevFirst || e.firstChunk > chunkCount) {
+      throw new Error('Corrupt MP4: invalid stsc chunk numbers.');
+    }
+    prevFirst = e.firstChunk;
+  }
+  budget.samples -= count;
   const ts = timescale || 1000;
   const samples = new Array(count);
   for (let i = 0; i < count; i++) {
@@ -740,20 +767,21 @@ function buildMP4Samples(data, kind, timescale, stbl) {
     samples[i].isKeyframe = kind === 'audio' || !stbl.hasStss || stbl.stss.has(i + 1);
   }
 
+  // Expand stsc + stco/co64 offsets with one forward cursor over stsc, which
+  // is validated above to be strictly increasing.
   sIdx = 0;
-  for (let ci = 0; ci < stbl.offsets.length; ci++) {
+  let next = 0;
+  let spc = 1;
+  for (let ci = 0; ci < chunkCount; ci++) {
     const chunkNum = ci + 1;
-    let spc = 1;
-    for (let j = stbl.stsc.length - 1; j >= 0; j--) {
-      if (stbl.stsc[j].firstChunk <= chunkNum) {
-        spc = stbl.stsc[j].samplesPerChunk;
-        break;
-      }
+    while (next < stbl.stsc.length && stbl.stsc[next].firstChunk <= chunkNum) {
+      spc = stbl.stsc[next].samplesPerChunk;
+      next++;
     }
     let chunkOff = stbl.offsets[ci];
     for (let k = 0; k < spc && sIdx < count; k++) {
       const sz = samples[sIdx].size;
-      if (chunkOff + sz > data.length) {
+      if (chunkOff > data.length || sz > data.length - chunkOff) {
         throw new Error(`Corrupt MP4: sample ${sIdx} out of bounds.`);
       }
       samples[sIdx].offset = chunkOff;
@@ -761,6 +789,7 @@ function buildMP4Samples(data, kind, timescale, stbl) {
       sIdx++;
     }
   }
+  if (sIdx !== count) throw new Error(`Corrupt MP4: chunk tables cover ${sIdx} of ${count} samples.`);
   return { samples, totalDurUs };
 }
 
@@ -1149,6 +1178,10 @@ const EBML_ID_PIXEL_HEIGHT = 0xba;
 const EBML_ID_AUDIO = 0xe1;
 const EBML_ID_SAMPLING_FREQ = 0xb5;
 const EBML_ID_CHANNELS = 0x9f;
+const EBML_ID_SEEK_HEAD = 0x114d9b74;
+const EBML_ID_CHAPTERS = 0x1043a770;
+const EBML_ID_TAGS = 0x1254c367;
+const EBML_ID_ATTACHMENTS = 0x1941a469;
 const EBML_ID_CLUSTER = 0x1f43b675;
 const EBML_ID_TIMESTAMP = 0xe7;
 const EBML_ID_SIMPLE_BLOCK = 0xa3;
@@ -1320,7 +1353,13 @@ export function parseEBML(bytes) {
       } else if (e.id === EBML_ID_TRACKS) {
         parseEBMLTracks(data, es.next, elemEnd, out, trackIndex);
       } else if (e.id === EBML_ID_CLUSTER) {
-        parseEBMLCluster(data, es.next, elemEnd, out, trackIndex);
+        const next = parseEBMLCluster(data, es.next, elemEnd, out, trackIndex, es.unknown);
+        if (es.unknown) {
+          // A Cluster of unknown size ends where the next Segment-level
+          // element begins, and the Segment goes on from there.
+          cp = next;
+          continue;
+        }
       } else if (e.id === EBML_ID_CUES) {
         out.hasCues = true;
       }
@@ -1422,7 +1461,18 @@ function parseEBMLTrackEntry(data, start, end) {
   return tr;
 }
 
-function parseEBMLCluster(data, start, end, out, trackIndex) {
+// isSegmentLevelID reports whether id is an element that lives directly inside
+// a Segment, so that it cannot be a child of a Cluster.
+function isSegmentLevelID(id) {
+  return id === EBML_ID_CLUSTER || id === EBML_ID_CUES || id === EBML_ID_TRACKS || id === EBML_ID_INFO
+    || id === EBML_ID_SEEK_HEAD || id === EBML_ID_CHAPTERS || id === EBML_ID_TAGS
+    || id === EBML_ID_ATTACHMENTS || id === EBML_ID_SEGMENT;
+}
+
+// parseEBMLCluster reads the samples of a Cluster and returns the offset where
+// it ends. A Cluster of unknown size (RFC 8794) ends right before the next
+// Segment-level element; any other Cluster ends at end.
+function parseEBMLCluster(data, start, end, out, trackIndex, unknownSize) {
   let clusterTs = 0;
   let p = start;
   while (p < end) {
@@ -1430,10 +1480,11 @@ function parseEBMLCluster(data, start, end, out, trackIndex) {
     try {
       c = readEBMLID(data, p, end);
     } catch {
-      break;
+      return end;
     }
+    if (unknownSize && isSegmentLevelID(c.id)) return p;
     const cs = readEBMLSize(data, c.next, end);
-    if (cs.unknown || cs.next + cs.size > end) break;
+    if (cs.unknown || cs.next + cs.size > end) return end;
     const bEnd = cs.next + cs.size;
     if (c.id === EBML_ID_TIMESTAMP) {
       clusterTs = readEBMLUint(data.subarray(cs.next, bEnd));
@@ -1462,6 +1513,7 @@ function parseEBMLCluster(data, start, end, out, trackIndex) {
     }
     p = bEnd;
   }
+  return end;
 }
 
 function parseEBMLBlock(data, start, end, clusterTs, blockDur, isSimple, out, trackIndex) {
@@ -2090,6 +2142,7 @@ export function encodeGIF(width, height, frames) {
     throw new Error(`GIF dimensions ${width}x${height} exceed the ${MAX_GIF_DIMENSION}px cap.`);
   }
   if (!frames || frames.length === 0) throw new Error('At least one frame is required for GIF.');
+  if (frames.length > MAX_GIF_FRAMES) throw new Error(`Animated GIF exceeds the ${MAX_GIF_FRAMES}-frame limit.`);
   const pixelCount = width * height;
   let totalCs = 0;
   for (let i = 0; i < frames.length; i++) {
@@ -3250,6 +3303,11 @@ export async function init(lu) {
         await forEachDecodedFrame(srcBytes, info.container, videoTrack, async (frame) => {
           const ts = frame.timestamp || 0;
           if (frames.length === 0 || ts >= nextTsUs - 1000) {
+            // A container that understates its duration must not make the tab
+            // hold unbounded frames: stop as soon as the cap is reached.
+            if (frames.length >= MAX_GIF_FRAMES) {
+              throw new Error(`Animated GIF exceeds the ${MAX_GIF_FRAMES}-frame limit.`);
+            }
             ctx.drawImage(frame, 0, 0, w, h);
             const imgData = ctx.getImageData(0, 0, w, h);
             frames.push({ rgba: new Uint8Array(imgData.data), delayCs });

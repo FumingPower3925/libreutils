@@ -261,8 +261,12 @@ func Normalize(ch [][]float32) (out [][]float32, gain float64, silent bool, err 
 }
 
 // Quantize turns a sample in -1..1 into an integer of the given width,
-// rounding halves up and clipping what does not fit.
+// rounding halves up and clipping what does not fit. A sample that is not a
+// finite number (NaN or an infinity) becomes silence.
 func Quantize(v float32, bits int) int32 {
+	if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
+		return 0
+	}
 	scale := float64(int64(1) << (bits - 1))
 	q := math.Floor(float64(v)*scale + 0.5)
 	if q > scale-1 {

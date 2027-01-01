@@ -99,13 +99,13 @@ func readXLSX(pkg *ooxml.Package) (*Workbook, error) {
 	}
 
 	wb := &Workbook{}
-	cells := 0
+	cnt := &counter{}
 	for i, ref := range refs {
 		target := targets[ref.rid]
 		if target == "" {
 			target = "xl/worksheets/sheet" + strconv.Itoa(i+1) + ".xml"
 		}
-		rows, err := readWorksheet(pkg, target, shared, dateStyles, date1904, &cells)
+		rows, err := readWorksheet(pkg, target, shared, dateStyles, date1904, cnt)
 		if err != nil {
 			return nil, err
 		}
@@ -229,7 +229,7 @@ func readDateStyles(pkg *ooxml.Package) ([]bool, error) {
 }
 
 // readWorksheet reads one sheet.
-func readWorksheet(pkg *ooxml.Package, name string, shared []string, dateStyles []bool, date1904 bool, cells *int) ([][]Cell, error) {
+func readWorksheet(pkg *ooxml.Package, name string, shared []string, dateStyles []bool, date1904 bool, cnt *counter) ([][]Cell, error) {
 	sc, ok, err := xmlPart(pkg, name)
 	if err != nil {
 		return nil, err
@@ -237,7 +237,7 @@ func readWorksheet(pkg *ooxml.Package, name string, shared []string, dateStyles 
 	if !ok {
 		return nil, fmt.Errorf("the workbook lists a sheet whose file %s is missing", name)
 	}
-	g := grid{cells: cells}
+	g := grid{n: cnt}
 	rowNo, colNo := -1, -1
 	var (
 		inCell, inV, inT, inInline bool

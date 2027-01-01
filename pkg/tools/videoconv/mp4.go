@@ -53,6 +53,7 @@ func ParseMP4(data []byte) (*MP4File, error) {
 
 	out := &MP4File{}
 	var sawMoov bool
+	budget := MaxTotalSamples
 
 	pos := 0
 	for pos < len(data) {
@@ -67,7 +68,7 @@ func ParseMP4(data []byte) (*MP4File, error) {
 			}
 		case "moov":
 			sawMoov = true
-			if err := parseMoov(data, bodyStart, boxEnd, out, 1); err != nil {
+			if err := parseMoov(data, bodyStart, boxEnd, out, 1, &budget); err != nil {
 				return nil, err
 			}
 		}
@@ -112,7 +113,7 @@ func readBoxHeader(data []byte, pos, end int) (boxType string, bodyStart, boxEnd
 	return boxType, bodyStart, boxEnd, nil
 }
 
-func parseMoov(data []byte, start, end int, out *MP4File, depth int) error {
+func parseMoov(data []byte, start, end int, out *MP4File, depth int, budget *int) error {
 	if depth > MaxContainerDepth {
 		return fmt.Errorf("%w: box nesting too deep", ErrCorrupt)
 	}
@@ -129,7 +130,7 @@ func parseMoov(data []byte, start, end int, out *MP4File, depth int) error {
 			if len(out.Tracks) >= MaxTracks {
 				return fmt.Errorf("%w: too many tracks", ErrCorrupt)
 			}
-			tr, err := parseTrak(data, bodyStart, boxEnd, depth+1)
+			tr, err := parseTrak(data, bodyStart, boxEnd, depth+1, budget)
 			if err != nil {
 				return err
 			}
@@ -193,7 +194,7 @@ type stblState struct {
 	hasStss     bool
 }
 
-func parseTrak(data []byte, start, end, depth int) (MP4Track, error) {
+func parseTrak(data []byte, start, end, depth int, budget *int) (MP4Track, error) {
 	if depth > MaxContainerDepth {
 		return MP4Track{}, fmt.Errorf("%w: trak nesting too deep", ErrCorrupt)
 	}
@@ -242,7 +243,7 @@ func parseTrak(data []byte, start, end, depth int) (MP4Track, error) {
 		}
 	}
 
-	samples, totalDurUs, err := buildMP4Samples(data, tr.Kind, tr.Timescale, &stbl)
+	samples, totalDurUs, err := buildMP4Samples(data, tr.Kind, tr.Timescale, &stbl, budget)
 	if err != nil {
 		return MP4Track{}, err
 	}
@@ -664,11 +665,44 @@ func parseStss(body []byte, stbl *stblState) error {
 	return nil
 }
 
-func buildMP4Samples(data []byte, kind string, timescale uint32, stbl *stblState) ([]MP4Sample, int64, error) {
+func buildMP4Samples(data []byte, kind string, timescale uint32, stbl *stblState, budget *int) ([]MP4Sample, int64, error) {
 	count := int(stbl.sampleCount)
 	if count == 0 {
 		return nil, 0, nil
 	}
+	// A sample table without chunk tables describes nothing that can be read,
+	// and must not make the parser allocate one object per claimed sample.
+	if len(stbl.offsets) == 0 || len(stbl.stsc) == 0 {
+		return nil, 0, fmt.Errorf("%w: sample table without chunk tables", ErrCorrupt)
+	}
+	if count > *budget {
+		return nil, 0, fmt.Errorf("%w: too many samples in all tracks together", ErrCorrupt)
+	}
+	// The samples cannot hold more bytes than the file does.
+	var declared uint64
+	if stbl.sampleSize > 0 {
+		declared = uint64(count) * uint64(stbl.sampleSize)
+	} else {
+		if len(stbl.stsz) < count {
+			return nil, 0, fmt.Errorf("%w: truncated stsz table", ErrCorrupt)
+		}
+		for _, z := range stbl.stsz[:count] {
+			declared += uint64(z)
+		}
+	}
+	if declared > uint64(len(data)) {
+		return nil, 0, fmt.Errorf("%w: samples declare more bytes than the file holds", ErrCorrupt)
+	}
+	chunkCount := len(stbl.offsets)
+	var prevFirst uint64
+	for _, e := range stbl.stsc {
+		first := uint64(e.firstChunk)
+		if first == 0 || first <= prevFirst || first > uint64(chunkCount) {
+			return nil, 0, fmt.Errorf("%w: invalid stsc chunk numbers", ErrCorrupt)
+		}
+		prevFirst = first
+	}
+	*budget -= count
 	if timescale == 0 {
 		timescale = 1000
 	}
@@ -704,17 +738,16 @@ func buildMP4Samples(data []byte, kind string, timescale uint32, stbl *stblState
 		}
 	}
 
-	// Expand stsc + stco/co64 offsets.
-	chunkCount := len(stbl.offsets)
+	// Expand stsc + stco/co64 offsets with one forward cursor over stsc,
+	// which is validated above to be strictly increasing.
 	sIdx = 0
+	next := 0
+	spc := uint32(1)
 	for ci := range chunkCount {
-		chunkNum := uint32(ci + 1)
-		spc := uint32(1)
-		for _, entry := range slices.Backward(stbl.stsc) {
-			if entry.firstChunk <= chunkNum {
-				spc = entry.samplesPerChunk
-				break
-			}
+		chunkNum := uint64(ci + 1)
+		for next < len(stbl.stsc) && uint64(stbl.stsc[next].firstChunk) <= chunkNum {
+			spc = stbl.stsc[next].samplesPerChunk
+			next++
 		}
 		chunkOff := stbl.offsets[ci]
 		for range int(spc) {
@@ -722,13 +755,16 @@ func buildMP4Samples(data []byte, kind string, timescale uint32, stbl *stblState
 				break
 			}
 			sz := uint64(samples[sIdx].Size)
-			if chunkOff+sz > uint64(len(data)) {
+			if chunkOff > uint64(len(data)) || sz > uint64(len(data))-chunkOff {
 				return nil, 0, fmt.Errorf("%w: sample %d out of bounds", ErrCorrupt, sIdx)
 			}
 			samples[sIdx].Offset = int64(chunkOff)
 			chunkOff += sz
 			sIdx++
 		}
+	}
+	if sIdx != count {
+		return nil, 0, fmt.Errorf("%w: chunk tables cover %d of %d samples", ErrCorrupt, sIdx, count)
 	}
 
 	return samples, totalDurUs, nil

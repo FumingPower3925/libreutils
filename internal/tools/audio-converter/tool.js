@@ -398,8 +398,10 @@ export function normalize(ch) {
 }
 
 // quantize turns a sample in -1..1 into an integer of the given width,
-// rounding halves up and clipping what does not fit.
+// rounding halves up and clipping what does not fit. A sample that is not a
+// finite number (NaN or an infinity) becomes silence.
 export function quantize(v, bits) {
+  if (!Number.isFinite(v)) return 0;
   const scale = 2 ** (bits - 1);
   let q = Math.floor(v * scale + 0.5);
   if (q > scale - 1) q = scale - 1;
@@ -2080,7 +2082,7 @@ const pause = () => new Promise((resolve) => setTimeout(resolve, 0));
 // encodeWith runs audio through a WebCodecs encoder. It feeds the samples, then
 // `extra` samples of silence so that the encoder can flush all that was put in,
 // and gives back the chunks with the decoder configuration the first one came with.
-async function encodeWith(config, ch, extra, onProgress) {
+export async function encodeWith(config, ch, extra, onProgress) {
   if (typeof AudioEncoder === 'undefined' || typeof AudioData === 'undefined') {
     throw new Error('Your browser cannot encode this format.');
   }
@@ -2110,8 +2112,11 @@ async function encodeWith(config, ch, extra, onProgress) {
         if (from > 0) data.set(ch[c].subarray(at, at + from), c * len);
       }
       const audio = new AudioData({ format: 'f32-planar', sampleRate: config.sampleRate, numberOfFrames: len, numberOfChannels: channels, timestamp: Math.round((at * 1e6) / config.sampleRate), data });
-      encoder.encode(audio);
-      audio.close();
+      try {
+        encoder.encode(audio);
+      } finally {
+        audio.close();
+      }
       while (encoder.encodeQueueSize > 8 && !failure) await pause();
       if (onProgress && (at / step) % 8 === 7) await onProgress(at, total);
     }

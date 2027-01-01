@@ -992,3 +992,42 @@ func noiseBytes(n int) []byte {
 	rand.NewChaCha8([32]byte{'a', 'c'}).Read(b)
 	return b
 }
+
+// Samples that are not numbers become silence, and an encoder that throws does
+// not leave the audio it was given open.
+func TestEncoderEdges(t *testing.T) {
+	var got struct {
+		Quantizes  []int32 `json:"quantizes"`
+		WAVSamples []int   `json:"wavSamples"`
+		Encode     struct {
+			Error   string `json:"error"`
+			Created int    `json:"created"`
+			Closed  int    `json:"closed"`
+		} `json:"encode"`
+	}
+	jstest.Run(t, "testdata/hostile.mjs", nil, &got)
+
+	nan, inf := float32(math.NaN()), float32(math.Inf(1))
+	want := []int32{audioconv.Quantize(nan, 16), audioconv.Quantize(inf, 16), audioconv.Quantize(-inf, 24), audioconv.Quantize(0.5, 16)}
+	if !slices.Equal(got.Quantizes, want) || !slices.Equal(want, []int32{0, 0, 0, 16384}) {
+		t.Errorf("script quantizes to %v, Go to %v, want [0 0 0 16384]", got.Quantizes, want)
+	}
+	if !slices.Equal(got.WAVSamples, []int{0, 0, 0, 16384}) {
+		t.Errorf("the script writes %v for NaN, Inf, -Inf and 0.5", got.WAVSamples)
+	}
+	wav, err := audioconv.EncodeWAV([][]float32{{nan, inf, -inf, 0.5}}, 8000, 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, w := range []int16{0, 0, 0, 16384} {
+		if s := int16(binary.LittleEndian.Uint16(wav[44+2*i:])); s != w {
+			t.Errorf("Go writes %d at %d, want %d", s, i, w)
+		}
+	}
+	if !strings.Contains(got.Encode.Error, "the encoder is broken") {
+		t.Errorf("the encoder's failure was reported as %q", got.Encode.Error)
+	}
+	if got.Encode.Created != 1 || got.Encode.Closed != got.Encode.Created {
+		t.Errorf("%d AudioData made, %d closed", got.Encode.Created, got.Encode.Closed)
+	}
+}

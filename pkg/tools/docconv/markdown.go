@@ -1,6 +1,7 @@
 package docconv
 
 import (
+	"bytes"
 	"encoding/base64"
 	"regexp"
 	"slices"
@@ -449,7 +450,11 @@ func (r *mdReader) inline(text string) []Inline {
 
 func (r *mdReader) inlineIn(text string, base Inline, depth int) []Inline {
 	var nodes []mdNode
-	var lit strings.Builder
+	var lit bytes.Buffer
+	// What the scans for links may read in all, so that text made of
+	// brackets that never close cannot make reading quadratic. Past it, a
+	// bracket is text.
+	budget := 16*len(text) + 1024
 	flush := func() {
 		if lit.Len() > 0 {
 			nodes = append(nodes, mdNode{text: lit.String()})
@@ -477,13 +482,17 @@ func (r *mdReader) inlineIn(text string, base Inline, depth int) []Inline {
 			i += 2
 		case c == '\n':
 			// Two spaces before it make a hard break; otherwise it is a space.
-			s := lit.String()
-			trimmed := strings.TrimRight(s, " ")
-			lit.Reset()
-			if len(s)-len(trimmed) >= 2 {
-				lit.WriteString(trimmed + "\n")
+			b := lit.Bytes()
+			n := len(b)
+			for n > 0 && b[n-1] == ' ' {
+				n--
+			}
+			spaces := len(b) - n
+			lit.Truncate(n)
+			if spaces >= 2 {
+				lit.WriteByte('\n')
 			} else {
-				lit.WriteString(trimmed + " ")
+				lit.WriteByte(' ')
 			}
 			i++
 			for i < len(text) && text[i] == ' ' {
@@ -581,7 +590,7 @@ func (r *mdReader) inlineIn(text string, base Inline, depth int) []Inline {
 			if isImage {
 				i++
 			}
-			label, dest, end, ok := linkAt(text, i)
+			label, dest, end, ok := linkAt(text, i, &budget)
 			if !ok {
 				lit.WriteString(text[start : start+1])
 				i = start + 1
@@ -703,11 +712,22 @@ func decodeEntity(e string) (string, bool) {
 	return s, ok
 }
 
-// linkAt reads [label](destination "title") at text[i], which is a [.
-func linkAt(text string, i int) (label, dest string, end int, ok bool) {
+// linkAt reads [label](destination "title") at text[i], which is a [. Every
+// step it takes is paid from budget; when that is spent it finds no link.
+func linkAt(text string, i int, budget *int) (label, dest string, end int, ok bool) {
+	spend := func(n int) bool {
+		*budget -= n
+		return *budget >= 0
+	}
+	if !spend(1) {
+		return "", "", 0, false
+	}
 	depth := 0
 	j := i
 	for ; j < len(text); j++ {
+		if !spend(1) {
+			return "", "", 0, false
+		}
 		switch text[j] {
 		case '\\':
 			j++
@@ -716,9 +736,18 @@ func linkAt(text string, i int) (label, dest string, end int, ok bool) {
 			for j+n < len(text) && text[j+n] == '`' {
 				n++
 			}
+			if !spend(n) {
+				return "", "", 0, false
+			}
 			if k := strings.Index(text[j+n:], strings.Repeat("`", n)); k >= 0 {
+				if !spend(k + n) {
+					return "", "", 0, false
+				}
 				j += n + k + n - 1
 			} else {
+				if !spend(len(text) - (j + n)) {
+					return "", "", 0, false
+				}
 				j += n - 1
 			}
 		case '[':
@@ -736,11 +765,18 @@ func linkAt(text string, i int) (label, dest string, end int, ok bool) {
 	label = text[i+1 : j]
 	k := j + 2
 	for k < len(text) && (text[k] == ' ' || text[k] == '\n') {
+		if !spend(1) {
+			return "", "", 0, false
+		}
 		k++
 	}
 	if k < len(text) && text[k] == '<' {
 		e := strings.IndexByte(text[k:], '>')
-		if e < 0 || strings.ContainsAny(text[k:k+e], "\n<") {
+		if e < 0 {
+			spend(len(text) - k)
+			return "", "", 0, false
+		}
+		if !spend(2*e) || strings.ContainsAny(text[k:k+e], "\n<") {
 			return "", "", 0, false
 		}
 		dest = text[k+1 : k+e]
@@ -750,6 +786,9 @@ func linkAt(text string, i int) (label, dest string, end int, ok bool) {
 		s := k
 	scan:
 		for k < len(text) && text[k] != ' ' && text[k] != '\n' {
+			if !spend(1) {
+				return "", "", 0, false
+			}
 			switch {
 			case text[k] == '\\' && k+1 < len(text):
 				k++
@@ -766,16 +805,26 @@ func linkAt(text string, i int) (label, dest string, end int, ok bool) {
 		dest = text[s:k]
 	}
 	for k < len(text) && (text[k] == ' ' || text[k] == '\n') {
+		if !spend(1) {
+			return "", "", 0, false
+		}
 		k++
 	}
 	if k < len(text) && (text[k] == '"' || text[k] == '\'' || text[k] == '(') {
 		closer := map[byte]byte{'"': '"', '\'': '\'', '(': ')'}[text[k]]
 		e := strings.IndexByte(text[k+1:], closer)
 		if e < 0 {
+			spend(len(text) - k)
+			return "", "", 0, false
+		}
+		if !spend(e) {
 			return "", "", 0, false
 		}
 		k += e + 2
 		for k < len(text) && (text[k] == ' ' || text[k] == '\n') {
+			if !spend(1) {
+				return "", "", 0, false
+			}
 			k++
 		}
 	}

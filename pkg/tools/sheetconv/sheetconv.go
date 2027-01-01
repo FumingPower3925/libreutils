@@ -43,6 +43,12 @@ const (
 	MaxDepth = 64
 	// MaxRepeat is the largest repeat count of an OpenDocument row.
 	MaxRepeat = MaxRows
+	// MaxCellChars is the longest text of one cell, in UTF-16 code units (the
+	// script counts the same way).
+	MaxCellChars = 64 << 10
+	// MaxTotalChars is the most characters of text all the cells of a workbook
+	// hold together, repeated and shared ones counted each time they are used.
+	MaxTotalChars = 16 << 20
 )
 
 // Limits is what a package may unpack to.
@@ -120,11 +126,70 @@ func tooMany(what string, limit int) error {
 	return fmt.Errorf("the workbook has more than %d %s; the limit is %d", limit, what, limit)
 }
 
+// textLen is the length of s in UTF-16 code units, as the script counts it.
+func textLen(s string) int {
+	n := 0
+	for _, r := range s {
+		if r >= 0x10000 {
+			n += 2
+		} else {
+			n++
+		}
+	}
+	return n
+}
+
+func errCellChars() error {
+	return fmt.Errorf("a cell holds more than %d characters of text", MaxCellChars)
+}
+
+func errTotalChars() error {
+	return fmt.Errorf("the workbook holds more than %d characters of cell text; the limit is %d", MaxTotalChars, MaxTotalChars)
+}
+
+// counter holds what a workbook has used of its limits while it is read.
+type counter struct {
+	cells int
+	chars int
+}
+
+// charge counts the text of a cell that is used times times, and refuses a cell
+// that is too long and a workbook whose text is too much.
+func (n *counter) charge(c Cell, times int) error {
+	l := textLen(c.Value)
+	if l > MaxCellChars {
+		return errCellChars()
+	}
+	if n.chars += l * times; n.chars > MaxTotalChars {
+		return errTotalChars()
+	}
+	return nil
+}
+
+// CheckText refuses a workbook with a cell of too much text, or too much text
+// in all its cells, so that no output can grow beyond what the input looks like.
+func CheckText(wb *Workbook) error {
+	var n counter
+	for _, sh := range wb.Sheets {
+		for _, row := range sh.Rows {
+			for _, c := range row {
+				if c.Kind == Empty {
+					continue
+				}
+				if err := n.charge(c, 1); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
 // grid builds the rows of a sheet from cells put at positions, and holds the
 // limits.
 type grid struct {
-	rows  [][]Cell
-	cells *int
+	rows [][]Cell
+	n    *counter
 }
 
 func (g *grid) put(row, col int, c Cell) error {
@@ -134,8 +199,11 @@ func (g *grid) put(row, col int, c Cell) error {
 	if c.Kind == Empty {
 		return nil
 	}
-	if *g.cells++; *g.cells > MaxCells {
+	if g.n.cells++; g.n.cells > MaxCells {
 		return tooMany("cells", MaxCells)
+	}
+	if err := g.n.charge(c, 1); err != nil {
+		return err
 	}
 	for len(g.rows) <= row {
 		g.rows = append(g.rows, nil)

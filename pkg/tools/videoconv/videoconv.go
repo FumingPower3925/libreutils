@@ -21,9 +21,11 @@ const (
 	MaxContainerDepth  = 32
 	MaxSamplesPerTrack = 1_000_000
 	MaxTracks          = 32
+	MaxTotalSamples    = 1_000_000 // all tracks of one MP4 together
 	MaxGIFDurationSec  = 30.0
 	MaxGIFDimension    = 480
 	MaxGIFFPS          = 15
+	MaxGIFFrames       = 450             // MaxGIFDurationSec x MaxGIFFPS
 	TinyTargetBytes    = 8 * 1024 * 1024 // 8 MiB hard target for Tiny preset
 	TinyPayloadBytes   = 7_200_000       // ~10% headroom for container overhead
 )

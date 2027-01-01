@@ -42,6 +42,12 @@ const (
 	ebmlIDSamplingFrequency = 0xB5
 	ebmlIDChannels          = 0x9F
 
+	// Other Segment-level elements: one of them ends a Cluster of unknown size.
+	ebmlIDSeekHead    = 0x114D9B74
+	ebmlIDChapters    = 0x1043A770
+	ebmlIDTags        = 0x1254C367
+	ebmlIDAttachments = 0x1941A469
+
 	ebmlIDCluster       = 0x1F43B675
 	ebmlIDTimestamp     = 0xE7
 	ebmlIDSimpleBlock   = 0xA3
@@ -292,8 +298,15 @@ func ParseEBML(data []byte) (*EBMLFile, error) {
 					return nil, err
 				}
 			case ebmlIDCluster:
-				if err := parseEBMLCluster(data, ep, elemEnd, out, trackIndex); err != nil {
+				next, err := parseEBMLCluster(data, ep, elemEnd, out, trackIndex, eunk)
+				if err != nil {
 					return nil, err
+				}
+				if eunk {
+					// A Cluster of unknown size ends where the next Segment-level
+					// element begins, and the Segment goes on from there.
+					elemEnd = next
+					eunk = false
 				}
 			case ebmlIDCues:
 				out.HasCues = true
@@ -492,17 +505,34 @@ func ebmlCodecToWebCodecs(codecID string, config []byte) string {
 	}
 }
 
-func parseEBMLCluster(data []byte, start, end int, out *EBMLFile, trackIndex map[uint64]int) error {
+// isSegmentLevelID reports whether id is an element that lives directly inside
+// a Segment, so that it cannot be a child of a Cluster.
+func isSegmentLevelID(id uint32) bool {
+	switch id {
+	case ebmlIDCluster, ebmlIDCues, ebmlIDTracks, ebmlIDInfo, ebmlIDSeekHead,
+		ebmlIDChapters, ebmlIDTags, ebmlIDAttachments, ebmlIDSegment:
+		return true
+	}
+	return false
+}
+
+// parseEBMLCluster reads the samples of a Cluster and returns the offset where
+// it ends. A Cluster of unknown size (RFC 8794) ends right before the next
+// Segment-level element; any other Cluster ends at end.
+func parseEBMLCluster(data []byte, start, end int, out *EBMLFile, trackIndex map[uint64]int, unknownSize bool) (int, error) {
 	var clusterTs uint64
 	p := start
 	for p < end {
 		id, np, idErr := readEBMLID(data, p, end)
 		if idErr != nil {
-			return nil //nolint:nilerr // tolerate trailing padding inside cluster
+			return end, nil //nolint:nilerr // tolerate trailing padding inside cluster
+		}
+		if unknownSize && isSegmentLevelID(id) {
+			return p, nil
 		}
 		sz, unk, np, szErr := readEBMLSize(data, np, end)
 		if szErr != nil || unk || uint64(np)+sz > uint64(end) {
-			return nil //nolint:nilerr // tolerate truncated trailing cluster element
+			return end, nil //nolint:nilerr // tolerate truncated trailing cluster element
 		}
 		bEnd := np + int(sz)
 		switch id {
@@ -510,7 +540,7 @@ func parseEBMLCluster(data []byte, start, end int, out *EBMLFile, trackIndex map
 			clusterTs = readEBMLUint(data[np:bEnd])
 		case ebmlIDSimpleBlock:
 			if err := parseEBMLBlock(data, np, bEnd, clusterTs, 0, true, out, trackIndex); err != nil {
-				return err
+				return 0, err
 			}
 		case ebmlIDBlockGroup:
 			var blkStart, blkEnd int
@@ -535,13 +565,13 @@ func parseEBMLCluster(data []byte, start, end int, out *EBMLFile, trackIndex map
 			}
 			if blkStart > 0 && blkEnd > blkStart {
 				if err := parseEBMLBlock(data, blkStart, blkEnd, clusterTs, blkDur, false, out, trackIndex); err != nil {
-					return err
+					return 0, err
 				}
 			}
 		}
 		p = bEnd
 	}
-	return nil
+	return end, nil
 }
 
 func parseEBMLBlock(data []byte, start, end int, clusterTs, blockDur uint64, isSimple bool, out *EBMLFile, trackIndex map[uint64]int) error {
