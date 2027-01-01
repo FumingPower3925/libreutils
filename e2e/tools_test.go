@@ -47,6 +47,7 @@ import (
 	"github.com/FumingPower3925/libreutils/pkg/tools/crontool"
 	"github.com/FumingPower3925/libreutils/pkg/tools/datasize"
 	"github.com/FumingPower3925/libreutils/pkg/tools/diffcheck"
+	"github.com/FumingPower3925/libreutils/pkg/tools/envcmp"
 	"github.com/FumingPower3925/libreutils/pkg/tools/envelope"
 	envelopev2 "github.com/FumingPower3925/libreutils/pkg/tools/envelope/v2"
 	"github.com/FumingPower3925/libreutils/pkg/tools/imagecompress"
@@ -57,6 +58,8 @@ import (
 	"github.com/FumingPower3925/libreutils/pkg/tools/numbase"
 	"github.com/FumingPower3925/libreutils/pkg/tools/passhash"
 	"github.com/FumingPower3925/libreutils/pkg/tools/password"
+	"github.com/FumingPower3925/libreutils/pkg/tools/pdftool"
+	"github.com/FumingPower3925/libreutils/pkg/tools/qrcode"
 	"github.com/FumingPower3925/libreutils/pkg/tools/regextool"
 	"github.com/FumingPower3925/libreutils/pkg/tools/sshkey"
 	"github.com/FumingPower3925/libreutils/pkg/tools/textencode"
@@ -5874,4 +5877,297 @@ func TestByteConverter(t *testing.T) {
 		t.Errorf("copying nothing gave %q (%s)", text, kind)
 	}
 	p.noInlineStyles()
+}
+
+func TestPDFTools(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/pdf-tools/")
+
+	pdfA := pdftool.BuildSamplePDF([]pdftool.SamplePage{
+		{Text: "Alpha P1", Rotation: 0},
+		{Text: "Alpha P2", Rotation: 90},
+	})
+	pdfB := pdftool.BuildSamplePDF([]pdftool.SamplePage{
+		{Text: "Beta P1", Width: 595, Height: 842},
+		{Text: "Beta P2", Width: 595, Height: 842},
+		{Text: "Beta P3", Width: 595, Height: 842},
+	})
+	fileA := tempFile(t, "doc-a.pdf", pdfA)
+	fileB := tempFile(t, "doc-b.pdf", pdfB)
+
+	// Upload two PDFs in Merge tab.
+	p.choose("#pdf-merge-drop", fileA, fileB)
+	p.wait("merge list populated", `() => document.querySelectorAll('#pdf-merge-list .pdf-file-row').length === 2`)
+	if summary := p.text("#pdf-merge-summary"); !strings.Contains(summary, "2 files") || !strings.Contains(summary, "5 pages") {
+		t.Errorf("unexpected merge summary: %q", summary)
+	}
+
+	// Reorder: move doc-b.pdf up so it becomes first.
+	moveUp := p.find(`() => document.querySelector('#pdf-merge-list .pdf-file-row:nth-child(2) button[aria-label="Move doc-b.pdf up"]')`)
+	p.click(moveUp)
+	p.wait("reordered list", `() => document.querySelector('#pdf-merge-list .pdf-file-row:first-child .pdf-file-name').textContent === 'doc-b.pdf'`)
+
+	// Merge and verify downloaded PDF round-trips in pure Go.
+	name, mergedBytes := p.download(func() { p.click("#pdf-merge-run") })
+	if name != "merged.pdf" {
+		t.Errorf("merged filename = %q, want merged.pdf", name)
+	}
+	mergedDoc, err := pdftool.Parse(mergedBytes)
+	if err != nil {
+		t.Fatalf("Parse merged PDF failed: %v", err)
+	}
+	if len(mergedDoc.Pages) != 5 {
+		t.Fatalf("merged page count = %d, want 5", len(mergedDoc.Pages))
+	}
+	// Because doc-b was moved first, page 1 is Beta P1 (rot 0) and page 5 is Alpha P2 (rot 90).
+	if mergedDoc.Pages[0].Width != 595 || mergedDoc.Pages[4].Rotation != 90 {
+		t.Errorf("unexpected merged pages: p1=%+v p5=%+v", mergedDoc.Pages[0], mergedDoc.Pages[4])
+	}
+
+	// Failure paths: non-PDF file and encrypted PDF.
+	badFile := tempFile(t, "notes.txt", []byte("plain text not a pdf"))
+	p.choose("#pdf-merge-drop", badFile)
+	p.wait("non-PDF error", `() => document.querySelector('#pdf-merge-status').textContent.includes('notes.txt')`)
+	if msg, kind := p.status("#pdf-merge-status"); kind != "error" || !strings.Contains(strings.ToLower(msg), "not a pdf") {
+		t.Errorf("non-PDF status = %q (%s), want error", msg, kind)
+	}
+	encBytes := bytes.Replace(pdfA, []byte("/Root 1 0 R >>"), []byte("/Root 1 0 R /Encrypt << /V 2 /R 3 >> >>"), 1)
+	encFile := tempFile(t, "locked.pdf", encBytes)
+	p.choose("#pdf-merge-drop", encFile)
+	p.wait("encrypted PDF error", `() => document.querySelector('#pdf-merge-status').textContent.includes('locked.pdf')`)
+	if msg, kind := p.status("#pdf-merge-status"); kind != "error" || !strings.Contains(strings.ToLower(msg), "encrypted") {
+		t.Errorf("encrypted PDF status = %q (%s), want encrypted error", msg, kind)
+	}
+
+	// Switch to Split & Rotate tab.
+	p.click("#pdf-tab-split-tab")
+	mergedPath := tempFile(t, "combined.pdf", mergedBytes)
+	p.choose("#pdf-split-drop", mergedPath)
+	p.wait("split controls visible", `() => !document.querySelector('#pdf-split-controls').hidden`)
+	if meta := p.text("#pdf-split-meta"); !strings.Contains(meta, "5 pages") {
+		t.Errorf("split meta = %q, want 5 pages", meta)
+	}
+
+	// Invalid page range produces clear error.
+	p.fill("#pdf-ranges", "99")
+	p.click("#pdf-extract-btn")
+	if msg, kind := p.waitStatus("#pdf-split-status"); kind != "error" || !strings.Contains(strings.ToLower(msg), "out of range") {
+		t.Errorf("invalid range status = %q (%s), want out of range error", msg, kind)
+	}
+
+	// Extract pages "1-2, 5" with +90° rotation on all pages.
+	p.fill("#pdf-ranges", "1-2, 5")
+	p.click("#pdf-rot-all-90")
+	extName, extBytes := p.download(func() { p.click("#pdf-extract-btn") })
+	if extName != "combined-edited.pdf" {
+		t.Errorf("extracted filename = %q", extName)
+	}
+	extDoc, err := pdftool.Parse(extBytes)
+	if err != nil {
+		t.Fatalf("Parse extracted PDF failed: %v", err)
+	}
+	if len(extDoc.Pages) != 3 {
+		t.Fatalf("extracted page count = %d, want 3", len(extDoc.Pages))
+	}
+	// Pages 1 & 2 were 0+90=90; page 5 was 90+90=180.
+	if extDoc.Pages[0].Rotation != 90 || extDoc.Pages[1].Rotation != 90 || extDoc.Pages[2].Rotation != 180 {
+		t.Errorf("extracted rotations = [%d %d %d], want [90 90 180]",
+			extDoc.Pages[0].Rotation, extDoc.Pages[1].Rotation, extDoc.Pages[2].Rotation)
+	}
+
+	// Split into separate PDFs (2 segments: 1-2 and 5).
+	p.click("#pdf-split-each-btn")
+	p.wait("split parts listed", `() => document.querySelectorAll('#pdf-split-parts-list .pdf-file-row').length === 2`)
+	part2Btn := p.find(`() => document.querySelector('#pdf-split-parts-list .pdf-file-row:nth-child(2) button')`)
+	_, part2Bytes := p.download(func() { p.click(part2Btn) })
+	part2Doc, err := pdftool.Parse(part2Bytes)
+	if err != nil || len(part2Doc.Pages) != 1 || part2Doc.Pages[0].Rotation != 180 {
+		t.Fatalf("split part 2 invalid: err=%v pages=%+v", err, part2Doc)
+	}
+
+	if calls := p.wasmCalls(); len(calls) != 0 {
+		t.Errorf("pdf-tools loaded WASM unexpectedly: %+v", calls)
+	}
+	var styled int
+	p.run(&styled, `() => document.querySelectorAll('[style]').length`)
+	if styled != 0 {
+		t.Errorf("%d elements carry a style attribute", styled)
+	}
+}
+
+func TestQRCode(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/qr-code/")
+
+	// Initial render should produce an SVG with viewBox.
+	p.wait("initial QR SVG", `() => Boolean(document.querySelector('#qr-preview svg'))`)
+
+	// Generate UTF-8 payload at EC H and download both SVG and PNG.
+	payload := "https://example.org/qr?name=Café-42"
+	p.fill("#qr-text", payload)
+	p.set("#qr-ec", "H")
+	p.set("#qr-margin", "4")
+	p.set("#qr-size", "512")
+
+	svgName, svgBytes := p.download(func() { p.click("#qr-download-svg") })
+	if svgName != "qrcode.svg" || !strings.HasPrefix(string(svgBytes), "<svg ") {
+		t.Errorf("unexpected SVG download %q (%d bytes)", svgName, len(svgBytes))
+	}
+
+	pngName, pngBytes := p.download(func() { p.click("#qr-download-png") })
+	if pngName != "qrcode.png" {
+		t.Errorf("PNG filename = %q, want qrcode.png", pngName)
+	}
+	cfg, err := png.DecodeConfig(bytes.NewReader(pngBytes))
+	if err != nil || cfg.Width != 512 || cfg.Height != 512 {
+		t.Fatalf("downloaded PNG config = %+v, err=%v", cfg, err)
+	}
+
+	// Verify presets work cleanly (Wi-Fi, vCard, Email).
+	p.click(`[data-qr-preset="wifi"]`)
+	p.fill("#qr-wifi-ssid", "LibreNet")
+	p.fill("#qr-wifi-pass", "s3cr3t")
+	if _, kind := p.waitStatus("#qr-gen-status"); kind != "ok" {
+		t.Errorf("Wi-Fi preset status kind = %q, want ok", kind)
+	}
+	p.click(`[data-qr-preset="vcard"]`)
+	p.fill("#qr-vc-name", "Ada Lovelace")
+	p.fill("#qr-vc-email", "ada@example.org")
+	if _, kind := p.waitStatus("#qr-gen-status"); kind != "ok" {
+		t.Errorf("vCard preset status kind = %q, want ok", kind)
+	}
+	p.click(`[data-qr-preset="email"]`)
+	p.fill("#qr-em-to", "hello@example.org")
+	p.fill("#qr-em-subject", "Greetings")
+	if _, kind := p.waitStatus("#qr-gen-status"); kind != "ok" {
+		t.Errorf("Email preset status kind = %q, want ok", kind)
+	}
+
+	// Failure paths: empty payload & oversized payload.
+	p.click(`[data-qr-preset="text"]`)
+	p.fill("#qr-text", "")
+	if _, kind := p.waitStatus("#qr-gen-status"); kind != "error" {
+		t.Errorf("empty payload status kind = %q, want error", kind)
+	}
+	p.set("#qr-text", strings.Repeat("X", 3100))
+	if msg, kind := p.waitStatus("#qr-gen-status"); kind != "error" || !strings.Contains(strings.ToLower(msg), "exceeding") {
+		t.Errorf("oversized payload status = %q (%s), want error", msg, kind)
+	}
+
+	// Switch to Read / Decode tab and round-trip the generated PNG offline!
+	p.click("#qr-tab-read-tab")
+	qrFile := tempFile(t, "generated-qr.png", pngBytes)
+	p.choose("#qr-dropzone", qrFile)
+	p.wait("QR decoded", `() => !document.querySelector('#qr-read-result').hidden`)
+	if got := p.value("#qr-read-output"); got != payload {
+		t.Errorf("decoded QR payload = %q, want %q", got, payload)
+	}
+	if _, kind := p.status("#qr-read-status"); kind != "ok" {
+		t.Errorf("read status kind = %q, want ok", kind)
+	}
+
+	// Also verify Go engine agrees on the payload's type description.
+	if kind := qrcode.DescribePayload(payload); kind != "URL" {
+		t.Errorf("DescribePayload = %q, want URL", kind)
+	}
+
+	// Failure path on Read tab: non-QR blank PNG.
+	blankImg := image.NewRGBA(image.Rect(0, 0, 128, 128))
+	for y := range 128 {
+		for x := range 128 {
+			blankImg.SetRGBA(x, y, color.RGBA{180, 180, 180, 255})
+		}
+	}
+	var blankBuf bytes.Buffer
+	if err := png.Encode(&blankBuf, blankImg); err != nil {
+		t.Fatal(err)
+	}
+	nonQRFile := tempFile(t, "blank.png", blankBuf.Bytes())
+	p.choose("#qr-dropzone", nonQRFile)
+	if msg, kind := p.waitStatus("#qr-read-status"); kind != "error" || !strings.Contains(strings.ToLower(msg), "no readable qr") {
+		t.Errorf("non-QR status = %q (%s), want error", msg, kind)
+	}
+
+	if calls := p.wasmCalls(); len(calls) != 0 {
+		t.Errorf("qr-code loaded WASM unexpectedly: %+v", calls)
+	}
+	var styled int
+	p.run(&styled, `() => document.querySelectorAll('[style]').length`)
+	if styled != 0 {
+		t.Errorf("%d elements carry a style attribute", styled)
+	}
+}
+
+func TestEnvCompare(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/env-compare/")
+
+	// Load built-in sample and verify secret masking is ON by default.
+	p.click("#ec-sample")
+	p.wait("env table rendered", `() => document.querySelectorAll('#ec-output tbody tr').length > 0`)
+
+	maskedTable := p.text("#ec-output")
+	if strings.Contains(maskedTable, "s3cr3t") || strings.Contains(maskedTable, "replace-with-strong-secret") {
+		t.Errorf("secret values leaked while mask toggle is ON: %q", maskedTable)
+	}
+	if !strings.Contains(maskedTable, "••••••••") {
+		t.Errorf("expected masked bullet placeholder in output: %q", maskedTable)
+	}
+
+	// Unmask secrets and verify real values appear.
+	p.click("#ec-mask")
+	p.wait("unmasked values shown", `() => document.querySelector('#ec-output').textContent.includes('s3cr3t')`)
+
+	// Re-mask before exporting missing keys template.
+	p.click("#ec-mask")
+	p.wait("remasked values", `() => !document.querySelector('#ec-output').textContent.includes('s3cr3t')`)
+
+	// Filter to Missing keys only (REDIS_URL, JWT_SECRET, SMTP_HOST).
+	p.click(`[data-env-filter="missing"]`)
+	var missingRows int
+	p.run(&missingRows, `() => document.querySelectorAll('#ec-output tbody tr').length`)
+	if missingRows != 3 {
+		t.Errorf("missing filter rows = %d, want 3", missingRows)
+	}
+
+	// Download missing keys as .env template (safe empty values by default).
+	dlName, dlBytes := p.download(func() { p.click("#ec-download-missing") })
+	if dlName != "missing.env" {
+		t.Errorf("downloaded filename = %q, want missing.env", dlName)
+	}
+	tmpl := string(dlBytes)
+	if !strings.Contains(tmpl, "REDIS_URL=\n") || !strings.Contains(tmpl, "JWT_SECRET=\n") || strings.Contains(tmpl, "replace-with-strong-secret") {
+		t.Errorf("unexpected missing.env template: %q", tmpl)
+	}
+
+	// Malformed lines, unclosed quotes, and duplicate keys trigger diagnostics.
+	leftBad := "DUP=1\nMALFORMED_LINE\nDUP=2\nUNCLOSED=\"abc"
+	rightOK := "DUP=2\nEXTRA_ONLY=yes\n"
+	p.fill("#ec-left", leftBad)
+	p.fill("#ec-right", rightOK)
+	p.wait("diagnostics visible", `() => !document.querySelector('#ec-issues-panel').hidden`)
+
+	issuesText := strings.ToLower(p.text("#ec-issues-list"))
+	for _, want := range []string{"missing '='", "duplicate key", "unclosed"} {
+		if !strings.Contains(issuesText, want) {
+			t.Errorf("diagnostics %q missing %q", issuesText, want)
+		}
+	}
+	if _, kind := p.status("#ec-status"); kind != "warn" {
+		t.Errorf("diagnostics status kind = %q, want warn", kind)
+	}
+	// Cross-check with Go engine.
+	cmp := envcmp.Compare(leftBad, rightOK, envcmp.Options{})
+	if cmp.Stats.LeftIssues != 3 || cmp.Stats.Extra != 1 {
+		t.Errorf("unexpected Go envcmp stats: %+v", cmp.Stats)
+	}
+
+	if calls := p.wasmCalls(); len(calls) != 0 {
+		t.Errorf("env-compare loaded WASM unexpectedly: %+v", calls)
+	}
+	var styled int
+	p.run(&styled, `() => document.querySelectorAll('[style]').length`)
+	if styled != 0 {
+		t.Errorf("%d elements carry a style attribute", styled)
+	}
 }

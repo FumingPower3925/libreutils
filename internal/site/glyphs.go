@@ -30,6 +30,8 @@ var toolGlyphs = map[string]glyphPath{
 	"diff-checker": {"M3.5 4.5h17v15h-17zM12 4.5v15M5.75 12h4M14.25 12h4M16.25 10v4"},
 	// A padlock.
 	"encryption-decryption": {"M5 11h14v9.5H5zM8 11V7.5a4 4 0 0 1 8 0V11M12 14.5v2.5"},
+	// Side-by-side environment key-value columns.
+	"env-compare": {"M3.5 4.5h17v15h-17zM12 4.5v15M5.75 9h4M5.75 13h3M14.25 9h4M14.25 13h4M14.25 16.5h2.5"},
 	// A picture frame with a horizon and a sun.
 	"image-compressor": {"M3.5 5h17v14h-17zM3.5 15.5l5-5 5 5 2.5-2.5 4.5 4.5M15.5 7.75a1.25 1.25 0 1 0 0 2.5 1.25 1.25 0 0 0 0-2.5z"},
 	// Curly braces, as around an object.
@@ -42,6 +44,10 @@ var toolGlyphs = map[string]glyphPath{
 	"password-generator": {"M5 7.5v6M2.4 9l5.2 3M2.4 12l5.2-3M12 7.5v6M9.4 9l5.2 3M9.4 12l5.2-3M19 7.5v6M16.4 9l5.2 3M16.4 12l5.2-3M3 18h18"},
 	// A padlock sealed with a hash sign.
 	"password-hasher": {"M4.5 10.5h15v9.5h-15zM8 10.5V7.5a4 4 0 0 1 8 0v3M10.5 13l-1 4.5M14.5 13l-1 4.5M8.5 14.5h7M8 16.5h7"},
+	// Stacked pages with a folded corner.
+	"pdf-tools": {"M6.5 3.5h8l4 4v13h-12zM14.5 3.5v4h4M4.5 6.5v14h10M9 12h6M9 15.5h4"},
+	// Three QR finder squares and data modules.
+	"qr-code": {"M3.5 3.5h6v6h-6zM14.5 3.5h6v6h-6zM3.5 14.5h6v6h-6zM6.5 6.5h.01M17.5 6.5h.01M6.5 17.5h.01M14.5 14.5h2.5v2.5M18 18h2.5v2.5M14.5 20.5h1.5M20.5 14.5v1.5"},
 	// A regex literal: /.* / — two slashes around a dot and an asterisk.
 	"regex-tester": {"M6.5 4.5l-3.5 15M21 4.5l-3.5 15M8.5 15.25a1 1 0 1 0 0 2 1 1 0 1 0 0-2zM14 7v7M11 8.75l6 3.5M11 12.25l6-3.5"},
 	// A key with a bow ring and notched bit.

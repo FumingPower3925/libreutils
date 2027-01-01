@@ -17,12 +17,15 @@ import (
 	cronparser "github.com/FumingPower3925/libreutils/internal/tools/cron-parser"
 	diffchecker "github.com/FumingPower3925/libreutils/internal/tools/diff-checker"
 	encryptiondecryption "github.com/FumingPower3925/libreutils/internal/tools/encryption-decryption"
+	envcompare "github.com/FumingPower3925/libreutils/internal/tools/env-compare"
 	imagecompressor "github.com/FumingPower3925/libreutils/internal/tools/image-compressor"
 	jsonformatter "github.com/FumingPower3925/libreutils/internal/tools/json-formatter"
 	jwtinspector "github.com/FumingPower3925/libreutils/internal/tools/jwt-inspector"
 	metadatascrubber "github.com/FumingPower3925/libreutils/internal/tools/metadata-scrubber"
 	passwordgenerator "github.com/FumingPower3925/libreutils/internal/tools/password-generator"
 	passwordhasher "github.com/FumingPower3925/libreutils/internal/tools/password-hasher"
+	pdftools "github.com/FumingPower3925/libreutils/internal/tools/pdf-tools"
+	qrcode "github.com/FumingPower3925/libreutils/internal/tools/qr-code"
 	regextester "github.com/FumingPower3925/libreutils/internal/tools/regex-tester"
 	sshkeygen "github.com/FumingPower3925/libreutils/internal/tools/ssh-keygen"
 	subnetcalculator "github.com/FumingPower3925/libreutils/internal/tools/subnet-calculator"
@@ -44,12 +47,15 @@ var All = []registry.Tool{
 	cronparser.Tool,
 	diffchecker.Tool,
 	encryptiondecryption.Tool,
+	envcompare.Tool,
 	imagecompressor.Tool,
 	jsonformatter.Tool,
 	jwtinspector.Tool,
 	metadatascrubber.Tool,
 	passwordgenerator.Tool,
 	passwordhasher.Tool,
+	pdftools.Tool,
+	qrcode.Tool,
 	regextester.Tool,
 	sshkeygen.Tool,
 	subnetcalculator.Tool,
