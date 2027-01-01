@@ -82,6 +82,8 @@ import (
 	"github.com/FumingPower3925/libreutils/pkg/tools/mdtable"
 
 	"github.com/FumingPower3925/libreutils/pkg/tools/csvjson"
+
+	"github.com/FumingPower3925/libreutils/pkg/tools/jsontypes"
 )
 
 // repoFile returns the path of a file of this repository.
@@ -8134,6 +8136,171 @@ func TestCSVJSON(t *testing.T) {
 	}
 	p.click("#cj-clear")
 	if p.value("#cj-input") != "" || p.value("#cj-output") != "" || p.visible("#cj-preview") {
+		t.Error("Clear did not empty the page")
+	}
+}
+
+func TestJSONToTypes(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/json-to-types/")
+	p.run(nil, `() => {
+		window.__copied = [];
+		Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text) => { window.__copied.push(text); } }, configurable: true });
+	}`)
+	lastCopied := func() string {
+		t.Helper()
+		var copied []string
+		p.run(&copied, `() => window.__copied`)
+		if len(copied) == 0 {
+			t.Fatal("nothing was copied")
+		}
+		return copied[len(copied)-1]
+	}
+	checked := func(selector string) bool {
+		var on bool
+		p.run(&on, `(selector) => document.querySelector(selector).checked`, selector)
+		return on
+	}
+	// expect waits until the three outputs are what the engine writes for the input.
+	expect := func(input string, o jsontypes.Options) (goSource, ts, schema string) {
+		t.Helper()
+		shape, err := jsontypes.Infer(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		goSource, ts, schema = shape.Go(o), shape.TypeScript(o), shape.Schema(o)
+		p.wait("the types", `(go, ts, schema) => document.querySelector('#jt-out-go').value === go && document.querySelector('#jt-out-ts').value === ts
+			&& document.querySelector('#jt-out-schema').value === schema`, goSource, ts, schema)
+		return goSource, ts, schema
+	}
+
+	// Nothing to write yet, and nothing wrong with that.
+	if p.value("#jt-out-go") != "" || p.value("#jt-out-ts") != "" || p.value("#jt-out-schema") != "" {
+		t.Error("an empty page shows types")
+	}
+	if text, _ := p.status("#jt-status"); text != "" {
+		t.Errorf("an empty page says %q", text)
+	}
+	if !checked("#jt-omitempty") || checked("#jt-alias") || p.value("#jt-root") != "Root" || p.value("#jt-nested") != "separate" {
+		t.Error("the options do not start as they should")
+	}
+
+	// A sample is read, and the root takes the name the sample gives it.
+	p.click("#jt-sample-api")
+	api := p.value("#jt-input")
+	if p.value("#jt-root") != "Response" {
+		t.Errorf("the root is called %q", p.value("#jt-root"))
+	}
+	options := jsontypes.Options{RootName: "Response", OmitEmpty: true}
+	goSource, _, _ := expect(api, options)
+	for _, want := range []string{"type Response struct", "type User struct", "CreatedAt time.Time", "Zip  *string", "`json:\"admin,omitempty\"`", `import "time"`} {
+		if !strings.Contains(goSource, want) {
+			t.Errorf("the Go output lacks %q:\n%s", want, goSource)
+		}
+	}
+
+	// The TypeScript and the schema are in the other tabs.
+	if !p.visible("#jt-out-go") || p.visible("#jt-out-ts") {
+		t.Error("the Go tab does not open first")
+	}
+	p.click("#jt-tab-ts-tab")
+	if !p.visible("#jt-out-ts") || p.visible("#jt-out-go") {
+		t.Error("the TypeScript tab does not show")
+	}
+	ts := p.value("#jt-out-ts")
+	for _, want := range []string{"export interface Response {", "  users: User[];", "  admin?: boolean;", "  zip: string | null;"} {
+		if !strings.Contains(ts, want) {
+			t.Errorf("the TypeScript output lacks %q:\n%s", want, ts)
+		}
+	}
+	p.click("#jt-tab-schema-tab")
+	schema := p.value("#jt-out-schema")
+	for _, want := range []string{`"$schema": "https://json-schema.org/draft/2020-12/schema"`, `"title": "Response"`, `"format": "date-time"`, `"format": "email"`, `"format": "uuid"`, `"format": "uri"`, `"required": [`} {
+		if !strings.Contains(schema, want) {
+			t.Errorf("the schema lacks %q:\n%s", want, schema)
+		}
+	}
+	p.click(`[data-copy-target="jt-out-schema"]`)
+	if got := lastCopied(); got != schema {
+		t.Errorf("copied %q", got)
+	}
+	p.click("#jt-tab-ts-tab")
+	p.click(`[data-copy-target="jt-out-ts"]`)
+	if got := lastCopied(); got != ts {
+		t.Errorf("copied %q", got)
+	}
+
+	// Each option changes what is written.
+	p.set("#jt-nested", "inline")
+	options.Inline = true
+	expect(api, options)
+	if !strings.Contains(p.value("#jt-out-go"), "Users []struct {") || strings.Contains(p.value("#jt-out-go"), "type User ") {
+		t.Errorf("inline objects are not written where they are used:\n%s", p.value("#jt-out-go"))
+	}
+	p.click("#jt-omitempty")
+	options.OmitEmpty = false
+	expect(api, options)
+	if strings.Contains(p.value("#jt-out-go"), "omitempty") {
+		t.Error("omitempty stays after it is unchecked")
+	}
+	p.click("#jt-alias")
+	options.Alias = true
+	expect(api, options)
+	if !strings.Contains(p.value("#jt-out-ts"), "export type Response = {") {
+		t.Errorf("type aliases are not written:\n%s", p.value("#jt-out-ts"))
+	}
+	p.set("#jt-nested", "separate")
+	p.click("#jt-alias")
+	p.click("#jt-omitempty")
+	options.Inline, options.Alias, options.OmitEmpty = false, false, true
+	expect(api, options)
+	p.fill("#jt-root", "my-api")
+	options.RootName = "my-api"
+	goSource, _, _ = expect(api, options)
+	if !strings.Contains(goSource, "type MyAPI struct") {
+		t.Errorf("the root name is not used:\n%s", goSource)
+	}
+
+	// The items of an array are merged: what some lack is optional.
+	p.click("#jt-sample-events")
+	events := p.value("#jt-input")
+	_, ts, _ = expect(events, jsontypes.Options{RootName: "Events", OmitEmpty: true})
+	for _, want := range []string{"export type Events = EventsItem[];", "  x?: number;", "  key?: string;", "  target?: null;", "  delta?: number;"} {
+		if !strings.Contains(ts, want) {
+			t.Errorf("the merged events lack %q:\n%s", want, ts)
+		}
+	}
+
+	// Typing changes the result, and a syntax error says where it is.
+	p.fill("#jt-input", `{"id": 7, "tags": ["a"], "owner": null}`)
+	goSource, _, _ = expect(`{"id": 7, "tags": ["a"], "owner": null}`, jsontypes.Options{RootName: "Events", OmitEmpty: true})
+	if !strings.Contains(goSource, "Owner any") {
+		t.Errorf("a null is not any:\n%s", goSource)
+	}
+	for input, message := range map[string]string{
+		"{\n  \"a\": 1,\n  \"b\": }": `Line 3, column 8: Unexpected "}", expected a value.`,
+		`{"a": 1,}`:                  "Line 1, column 8: Trailing comma is not allowed.",
+		`[1, 2`:                      `Line 1, column 6: Unexpected end of input, expected "," or "]".`,
+		`{a: 1}`:                     `Line 1, column 2: Unexpected "a", expected a string key or "}" (keys must be in double quotes).`,
+	} {
+		p.fill("#jt-input", input)
+		p.wait("the error", `(message) => document.querySelector('#jt-status').textContent === message`, message)
+		if _, kind := p.status("#jt-status"); kind != "error" {
+			t.Errorf("%q is not shown as an error", input)
+		}
+		if p.value("#jt-out-go") != "" || p.value("#jt-out-ts") != "" || p.value("#jt-out-schema") != "" {
+			t.Errorf("%q leaves types on the page", input)
+		}
+	}
+
+	// A plain value has a type too, and Clear empties the page.
+	p.fill("#jt-input", `"2024-05-01"`)
+	p.wait("the types", `() => document.querySelector('#jt-out-go').value === 'package main\n\ntype Events string\n'`)
+	if text, _ := p.status("#jt-status"); text != "" {
+		t.Errorf("a valid value says %q", text)
+	}
+	p.click("#jt-clear")
+	if p.value("#jt-input") != "" || p.value("#jt-out-go") != "" {
 		t.Error("Clear did not empty the page")
 	}
 }

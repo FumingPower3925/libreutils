@@ -34,6 +34,7 @@ import (
 	httpheaders "github.com/FumingPower3925/libreutils/internal/tools/http-headers"
 	imagecompressor "github.com/FumingPower3925/libreutils/internal/tools/image-compressor"
 	jsonformatter "github.com/FumingPower3925/libreutils/internal/tools/json-formatter"
+	jsontotypes "github.com/FumingPower3925/libreutils/internal/tools/json-to-types"
 	jwtinspector "github.com/FumingPower3925/libreutils/internal/tools/jwt-inspector"
 	linetoolkit "github.com/FumingPower3925/libreutils/internal/tools/line-toolkit"
 	loremtool "github.com/FumingPower3925/libreutils/internal/tools/lorem-ipsum"
@@ -86,6 +87,7 @@ var All = []registry.Tool{
 	httpheaders.Tool,
 	imagecompressor.Tool,
 	jsonformatter.Tool,
+	jsontotypes.Tool,
 	jwtinspector.Tool,
 	linetoolkit.Tool,
 	loremtool.Tool,

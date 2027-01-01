@@ -64,6 +64,8 @@ var toolGlyphs = map[string]glyphPath{
 	"image-compressor": {"M3.5 5h17v14h-17zM3.5 15.5l5-5 5 5 2.5-2.5 4.5 4.5M15.5 7.75a1.25 1.25 0 1 0 0 2.5 1.25 1.25 0 0 0 0-2.5z"},
 	// Curly braces, as around an object.
 	"json-formatter": {"M8.5 4.5C6 4.5 5.5 5.5 5.5 7.5v2.25c0 1.1-.7 2.25-2.25 2.25 1.55 0 2.25 1.15 2.25 2.25v2.25c0 2 .5 3 3 3M15.5 4.5c2.5 0 3 1 3 3v2.25c0 1.1.7 2.25 2.25 2.25-1.55 0-2.25 1.15-2.25 2.25v2.25c0 2-.5 3-3 3"},
+	// A capital T and a closing brace: a type drawn from a document.
+	"json-to-types": {"M3.5 5.5h10M8.5 5.5v13M16 5.5c1.6 0 2.5.6 2.5 2.2v1.6c0 1 .6 2.7 2 2.7-1.4 0-2 1.7-2 2.7v1.6c0 1.6-.9 2.2-2.5 2.2"},
 	// A token in its three parts: header, payload and signature.
 	"jwt-inspector": {"M3.5 6.5h17v11h-17zM9.25 6.5v11M14.75 6.5v11M5.25 12h2.25M10.875 12h2.25M16.5 12h2.25"},
 	// Text lines beside an up-and-down sort arrow.

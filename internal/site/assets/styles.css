@@ -8341,6 +8341,23 @@ details.license > summary:hover {
   white-space: pre-wrap;
 }
 
+/* JSON to Go, TypeScript and JSON Schema ----------------------------------- */
+
+.jt-label {
+  display: block;
+  margin-bottom: 0.5rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+
+.panes .jt-textarea {
+  min-height: 24rem;
+  white-space: pre;
+  overflow-wrap: normal;
+  overflow: auto;
+  tab-size: 4;
+}
+
 @media (hover: none) {
   .search-box .kbd,
   .palette-trigger-kbd,
