@@ -42,6 +42,7 @@ import (
 	"golang.org/x/image/tiff"
 
 	"github.com/FumingPower3925/libreutils/pkg/tools/archive"
+	"github.com/FumingPower3925/libreutils/pkg/tools/audioconv"
 	"github.com/FumingPower3925/libreutils/pkg/tools/certtool"
 	"github.com/FumingPower3925/libreutils/pkg/tools/chmodtool"
 	"github.com/FumingPower3925/libreutils/pkg/tools/crontool"
@@ -9111,5 +9112,404 @@ func TestPDFConverter(t *testing.T) {
 	p.run(&styled, `() => document.querySelectorAll('[style]').length`)
 	if styled != 0 {
 		t.Errorf("pdf-converter has %d elements with inline style attribute", styled)
+	}
+}
+
+// sineWAV makes a WAV file of sine waves, one frequency and amplitude per channel.
+func sineWAV(t *testing.T, rate int, seconds float64, bits int, freqs, amps []float64) []byte {
+	t.Helper()
+	n := int(float64(rate) * seconds)
+	ch := make([][]float32, len(freqs))
+	for c := range ch {
+		ch[c] = make([]float32, n)
+		for i := range n {
+			ch[c][i] = float32(amps[c] * math.Sin(2*math.Pi*freqs[c]*float64(i)/float64(rate)))
+		}
+	}
+	data, err := audioconv.EncodeWAV(ch, rate, bits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// heard is what a browser makes of an audio file: how long it is and how loud,
+// and how much of it is a sine wave of one frequency (0 to 1).
+type heard struct {
+	Length   int     `json:"length"`
+	Rate     int     `json:"rate"`
+	Channels int     `json:"channels"`
+	RMS      float64 `json:"rms"`
+	Tone     float64 `json:"tone"`
+	Hertz    float64 `json:"hertz"`
+}
+
+func (p *page) hear(data []byte, rate int, hz float64) heard {
+	p.t.Helper()
+	var got heard
+	p.run(&got, `async (encoded, rate, hz) => {
+		const bytes = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0));
+		const buffer = await new OfflineAudioContext(1, 1, rate).decodeAudioData(bytes.buffer);
+		const x = buffer.getChannelData(0);
+		let energy = 0;
+		let re = 0;
+		let im = 0;
+		let crossings = 0;
+		const from = Math.floor(x.length / 4);
+		const to = Math.floor((x.length * 3) / 4);
+		for (let i = 0; i < x.length; i++) {
+			energy += x[i] * x[i];
+			const angle = (2 * Math.PI * hz * i) / buffer.sampleRate;
+			re += x[i] * Math.cos(angle);
+			im += x[i] * Math.sin(angle);
+			if (i > from && i < to && x[i - 1] < 0 && x[i] >= 0) crossings++;
+		}
+		const rms = Math.sqrt(energy / x.length);
+		const amplitude = (2 * Math.hypot(re, im)) / x.length;
+		return {
+			length: x.length, rate: buffer.sampleRate, channels: buffer.numberOfChannels, rms,
+			tone: rms > 0 ? amplitude / (rms * Math.SQRT2) : 0,
+			hertz: crossings / ((to - from) / buffer.sampleRate),
+		};
+	}`, base64.StdEncoding.EncodeToString(data), rate, hz)
+	return got
+}
+
+func TestAudioConverter(t *testing.T) {
+	p := newPage(t)
+	p.open(baseURL + "/tools/audio-converter/")
+	if p.visible("#ac-source") || p.visible("#ac-result") || p.visible("#ac-batch") {
+		t.Error("nothing should be shown before a file is chosen")
+	}
+	var disabled bool
+	p.run(&disabled, `() => document.getElementById('ac-convert').disabled`)
+	if !disabled {
+		t.Error("Convert must be disabled until there is audio")
+	}
+
+	load := func(path, name string) {
+		t.Helper()
+		p.choose("#ac-drop", path)
+		p.wait("the audio "+name, `(name) => !document.getElementById('ac-source').hidden
+			&& document.getElementById('ac-source-name').textContent === name && !document.getElementById('ac-convert').disabled`, name)
+	}
+	convertTo := func(format string, settings map[string]string) (string, []byte) {
+		t.Helper()
+		p.click(`#ac-formats [data-format="` + format + `"]`)
+		for selector, value := range settings {
+			p.set(selector, value)
+		}
+		p.click("#ac-convert")
+		p.wait("the "+format+" result", `() => !document.getElementById('ac-result').hidden && !document.getElementById('ac-convert').disabled`)
+		if message, kind := p.status("#ac-status"); kind == "error" {
+			t.Fatalf("converting to %s failed: %s", format, message)
+		}
+		return p.download(func() { p.click("#ac-download") })
+	}
+	failure := func(what string, want ...string) {
+		t.Helper()
+		p.waitFor(waitTimeout, what, `() => document.querySelector('#ac-status .status-error').textContent !== ''`)
+		message, kind := p.status("#ac-status")
+		if kind != "error" {
+			t.Errorf("%s: shown as %q, want an error", what, kind)
+		}
+		for _, w := range want {
+			if !strings.Contains(message, w) {
+				t.Errorf("%s: the message %q lacks %q", what, message, w)
+			}
+		}
+		if strings.Contains(message, "NaN") || strings.Contains(message, "undefined") || strings.Contains(message, "[object") {
+			t.Errorf("%s: the message %q is not fit to read", what, message)
+		}
+	}
+
+	// A real second of 440 Hz.
+	tone := sineWAV(t, 44100, 1, 16, []float64{440}, []float64{0.5})
+	tonePath := tempFile(t, "tone 440.wav", tone)
+	load(tonePath, "tone 440.wav")
+	stats := p.text("#ac-source-stats")
+	for _, want := range []string{"1.00 s", "44.1 kHz", "mono"} {
+		if !strings.Contains(stats, want) {
+			t.Errorf("the metadata %q lacks %q", stats, want)
+		}
+	}
+	if !p.visible("#ac-wave") || !p.visible("#ac-audio-in") {
+		t.Error("the waveform and the player must be shown")
+	}
+
+	// The waveform is drawn in the colour of the text, in either theme.
+	ink := func() (pixels int, red float64) {
+		var got struct {
+			N int     `json:"n"`
+			R float64 `json:"r"`
+		}
+		p.run(&got, `() => {
+			const canvas = document.getElementById('ac-wave');
+			const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+			let n = 0;
+			let r = 0;
+			for (let i = 0; i < data.length; i += 4) if (data[i + 3] > 200) { n++; r += data[i]; }
+			return { n, r: n ? r / n : 0 };
+		}`)
+		return got.N, got.R
+	}
+	pixels, before := ink()
+	if pixels < 200 {
+		t.Errorf("the waveform has %d inked pixels", pixels)
+	}
+	p.click("#theme-toggle")
+	p.waitFor(waitTimeout, "the waveform in the other theme", `(was) => {
+		const canvas = document.getElementById('ac-wave');
+		const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+		let n = 0;
+		let r = 0;
+		for (let i = 0; i < data.length; i += 4) if (data[i + 3] > 200) { n++; r += data[i]; }
+		return n > 0 && Math.abs(r / n - was) > 100;
+	}`, before)
+	p.click("#theme-toggle")
+	p.waitFor(waitTimeout, "the waveform in the first theme again", `(was) => {
+		const canvas = document.getElementById('ac-wave');
+		const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+		let n = 0;
+		let r = 0;
+		for (let i = 0; i < data.length; i += 4) if (data[i + 3] > 200) { n++; r += data[i]; }
+		return n > 0 && Math.abs(r / n - was) < 20;
+	}`, before)
+
+	// WAV to Ogg Opus.
+	name, ogg := convertTo("ogg", map[string]string{"#ac-bitrate": "128"})
+	if name != "tone 440.ogg" {
+		t.Fatalf("saved %q, want tone 440.ogg", name)
+	}
+	info, err := audioconv.ReadOgg(ogg)
+	if err != nil {
+		t.Fatalf("the Ogg file is not valid: %v", err)
+	}
+	if info.Channels != 1 || info.InputRate != 48000 || len(info.Packets) < 50 {
+		t.Errorf("the Ogg file has %d channels, input rate %d and %d packets", info.Channels, info.InputRate, len(info.Packets))
+	}
+	if last := info.Granules[len(info.Granules)-1]; last != uint64(info.PreSkip)+48000 {
+		t.Errorf("the last granule is %d, want pre-skip %d + 48000", last, info.PreSkip)
+	}
+	sizes := p.text("#ac-result-stats")
+	for _, want := range []string{"Original", "Result", "Change", "smaller", "resampled to 48 kHz"} {
+		if !strings.Contains(sizes, want) {
+			t.Errorf("the size comparison %q lacks %q", sizes, want)
+		}
+	}
+	opus := p.hear(ogg, 48000, 440)
+	// Opus is written in packets of 20 ms, and a browser plays the last one whole.
+	if opus.Length < 48000 || opus.Length > 48000+960 || opus.Tone < 0.95 || math.Abs(opus.Hertz-440) > 5 {
+		t.Errorf("the browser hears %+v in the Ogg file, want 1 s of 440 Hz", opus)
+	}
+
+	// The Ogg file, fed back in, to MP3.
+	oggPath := tempFile(t, "tone 440.ogg", ogg)
+	load(oggPath, "tone 440.ogg")
+	stats = p.text("#ac-source-stats")
+	// Opus is written in packets of 20 ms, so the second may be a little longer.
+	for _, want := range []string{"1.0", "48 kHz", "mono"} {
+		if !strings.Contains(stats, want) {
+			t.Errorf("the metadata of the Ogg file %q lacks %q", stats, want)
+		}
+	}
+	name, mp3 := convertTo("mp3", map[string]string{"#ac-bitrate": "128"})
+	if name != "tone 440.mp3" {
+		t.Fatalf("saved %q, want tone 440.mp3", name)
+	}
+	m, err := audioconv.ReadMP3(mp3)
+	if err != nil {
+		t.Fatalf("the MP3 file is not valid: %v", err)
+	}
+	if !m.HasInfo || m.Samples < 48000 || m.Samples > 48000+960 || m.Frames[0].Rate != 48000 || m.Frames[1].Kbps != 128 || m.Frames[1].Channel != 1 {
+		t.Errorf("the MP3 file is %+v", m.Frames[:2])
+	}
+	for i, f := range m.Frames {
+		if mp3[f.Offset] != 0xff || mp3[f.Offset+1]&0xe0 != 0xe0 {
+			t.Fatalf("frame %d at %d does not start with the sync word", i, f.Offset)
+		}
+	}
+	heardMP3 := p.hear(mp3, 48000, 440)
+	if heardMP3.Length != m.Samples || heardMP3.Tone < 0.95 || math.Abs(heardMP3.Hertz-440) > 5 || heardMP3.RMS < 0.2 {
+		t.Errorf("the browser hears %+v in the MP3 file, want 1 s of 440 Hz", heardMP3)
+	}
+
+	// WAV to FLAC is lossless.
+	load(tonePath, "tone 440.wav")
+	name, flac := convertTo("flac", map[string]string{"#ac-depth": "16"})
+	if name != "tone 440.flac" || !bytes.HasPrefix(flac, []byte("fLaC")) {
+		t.Fatalf("saved %d bytes as %q, want a FLAC file", len(flac), name)
+	}
+	flacInfo, decoded, err := audioconv.DecodeFLAC(flac)
+	if err != nil {
+		t.Fatalf("the FLAC file fails its own checks: %v", err)
+	}
+	original, err := audioconv.DecodeWAV(tone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The browser's own decoder sets what "the audio that went in" is; it may differ from the file by a rounding.
+	var browser []int32
+	p.run(&browser, `async (encoded) => {
+		const bytes = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0));
+		const buffer = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(bytes.buffer);
+		return Array.from(buffer.getChannelData(0), (v) => Math.max(-32768, Math.min(32767, Math.floor(v * 32768 + 0.5))));
+	}`, base64.StdEncoding.EncodeToString(tone))
+	for i := range original.Ints[0] {
+		if d := browser[i] - original.Ints[0][i]; d < -1 || d > 1 {
+			t.Fatalf("the browser decoded sample %d of the WAV as %d, the file holds %d", i, browser[i], original.Ints[0][i])
+		}
+	}
+	if flacInfo.Rate != 44100 || flacInfo.Channels != 1 || flacInfo.Total != 44100 || !slices.Equal(decoded.Ints[0], browser) {
+		diff, first := int32(0), -1
+		for i := range min(len(decoded.Ints[0]), len(original.Ints[0])) {
+			if d := max(decoded.Ints[0][i]-original.Ints[0][i], original.Ints[0][i]-decoded.Ints[0][i]); d > diff {
+				diff = d
+				if first < 0 {
+					first = i
+				}
+			}
+		}
+		t.Errorf("the FLAC file holds %+v, which is not the audio that went in (largest difference %d, first at %d)", flacInfo, diff, first)
+	}
+	if len(flac) >= len(tone) {
+		t.Errorf("the FLAC file is %d bytes, not smaller than the WAV's %d", len(flac), len(tone))
+	}
+	if h := p.hear(flac, 44100, 440); h.Length != 44100 || h.Tone < 0.99 {
+		t.Errorf("the browser hears %+v in the FLAC file", h)
+	}
+
+	// WAV to WAV: two seconds of stereo, trimmed, mixed to mono and normalised.
+	stereo := sineWAV(t, 44100, 2, 16, []float64{440, 440}, []float64{0.2, 0.1})
+	stereoPath := tempFile(t, "stereo.wav", stereo)
+	load(stereoPath, "stereo.wav")
+	if stats := p.text("#ac-source-stats"); !strings.Contains(stats, "2.00 s") || !strings.Contains(stats, "stereo") {
+		t.Errorf("the metadata %q is not that of two seconds of stereo", stats)
+	}
+	p.click("#ac-normalize")
+	name, wav := convertTo("wav", map[string]string{"#ac-depth": "16", "#ac-channels": "1", "#ac-trim-start": "0.5", "#ac-trim-end": "1.5"})
+	if name != "stereo.wav" {
+		t.Fatalf("saved %q, want stereo.wav", name)
+	}
+	made, err := audioconv.DecodeWAV(wav)
+	if err != nil {
+		t.Fatalf("the WAV file is not valid: %v", err)
+	}
+	if made.Rate != 44100 || len(made.Channels) != 1 || len(made.Ints[0]) != 44100 || made.Bits != 16 {
+		t.Errorf("the WAV file has rate %d, %d channels, %d samples, %d bits; want 44100, 1, 44100, 16", made.Rate, len(made.Channels), len(made.Ints[0]), made.Bits)
+	}
+	peak := int32(0)
+	for _, v := range made.Ints[0] {
+		peak = max(peak, v, -v)
+	}
+	if want := int32(math.Round(math.Pow(10, -1.0/20) * 32768)); peak < want-3 || peak > want+1 {
+		t.Errorf("the peak is %d, want about %d (−1 dBFS)", peak, want)
+	}
+	if h := p.hear(wav, 44100, 440); h.Length != 44100 || h.Channels != 1 || h.Tone < 0.99 {
+		t.Errorf("the browser hears %+v in the WAV file", h)
+	}
+	if steps := p.text("#ac-result-stats"); !strings.Contains(steps, "trimmed to 1.00 s") || !strings.Contains(steps, "normalised") {
+		t.Errorf("the steps %q do not say what was done", steps)
+	}
+
+	// Mistakes are said plainly, and nothing is converted.
+	p.click("#ac-normalize")
+	p.set("#ac-trim-start", "5")
+	p.set("#ac-trim-end", "")
+	p.click("#ac-convert")
+	failure("a trim start beyond the audio", "outside the audio")
+	if p.visible("#ac-result") {
+		t.Error("a failed conversion must not show a result")
+	}
+	p.set("#ac-trim-start", "1.5")
+	p.set("#ac-trim-end", "0.5")
+	p.click("#ac-convert")
+	failure("a trim that ends before it starts", "before the trim end")
+	p.set("#ac-trim-start", "")
+	p.set("#ac-trim-end", "")
+
+	silent := tempFile(t, "silence.wav", sineWAV(t, 44100, 0.5, 16, []float64{440}, []float64{0}))
+	load(silent, "silence.wav")
+	p.click("#ac-normalize")
+	p.click("#ac-convert")
+	failure("normalising silence", "silent")
+	p.click("#ac-normalize")
+
+	p.choose("#ac-drop", tempFile(t, "notes.mp3", []byte("these are not the sound of anything at all, just words")))
+	failure("a file that is not audio", "not an audio file")
+	if p.visible("#ac-source") {
+		t.Error("a file that is not audio must not be shown as audio")
+	}
+	p.run(&disabled, `() => document.getElementById('ac-convert').disabled`)
+	if !disabled {
+		t.Error("Convert must be disabled when nothing could be read")
+	}
+	p.choose("#ac-drop", tempFile(t, "broken.flac", append([]byte("fLaC\x00\x00\x00\x22"), noise(300)...)))
+	failure("a damaged file", "The file broken.flac")
+
+	// What the browser can encode decides what is offered.
+	var support struct{ Opus, AAC, OpusOff, AACOff bool }
+	p.run(&support, `async () => {
+		const off = (format) => document.querySelector('#ac-formats [data-format="' + format + '"]').disabled;
+		const ask = async (config) => typeof AudioEncoder !== 'undefined' && (await AudioEncoder.isConfigSupported(config)).supported === true;
+		return {
+			opus: await ask({ codec: 'opus', sampleRate: 48000, numberOfChannels: 2, bitrate: 128000 }),
+			aac: await ask({ codec: 'mp4a.40.2', sampleRate: 44100, numberOfChannels: 2, bitrate: 128000, aac: { format: 'aac' } }),
+			opusOff: off('ogg') && off('webm'), aacOff: off('m4a'),
+		};
+	}`)
+	if !support.Opus || support.OpusOff {
+		t.Errorf("Opus: supported %v, offered %v", support.Opus, !support.OpusOff)
+	}
+	if support.AAC == support.AACOff {
+		t.Errorf("AAC: supported %v, disabled %v", support.AAC, support.AACOff)
+	}
+	if !support.AAC {
+		if note := p.text("#ac-format-note"); !strings.Contains(note, "M4A (AAC) is unavailable") {
+			t.Errorf("the note %q does not say why M4A is off", note)
+		}
+	}
+
+	// Several files at once: a list, and a ZIP of the results.
+	p.choose("#ac-drop", tonePath, stereoPath)
+	p.wait("two files listed", `() => !document.getElementById('ac-batch').hidden && document.querySelectorAll('#ac-queue tr').length === 2
+		&& !document.getElementById('ac-convert').disabled`)
+	p.click(`#ac-formats [data-format="webm"]`)
+	p.set("#ac-bitrate", "96")
+	p.set("#ac-channels", "0")
+	p.set("#ac-trim-start", "")
+	p.set("#ac-trim-end", "")
+	p.click("#ac-convert")
+	p.wait("both converted", `() => document.getElementById('ac-batch-summary').textContent.includes('→') && !document.getElementById('ac-convert').disabled`)
+	zipName, zipData := p.download(func() { p.click("#ac-download-zip") })
+	bundle, err := zip.NewReader(bytes.NewReader(zipData), int64(len(zipData)))
+	if err != nil || zipName != "converted-audio.zip" || len(bundle.File) != 2 {
+		t.Fatalf("saved %q, which reads as %v with %v", zipName, bundle, err)
+	}
+	for _, f := range bundle.File {
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(rc)
+		rc.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		web, err := audioconv.ReadWebM(data)
+		want := map[string]int{"tone 440.webm": 1, "stereo.webm": 2}[f.Name]
+		if err != nil || want == 0 || web.Channels != want {
+			t.Errorf("entry %q: %v, want a WebM file with %d channels", f.Name, err, want)
+		}
+	}
+
+	// M4A, where the browser can write AAC.
+	if support.AAC {
+		load(tonePath, "tone 440.wav")
+		name, m4a := convertTo("m4a", map[string]string{"#ac-bitrate": "128"})
+		mp4, err := audioconv.ReadM4A(m4a)
+		if name != "tone 440.m4a" || err != nil || mp4.SampleRate != 44100 || mp4.Samples != 44100 {
+			t.Errorf("saved %q as %+v (%v)", name, mp4, err)
+		}
 	}
 }

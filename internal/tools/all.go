@@ -11,6 +11,7 @@ import (
 	archivemanager "github.com/FumingPower3925/libreutils/internal/tools/archive-manager"
 	asciiarttool "github.com/FumingPower3925/libreutils/internal/tools/ascii-art"
 	aspectratio "github.com/FumingPower3925/libreutils/internal/tools/aspect-ratio"
+	audioconverter "github.com/FumingPower3925/libreutils/internal/tools/audio-converter"
 	baseconverter "github.com/FumingPower3925/libreutils/internal/tools/base-converter"
 	binarydecoder "github.com/FumingPower3925/libreutils/internal/tools/binary-decoder"
 	byteconverter "github.com/FumingPower3925/libreutils/internal/tools/byte-converter"
@@ -70,6 +71,7 @@ var All = []registry.Tool{
 	archivemanager.Tool,
 	asciiarttool.Tool,
 	aspectratio.Tool,
+	audioconverter.Tool,
 	baseconverter.Tool,
 	binarydecoder.Tool,
 	byteconverter.Tool,

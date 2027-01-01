@@ -18,6 +18,8 @@ var toolGlyphs = map[string]glyphPath{
 	"ascii-art": {"M3.5 4.5h17v15h-17zM8 15.5l4-7.5 4 7.5M9.5 13h5"},
 	// A frame with a smaller frame set inside it, the shape of a ratio.
 	"aspect-ratio": {"M3.5 5.5h17v13h-17zM7.5 9.5h9v5h-9z"},
+	// Bars of a waveform, tall in the middle.
+	"audio-converter": {"M4 10.5v3M8 7v10M12 3.5v17M16 7v10M20 10.5v3"},
 	// A grid of four bit cells, holding ones and zeros.
 	"base-converter": {"M3.5 3.5h7v7h-7zM13.5 3.5h7v7h-7zM3.5 13.5h7v7h-7zM13.5 13.5h7v7h-7zM7 5.75v2.5M17 5.5c-.75 0-1.25.75-1.25 2s.5 2 1.25 2 1.25-.75 1.25-2-.5-2-1.25-2zM7 15.5c-.75 0-1.25.75-1.25 2s.5 2 1.25 2 1.25-.75 1.25-2-.5-2-1.25-2zM17 15.75v2.5"},
 	// A wire frame of binary packets: zero and one cells across two rows.

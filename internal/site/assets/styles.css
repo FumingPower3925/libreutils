@@ -614,13 +614,14 @@ pre,
 }
 
 .category-btn:hover,
-.tab-btn:hover {
+.tab-btn:hover:not(:disabled) {
   background: var(--lu-bg-hover);
   color: var(--lu-text);
 }
 
 .category-btn[aria-pressed="true"],
-.tab-btn[aria-selected="true"] {
+.tab-btn[aria-selected="true"],
+.tab-btn[aria-checked="true"] {
   background: var(--lu-text);
   color: var(--lu-canvas);
 }
@@ -8819,6 +8820,30 @@ details.license > summary:hover {
   flex-direction: column;
   gap: 0.125rem;
   min-width: 0;
+}
+
+/* Audio Converter ---------------------------------------------------------- */
+
+.tab-btn:disabled {
+  color: var(--lu-text-muted);
+  text-decoration: line-through;
+  cursor: not-allowed;
+}
+
+.ac-wave-frame {
+  margin-bottom: 1rem;
+  padding: 0.5rem;
+  border: 1px solid var(--lu-border);
+  border-radius: 3px;
+  background: var(--lu-bg-card);
+}
+
+/* The waveform is drawn in the colour of the text, in either theme. */
+.ac-wave {
+  display: block;
+  width: 100%;
+  height: 6rem;
+  color: var(--lu-text);
 }
 
 @media (prefers-reduced-motion: reduce) {
