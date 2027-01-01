@@ -211,6 +211,10 @@ var thirdParty = map[string][]string{
 		"golang.org/x/crypto/chacha20poly1305",
 		"golang.org/x/crypto/scrypt",
 	},
+	"pkg/tools/passhash": {
+		"golang.org/x/crypto/argon2",
+		"golang.org/x/crypto/bcrypt",
+	},
 }
 
 // The engines must stay free of the browser (no syscall/js) and of third-party

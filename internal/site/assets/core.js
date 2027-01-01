@@ -313,6 +313,55 @@ function initTheme() {
   });
 }
 
+// --- Recently used tools and the quick search -----------------------------------
+
+// The last six tools opened, newest first, as slugs in localStorage. They
+// never leave the device; the home page has a Clear button.
+const RECENT_KEY = 'libreutils-recent';
+const recent = {
+  get() {
+    try {
+      const list = JSON.parse(localStorage.getItem(RECENT_KEY));
+      return list.filter((slug, i) => typeof slug === 'string' && /^[a-z0-9-]{1,64}$/.test(slug) && list.indexOf(slug) === i).slice(0, 6);
+    } catch {
+      return [];
+    }
+  },
+  set(list) {
+    try {
+      if (list.length) localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 6)));
+      else localStorage.removeItem(RECENT_KEY);
+    } catch {
+      // Storage is disabled: nothing is remembered.
+    }
+  },
+  add: (slug) => recent.set([slug, ...recent.get().filter((other) => other !== slug)]),
+  clear: () => recent.set([]),
+};
+
+// The palette is a script of its own, fetched on the first Ctrl+K or Cmd+K.
+let palette;
+function openPalette() {
+  palette ??= import(assets.palette).then((module) => module.createPalette(lu, assets.index));
+  palette.then((open) => open()).catch((err) => {
+    palette = undefined;
+    console.error(err);
+  });
+}
+
+function initPalette() {
+  $('#palette-open')?.addEventListener('click', openPalette);
+  if (/Mac|iPhone|iPad/.test(navigator.userAgentData?.platform || navigator.platform)) $('.palette-trigger-kbd')?.replaceChildren('⌘K');
+  // Only this chord is taken; every other key still goes to the field being typed in.
+  document.addEventListener('keydown', (event) => {
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      openPalette();
+    }
+  });
+  if (assets.tool) recent.add(assets.tool);
+}
+
 // --- Service worker -------------------------------------------------------------
 
 function showUpdateToast(registration) {
@@ -350,12 +399,13 @@ function initServiceWorker() {
 // --- Start ----------------------------------------------------------------------
 
 export const lu = {
-  $, $$, el, MiB, formatBytes, triggerDownload, copyText, setStatus, errorText, busy, bindDropzone, bindTabs, readFile, callWasm,
+  $, $$, el, MiB, formatBytes, triggerDownload, copyText, setStatus, errorText, busy, bindDropzone, bindTabs, readFile, callWasm, recent,
   // data returns the address of a file the current tool published.
   data: (name) => assets.data?.[name] ?? (() => { throw new Error(`Unknown data file "${name}".`); })(),
 };
 
 initTheme();
+initPalette();
 initServiceWorker();
 document.addEventListener('click', (event) => {
   const button = event.target.closest?.('[data-copy-target]');

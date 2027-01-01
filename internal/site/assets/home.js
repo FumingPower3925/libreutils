@@ -1,7 +1,9 @@
 // The catalog on the home page: search as you type and filter by category.
 // The category is kept in the address (/?category=<id>), so that a filtered
 // view can be linked to and survives a reload. The / key jumps to the
-// search field from anywhere on the page, and Escape empties it.
+// search field from anywhere on the page, and Escape empties it. Above the
+// catalog, a strip lists the tools opened lately (kept in this browser only)
+// and is hidden while there are none.
 
 const pad = (n) => String(n).padStart(2, '0');
 
@@ -10,7 +12,7 @@ const typing = (target) => target instanceof Element
   && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
 
 export function init(lu) {
-  const { $, $$ } = lu;
+  const { $, $$, el } = lu;
   const search = $('#tool-search');
   const cards = $$('#tools-grid > li');
   const buttons = $$('#category-nav button');
@@ -18,6 +20,27 @@ export function init(lu) {
   const count = $('#tools-count');
   const tally = $('#tools-tally');
   let category = 'all';
+
+  // The strip is built from the catalog's own cards, so a slug that is no
+  // longer a tool is dropped, and the list is saved again without it.
+  const strip = $('#recent');
+  const stripList = $('#recent-list');
+  const showRecent = () => {
+    const saved = lu.recent.get();
+    const items = saved.map((slug) => cards.find((card) => card.dataset.slug === slug)).filter(Boolean);
+    if (items.length !== saved.length) lu.recent.set(items.map((card) => card.dataset.slug));
+    stripList.replaceChildren(...items.map((card) => el('li', {},
+      el('a', { class: 'recent-chip', href: $('a', card).getAttribute('href'), text: $('.tool-name', card).textContent }))));
+    strip.hidden = items.length === 0;
+  };
+  $('#recent-clear').addEventListener('click', () => {
+    lu.recent.clear();
+    showRecent();
+    search.focus();
+  });
+  showRecent();
+  // A page restored from the back button may show a list that has changed since.
+  addEventListener('pageshow', (event) => event.persisted && showRecent());
 
   const apply = () => {
     const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);

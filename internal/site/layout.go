@@ -7,6 +7,8 @@ import (
 
 	g "maragu.dev/gomponents"
 	h "maragu.dev/gomponents/html"
+
+	"github.com/FumingPower3925/libreutils/internal/ui"
 )
 
 // page is one HTML page of the site.
@@ -43,6 +45,14 @@ type pageAssets struct {
 	WASM map[string]wasmAsset `json:"wasm,omitempty"`
 	// Data maps the data files of the page's tool to their addresses.
 	Data map[string]string `json:"data,omitempty"`
+	// Palette is the script of the command palette and Index the list of
+	// tools it searches. Both are on every page and fetched on first use.
+	Palette string `json:"palette,omitempty"`
+	Index   string `json:"index,omitempty"`
+	// Tool is the slug of the tool the page belongs to, so that the page can
+	// be remembered in the list of recently used tools. It is empty on pages
+	// that are not a tool.
+	Tool string `json:"tool,omitempty"`
 }
 
 // file returns where the page is stored: a directory address is served from
@@ -60,6 +70,7 @@ func (p page) file() string {
 const themeColor = "#f6f5f0"
 
 func (gen *generator) renderPage(p page) ([]byte, error) {
+	p.Assets.Palette, p.Assets.Index = gen.shared.palette, gen.shared.index
 	assets, err := json.Marshal(p.Assets)
 	if err != nil {
 		return nil, err
@@ -165,10 +176,22 @@ func siteHeader(active string) g.Node {
 				link("/", "Tools", "tools"),
 				link("/about/", "About", "about"),
 				link("/legal/", "Legal", "legal"),
+				paletteTrigger(),
 				// The label stays the same; aria-pressed says whether it is on.
 				h.Button(h.Type("button"), h.ID("theme-toggle"), h.Class("theme-toggle"), h.Aria("pressed", "false"), g.Text("Dark mode")),
 			),
 		),
+	)
+}
+
+// paletteTrigger opens the command palette. The shortcut shown is the one
+// for other systems; the script swaps it for the Command key on an Apple device.
+func paletteTrigger() g.Node {
+	return h.Button(h.Type("button"), h.ID("palette-open"), h.Class("palette-trigger"),
+		h.Aria("haspopup", "dialog"), h.Aria("keyshortcuts", "Control+K Meta+K"),
+		ui.Glyph("palette-trigger-icon", "M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.5 15.5 20 20"),
+		h.Span(g.Text("Search")),
+		h.Kbd(h.Class("kbd palette-trigger-kbd"), h.Aria("hidden", "true"), g.Text("Ctrl K")),
 	)
 }
 

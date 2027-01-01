@@ -338,3 +338,49 @@ func TestEncryptDecryptV2(t *testing.T) {
 		t.Fatalf("decrypt scrypt: %v", err)
 	}
 }
+
+func TestPasswordHashAndVerify(t *testing.T) {
+	// Argon2id round trip.
+	res, err := wasmrt.Invoke(handlers, "hashPassword", "my-strong-passphrase", "argon2id", 4096, 2, 1, 32, 0)
+	if err != nil {
+		t.Fatalf("hashPassword argon2id: %v", err)
+	}
+	argonHash := res.Get("hash").String()
+	if !strings.HasPrefix(argonHash, "$argon2id$v=19$m=4096,t=2,p=1$") {
+		t.Fatalf("unexpected argon2id hash: %q", argonHash)
+	}
+	okRes, err := wasmrt.Invoke(handlers, "verifyPassword", "my-strong-passphrase", argonHash)
+	if err != nil || !okRes.Get("match").Bool() {
+		t.Fatalf("verifyPassword argon2id match: err=%v", err)
+	}
+	badRes, err := wasmrt.Invoke(handlers, "verifyPassword", "wrong-password", argonHash)
+	if err != nil || badRes.Get("match").Bool() {
+		t.Fatalf("verifyPassword argon2id mismatch: err=%v", err)
+	}
+
+	// Bcrypt round trip.
+	bcRes, err := wasmrt.Invoke(handlers, "hashPassword", "bcrypt-secret", "bcrypt-2b", 0, 0, 0, 0, 6)
+	if err != nil {
+		t.Fatalf("hashPassword bcrypt: %v", err)
+	}
+	bcHash := bcRes.Get("hash").String()
+	if !strings.HasPrefix(bcHash, "$2b$06$") {
+		t.Fatalf("unexpected bcrypt hash: %q", bcHash)
+	}
+	bcOk, err := wasmrt.Invoke(handlers, "verifyPassword", "bcrypt-secret", bcHash)
+	if err != nil || !bcOk.Get("match").Bool() {
+		t.Fatalf("verifyPassword bcrypt match: err=%v", err)
+	}
+	bcBad, err := wasmrt.Invoke(handlers, "verifyPassword", "nope", bcHash)
+	if err != nil || bcBad.Get("match").Bool() {
+		t.Fatalf("verifyPassword bcrypt mismatch: err=%v", err)
+	}
+
+	// Error cases.
+	if _, err := wasmrt.Invoke(handlers, "hashPassword", "", "argon2id", 4096, 2, 1, 32, 0); err == nil {
+		t.Error("hashPassword accepted empty password")
+	}
+	if _, err := wasmrt.Invoke(handlers, "verifyPassword", "pw", "$invalid$hash"); err == nil {
+		t.Error("verifyPassword accepted malformed hash")
+	}
+}

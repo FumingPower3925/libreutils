@@ -651,6 +651,10 @@ export function init(lu) {
 
   function showFailure(err) {
     instant = null;
+    // The field that was not typed in still shows the moment from before:
+    // next to dashes and an error it would look like a valid answer.
+    if (source === 'text') dateTime.value = '';
+    else input.value = '';
     render();
     lu.setStatus(status, lu.errorText(err), 'error');
   }
@@ -671,6 +675,7 @@ export function init(lu) {
     source = 'text';
     if (input.value.trim() === '') {
       instant = null;
+      dateTime.value = '';
       render();
       lu.setStatus(status, '');
       return;

@@ -243,7 +243,7 @@ func TestStyleSheet(t *testing.T) {
 			}
 		}
 	}
-	scripts := map[string][]byte{"core.js": mustRead("assets/core.js"), "home.js": mustRead("assets/home.js")}
+	scripts := map[string][]byte{"core.js": mustRead("assets/core.js"), "home.js": mustRead("assets/home.js"), "palette.js": mustRead("assets/palette.js")}
 	for _, tool := range tools.All {
 		scripts[tool.Slug+"/tool.js"] = tool.Script
 	}
@@ -278,7 +278,7 @@ func TestScriptsParse(t *testing.T) {
 		name   string
 		module bool
 	}{
-		{"assets/core.js", true}, {"assets/home.js", true},
+		{"assets/core.js", true}, {"assets/home.js", true}, {"assets/palette.js", true},
 		{"assets/theme-init.js", false}, {"assets/legacy-redirect.js", false}, {"assets/wasm-worker.js", false},
 	} {
 		jstest.Check(t, script.name, mustRead(script.name), script.module)
@@ -290,11 +290,11 @@ func TestScriptsParse(t *testing.T) {
 
 	// The scripts every page shares must stay small: they are what a visitor
 	// downloads before any tool starts.
-	if size := len(mustRead("assets/core.js")); size > 16<<10 {
+	if size := len(mustRead("assets/core.js")); size > 17<<10 {
 		t.Errorf("core.js has grown to %d bytes", size)
 	}
 	forbidden := regexp.MustCompile(`innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function\(|\.style\.|cssText`)
-	for _, name := range []string{"assets/core.js", "assets/home.js", "assets/theme-init.js", "assets/legacy-redirect.js", "assets/wasm-worker.js", "assets/sw.tmpl.js"} {
+	for _, name := range []string{"assets/core.js", "assets/home.js", "assets/palette.js", "assets/theme-init.js", "assets/legacy-redirect.js", "assets/wasm-worker.js", "assets/sw.tmpl.js"} {
 		if found := forbidden.Find(mustRead(name)); found != nil {
 			t.Errorf("%s uses %q", name, found)
 		}

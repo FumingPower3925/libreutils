@@ -81,7 +81,7 @@ type generator struct {
 	files  map[string][]byte
 	// shared holds the addresses of the assets every page uses.
 	shared struct {
-		core, themeInit, legacyRedirect, home, styles, worker string
+		core, themeInit, legacyRedirect, home, palette, index, styles, worker string
 	}
 	// wasmExec maps runtime names ("go", "tinygo") to their hashed exec scripts.
 	wasmExec map[string]string
@@ -204,6 +204,8 @@ func (g *generator) addAssets(opts Options) {
 	g.shared.themeInit = g.addHashed("assets", "theme-init.js", mustRead("assets/theme-init.js"))
 	g.shared.legacyRedirect = g.addHashed("assets", "legacy-redirect.js", mustRead("assets/legacy-redirect.js"))
 	g.shared.home = g.addHashed("assets", "home.js", mustRead("assets/home.js"))
+	g.shared.palette = g.addHashed("assets", "palette.js", mustRead("assets/palette.js"))
+	g.shared.index = g.addHashed("assets", "tools-index.json", g.toolsIndex())
 
 	if len(opts.WASM) > 0 {
 		g.shared.worker = g.addHashed("assets", "wasm-worker.js", mustRead("assets/wasm-worker.js"))

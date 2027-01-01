@@ -58,7 +58,7 @@ func (gen *generator) homePage() page {
 
 	var cards []g.Node
 	for i, tool := range gen.tools {
-		cards = append(cards, h.Li(h.Data("category", string(tool.Category)), h.Data("search", tool.SearchText()),
+		cards = append(cards, h.Li(h.Data("category", string(tool.Category)), h.Data("slug", tool.Slug), h.Data("search", tool.SearchText()),
 			h.A(h.Class("tool-card"), h.Href(tool.Path()),
 				h.Span(h.Class("tool-card-head"),
 					h.Span(h.Class("tool-index"), g.Text(index(i))),
@@ -93,6 +93,15 @@ func (gen *generator) homePage() page {
 					h.P(h.Class("intro-lead"), g.Text("Scrub a photo before you share it, verify a download, pack an archive, make a passphrase. Each tool works inside this tab: there is no upload, no account and no tracking.")),
 				),
 			),
+			// Filled in by home.js from the recently used tools, and shown only
+			// when there is at least one.
+			h.Section(h.ID("recent"), h.Class("recent"), g.Attr("hidden"), h.Aria("labelledby", "recent-title"),
+				h.Div(h.Class("container recent-inner"),
+					h.H2(h.ID("recent-title"), h.Class("recent-label"), g.Text("Recently used")),
+					h.Ul(h.ID("recent-list"), h.Class("recent-list")),
+					h.Button(h.Type("button"), h.ID("recent-clear"), h.Class("btn btn-quiet recent-clear"), g.Text("Clear")),
+				),
+			),
 			h.Section(h.Class("catalog"), h.Aria("labelledby", "catalog-title"),
 				h.Div(h.Class("container"),
 					h.Div(h.Class("catalog-bar"),
@@ -117,7 +126,7 @@ func (gen *generator) homePage() page {
 					h.H2(h.ID("principles-title"), h.Class("panel-label"), g.Text("Principles")),
 					h.Ul(h.Class("principle-list"),
 						principle("Local", "Files and text are processed by your browser, in this tab. The security policy of the site does not let a page contact any other address."),
-						principle("Private", "No account, no cookies, no analytics and nothing loaded from other sites. The only thing remembered is your choice of theme."),
+						principle("Private", "No account, no cookies, no analytics and nothing loaded from other sites. Your browser remembers only your choice of theme and, as shortcuts on this page, the last few tools you opened, which one click clears."),
 						principle("Offline", "After the first visit your browser keeps the whole site, so every tool goes on working without a connection."),
 						principle("Open", "Free software under the AGPL-3.0. Read the source, or watch the network tab while you use a tool."),
 					),
@@ -129,7 +138,7 @@ func (gen *generator) homePage() page {
 
 // toolPage wraps a tool's own page in the frame every tool shares.
 func (gen *generator) toolPage(i int, tool registry.Tool) page {
-	assets := pageAssets{Module: gen.scripts[tool.Slug], Data: gen.data[tool.Slug]}
+	assets := pageAssets{Module: gen.scripts[tool.Slug], Data: gen.data[tool.Slug], Tool: tool.Slug}
 	if len(tool.Modules) > 0 {
 		assets.Worker = gen.shared.worker
 		assets.WASM = map[string]wasmAsset{}
@@ -260,7 +269,7 @@ func (gen *generator) legalPage() page {
 				h.Ul(h.Class("ruled-list"),
 					h.Li(g.Text("The files and text you give to a tool are processed on your device. They are not sent to this site or to anyone else.")),
 					h.Li(g.Text("There are no accounts, no cookies, no analytics, no advertising, and no scripts or fonts from other sites.")),
-					h.Li(g.Text("Your browser stores two things for this site: your choice of light or dark theme, and a copy of the site's own files so that it works offline. Clearing the site data in your browser removes both.")),
+					h.Li(g.Text("Your browser stores three things for this site: your choice of light or dark theme, the names of the last six tools you opened so that the home page and the search can offer them again, and a copy of the site's own files so that it works offline. The list of recent tools never leaves your device, and the Clear button above the catalog on the home page empties it. Clearing the site data in your browser removes all three.")),
 					h.Li(g.Text("The pages are delivered by a hosting provider, currently Cloudflare Pages. As with any website, the provider sees the internet address a request comes from and the browser that sent it, and may log them. "+Name+" adds no tracking of its own.")),
 				),
 			),

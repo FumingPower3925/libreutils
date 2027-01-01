@@ -633,4 +633,33 @@ func TestSmallScreens(t *testing.T) {
 	if wide := overflow(p); wide != "" {
 		t.Errorf("a long encoding at 320 pixels: %s", wide)
 	}
+
+	// Loading a sample or importing fills the panes and their toolbars, which
+	// must wrap instead of pushing the page wider than the screen.
+	for _, tc := range []struct {
+		name, tool string
+		steps      []string
+		ready      string
+	}{
+		{"Load sample", "config-converter", []string{"#cc-preset-api"}, `() => document.getElementById('cc-output').value.trim() !== ''`},
+		{"Load sample", "csv-json", []string{"#cj-sample-people"}, `() => document.querySelectorAll('.cj-table tbody tr').length > 0`},
+		{"Load sample", "env-compare", []string{"#ec-sample"}, `() => document.querySelectorAll('.ec-filter-btn')[0].textContent !== 'All (0)'`},
+		{"Import tab", "markdown-table", []string{"#mt-tab-import-tab", "#mt-import-sample-csv", "#mt-import-run"}, `() => document.getElementById('mt-output').textContent.trim() !== ''`},
+		{"Load sample", "diff-checker", []string{"#dc-sample"}, `() => document.getElementById('dc-summary').textContent.trim() !== ''`},
+	} {
+		p.viewport(320, 640, true)
+		p.open(baseURL + "/tools/" + tc.tool + "/")
+		for _, step := range tc.steps {
+			p.click(step)
+		}
+		p.wait(tc.tool+" after "+tc.name, tc.ready)
+		if wide := overflow(p); wide != "" {
+			t.Errorf("%s after %s at 320 pixels: %s", tc.tool, tc.name, wide)
+		}
+		var scroll int
+		p.run(&scroll, `() => document.documentElement.scrollWidth`)
+		if scroll > 320 {
+			t.Errorf("%s after %s at 320 pixels scrolls sideways: scrollWidth %d", tc.tool, tc.name, scroll)
+		}
+	}
 }
