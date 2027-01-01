@@ -585,3 +585,10 @@ export function init(lu) {
   updateText();
   updateImage();
 }
+
+export const mcp = {
+  generate_text: ({ corpus = 'lorem', unit = 'paragraphs', count = 3, start_classic = false, wrap_html = false, seed = '' } = {}) =>
+    generateText({ corpus, unit, count: Number(count) || 3, startClassic: Boolean(start_classic), wrapHtml: Boolean(wrap_html), seed }),
+  generate_svg: ({ width = 640, height = 360, label = '', background = '', foreground = '', guides = false } = {}) =>
+    generateSVG({ width: Number(width) || 640, height: Number(height) || 360, label, background, foreground, guides: Boolean(guides) }),
+};

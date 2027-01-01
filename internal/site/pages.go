@@ -1,6 +1,7 @@
 package site
 
 import (
+	"encoding/json"
 	"path"
 	"strconv"
 	"strings"
@@ -136,9 +137,49 @@ func (gen *generator) homePage() page {
 	}
 }
 
+// fileDropzoneTools lists the 12 binary/file tools whose primary workflow is
+// browser file uploads rather than in-page text WebMCP execution. Their pages
+// still register catalog discovery tools (search_tools, open_tool).
+var fileDropzoneTools = map[string]bool{
+	"archive-manager":       true,
+	"audio-converter":       true,
+	"document-converter":    true,
+	"favicon-generator":     true,
+	"image-compressor":      true,
+	"image-converter":       true,
+	"metadata-scrubber":     true,
+	"pdf-converter":         true,
+	"pdf-tools":             true,
+	"qr-code":               true,
+	"spreadsheet-converter": true,
+	"video-converter":       true,
+}
+
+func webMCPOps(tool registry.Tool) []mcpOp {
+	if fileDropzoneTools[tool.Slug] || len(tool.Ops) == 0 {
+		return nil
+	}
+	ops := make([]mcpOp, 0, len(tool.Ops))
+	for _, op := range tool.Ops {
+		ops = append(ops, mcpOp{
+			Name:        op.Name,
+			Title:       op.Title,
+			Description: op.Description,
+			InputSchema: json.RawMessage(op.InputSchema),
+			ReadOnly:    op.ReadOnly,
+		})
+	}
+	return ops
+}
+
 // toolPage wraps a tool's own page in the frame every tool shares.
 func (gen *generator) toolPage(i int, tool registry.Tool) page {
-	assets := pageAssets{Module: gen.scripts[tool.Slug], Data: gen.data[tool.Slug], Tool: tool.Slug}
+	assets := pageAssets{
+		Module: gen.scripts[tool.Slug],
+		Data:   gen.data[tool.Slug],
+		Tool:   tool.Slug,
+		MCP:    webMCPOps(tool),
+	}
 	if len(tool.Modules) > 0 {
 		assets.Worker = gen.shared.worker
 		assets.WASM = map[string]wasmAsset{}

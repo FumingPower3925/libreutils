@@ -433,3 +433,10 @@ export function init(lu) {
   $('#wc-copy').addEventListener('click', (event) => lu.copyText(summary(stats), event.currentTarget));
   render();
 }
+
+export const mcp = {
+  analyze: ({ text = '', ignore_common = true, top_limit = 10 } = {}) => {
+    const stats = analyze(String(text));
+    return { stats, summary: summary(stats), keywords: topWords(String(text), Boolean(ignore_common), Number(top_limit) || 10) };
+  },
+};

@@ -712,3 +712,24 @@ export function init(lu) {
     }
   });
 }
+
+export const mcp = {
+  optimize: (args = {}) => {
+    if (typeof args.svg !== 'string' || !args.svg.trim()) throw new Error('svg is required');
+    const opts = defaultOptions();
+    if (args.remove_xml_decl !== undefined) opts.removeXMLDecl = Boolean(args.remove_xml_decl);
+    if (args.remove_comments !== undefined) opts.removeComments = Boolean(args.remove_comments);
+    if (args.remove_metadata !== undefined) opts.removeMetadata = Boolean(args.remove_metadata);
+    if (args.remove_empty_containers !== undefined) opts.removeEmptyContainers = Boolean(args.remove_empty_containers);
+    if (args.collapse_whitespace !== undefined) opts.collapseWhitespace = Boolean(args.collapse_whitespace);
+    if (args.remove_dimensions !== undefined) opts.removeDimensions = Boolean(args.remove_dimensions);
+    if (args.precision !== undefined) opts.precision = Number(args.precision);
+    if (args.recolor_map) opts.recolorMap = args.recolor_map;
+    if (args.use_current_color !== undefined) opts.useCurrentColor = Boolean(args.use_current_color);
+    return optimizeSVG(args.svg, opts);
+  },
+  extract_colors: ({ svg } = {}) => {
+    if (typeof svg !== 'string' || !svg.trim()) throw new Error('svg is required');
+    return { colors: extractColors(svg) };
+  },
+};

@@ -738,3 +738,26 @@ export function init(lu) {
     };
   }));
 }
+
+export const mcp = {
+  encrypt: async ({ text, password = '', iterations = ITERATIONS } = {}) => {
+    if (typeof text !== 'string') throw new Error('text is required in browser mode');
+    if (!password) throw new Error('password is required');
+    const env = await encryptWithWebCrypto(new TextEncoder().encode(text), password, Number(iterations) || ITERATIONS);
+    return { format: 'base64', ciphertext: toBase64(env), bytes: env.length };
+  },
+  decrypt: async ({ text, password = '' } = {}) => {
+    if (typeof text !== 'string' || !text.trim()) throw new Error('text is required in browser mode');
+    if (!password) throw new Error('password is required');
+    const bytes = fromBase64(text.trim());
+    const plain = await decryptWithWebCrypto(bytes, password);
+    return { plaintext: new TextDecoder().decode(plain), bytes: plain.length };
+  },
+  inspect: ({ text = '' } = {}) => {
+    if (!text.trim()) throw new Error('text is required');
+    const bytes = fromBase64(text.trim());
+    if (isEnvelope(bytes)) return { format: 'LUE1', bytes: bytes.length };
+    if (isEnvelopeV2(bytes)) return { format: 'LUE2', bytes: bytes.length };
+    throw new Error('unrecognized encrypted envelope');
+  },
+};

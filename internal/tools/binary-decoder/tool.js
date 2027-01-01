@@ -1021,3 +1021,25 @@ export function init(lu) {
   updateProto();
   updateMsgPack();
 }
+
+export const mcp = {
+  decode_protobuf: ({ input_hex = '', input_base64 = '', field_map = '' } = {}) => {
+    let bytes;
+    if (input_hex) bytes = decodeInputBytes(input_hex, 'hex');
+    else if (input_base64) bytes = decodeInputBytes(input_base64, 'base64');
+    else throw new Error('provide input_hex or input_base64');
+    const fm = field_map ? parseFieldMap(field_map) : {};
+    return decodeProtobuf(bytes, fm);
+  },
+  decode_msgpack: ({ input_hex = '', input_base64 = '' } = {}) => {
+    let bytes;
+    if (input_hex) bytes = decodeInputBytes(input_hex, 'hex');
+    else if (input_base64) bytes = decodeInputBytes(input_base64, 'base64');
+    else throw new Error('provide input_hex or input_base64');
+    return decodeMsgPack(bytes);
+  },
+  encode_msgpack: ({ json_text } = {}) => {
+    if (typeof json_text !== 'string' || !json_text.trim()) throw new Error('json_text is required');
+    return encodeJSONToMsgPack(json_text);
+  },
+};

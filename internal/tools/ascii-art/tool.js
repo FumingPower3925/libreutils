@@ -689,3 +689,16 @@ export function init(lu) {
   updateBanner();
   updateBoxTree();
 }
+
+export const mcp = {
+  banner: ({ text, font = '', comment = '' } = {}) => {
+    if (typeof text !== 'string' || !text.trim()) throw new Error('text is required');
+    return renderBanner(text, { font, comment });
+  },
+  box: ({ text = '', style = '', padding = 0, v_padding = 0, align = '', title = '' } = {}) =>
+    renderBox(String(text), { style, padding: Number(padding) || 0, vPadding: Number(v_padding) || 0, align, title }),
+  tree: ({ text, style = '' } = {}) => {
+    if (typeof text !== 'string' || !text.trim()) throw new Error('text is required');
+    return renderTree(text, { style });
+  },
+};

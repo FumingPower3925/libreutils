@@ -541,3 +541,17 @@ export function init(lu) {
 
   update();
 }
+
+export const mcp = {
+  transform: ({
+    text = '', split_delimiter = '', trim = 'none', remove_blank = false,
+    filter_mode = 'none', filter_pattern = '', filter_regex = false, filter_ignore_case = false,
+    sort = 'none', dedup = 'none', ignore_case = false, prefix = '', suffix = '',
+    number_mode = 'none', number_start = 1, join_lines = false, join_delimiter = '',
+  } = {}) => transform(String(text), {
+    splitDelimiter: split_delimiter, trim, removeBlank: Boolean(remove_blank),
+    filterMode: filter_mode, filterPattern: filter_pattern, filterRegex: Boolean(filter_regex), filterIgnoreCase: Boolean(filter_ignore_case),
+    sort, dedup, ignoreCase: Boolean(ignore_case), prefix, suffix,
+    numberMode: number_mode, numberStart: Number(number_start) || 1, joinLines: Boolean(join_lines), joinDelimiter: join_delimiter,
+  }),
+};

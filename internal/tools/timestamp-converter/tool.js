@@ -812,3 +812,35 @@ export function init(lu) {
   setInterval(tick, TICK_MS);
   useNow.click();
 }
+
+export const mcp = {
+  convert: ({ input, unit = 'auto', zone = 'UTC', zones = [] } = {}) => {
+    if (typeof input !== 'string' || !input.trim()) throw new Error('input is required');
+    const refZone = zone ? makeZone(zone) : UTC;
+    const parsed = parse(input, { unit: unit || 'auto', zone: refZone });
+    const nowMs = Date.now();
+    const now = { sec: Math.floor(nowMs / 1000), nsec: (nowMs % 1000) * 1e6 };
+    const out = {
+      description: describe(parsed.instant, refZone, now),
+      epoch_s: formatEpoch(parsed.instant, 's'),
+      epoch_ms: formatEpoch(parsed.instant, 'ms'),
+      relative: relative(parsed.instant, now),
+      parsed,
+    };
+    if (Array.isArray(zones) && zones.length) out.zones = zones.map((z) => row(parsed.instant, makeZone(z), refZone));
+    return out;
+  },
+  now: ({ zone = 'UTC', zones = [] } = {}) => {
+    const refZone = zone ? makeZone(zone) : UTC;
+    const nowMs = Date.now();
+    const at = { sec: Math.floor(nowMs / 1000), nsec: (nowMs % 1000) * 1e6 };
+    const out = {
+      description: describe(at, refZone, at),
+      epoch_s: formatEpoch(at, 's'),
+      epoch_ms: formatEpoch(at, 'ms'),
+      relative: relative(at, at),
+    };
+    if (Array.isArray(zones) && zones.length) out.zones = zones.map((z) => row(at, makeZone(z), refZone));
+    return out;
+  },
+};

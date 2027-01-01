@@ -319,3 +319,24 @@ export function init(lu) {
 
   render();
 }
+
+export const mcp = {
+  parse: ({ mode, path = 'file', recursive = false } = {}) => {
+    if (typeof mode !== 'string' || !mode.trim()) throw new Error('mode is required');
+    const trimmed = mode.trim();
+    let num;
+    let kind = '-';
+    try {
+      num = parseOctal(trimmed);
+    } catch {
+      const parsed = parseSymbolic(trimmed);
+      num = parsed.mode;
+      if (parsed.type) kind = parsed.type;
+    }
+    return {
+      octal: octal(num), octal4: octal4(num), symbolic: symbolic(num, kind),
+      clauses: symbolicClauses(num), umask: umask(num), specials: specials(num),
+      description: describe(num), commands: commands(num, path || 'file', Boolean(recursive)), warnings: warnings(num),
+    };
+  },
+};

@@ -2537,3 +2537,16 @@ export function init(lu) {
 
   update();
 }
+
+export const mcp = {
+  convert: ({ text, from = 'auto', to, pretty = true } = {}) => {
+    if (typeof text !== 'string' || !text.trim()) throw new Error('text is required');
+    if (typeof to !== 'string' || !to.trim()) throw new Error('to is required');
+    const res = convert(text, from || 'auto', to, { pretty: Boolean(pretty) });
+    return { from: res.from, to, output: res.output };
+  },
+  detect: ({ text } = {}) => {
+    if (typeof text !== 'string' || !text.trim()) throw new Error('text is required');
+    return { format: detect(text) };
+  },
+};

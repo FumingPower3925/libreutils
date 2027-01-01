@@ -1056,3 +1056,11 @@ export function init(lu) {
 
   render(true);
 }
+
+export const mcp = {
+  compare: ({ original = '', modified = '', ignore_whitespace = false, ignore_case = false, context_lines = DEFAULT_CONTEXT_LINES } = {}) =>
+    compare(original, modified, { ignoreWhitespace: Boolean(ignore_whitespace), ignoreCase: Boolean(ignore_case), contextLines: context_lines }),
+  unified_patch: ({ original = '', modified = '', old_name = 'a/original', new_name = 'b/modified', ignore_whitespace = false, ignore_case = false, context_lines = DEFAULT_CONTEXT_LINES } = {}) => ({
+    patch: formatUnifiedPatch(original, modified, old_name, new_name, { ignoreWhitespace: Boolean(ignore_whitespace), ignoreCase: Boolean(ignore_case), contextLines: context_lines }),
+  }),
+};

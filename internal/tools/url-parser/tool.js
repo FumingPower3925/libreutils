@@ -926,3 +926,23 @@ export function init(lu) {
   readBar();
   codec();
 }
+
+export const mcp = {
+  parse: ({ url } = {}) => {
+    if (typeof url !== 'string' || !url.trim()) throw new Error('url is required');
+    const u = parse(url);
+    return { url: u, normalized: toString(u), origin: origin(u), path_segments: pathSegments(u), warnings: warnings(u) };
+  },
+  build_query: ({ params = [], plus_for_space = false, reencode = false, sort = false } = {}) => {
+    const list = sort ? sortParams(params) : params;
+    return { query: buildQuery(list, { plusForSpace: Boolean(plus_for_space), reencode: Boolean(reencode) }), params_json: paramsJSON(list) };
+  },
+  encode_decode: ({ action, text = '' } = {}) => {
+    if (action === 'encode_uri') return { output: encodeURL(text) };
+    if (action === 'encode_component') return { output: encodeComponent(text) };
+    if (action === 'encode_form') return { output: encodeForm(text) };
+    if (action === 'decode') { const r = decode(text); return { output: r.value, clean: r.clean }; }
+    if (action === 'decode_form') { const r = decodeForm(text); return { output: r.value, clean: r.clean }; }
+    throw new Error(`unknown action "${action}"`);
+  },
+};

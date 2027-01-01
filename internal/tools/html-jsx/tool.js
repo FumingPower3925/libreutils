@@ -941,3 +941,10 @@ export function init(lu) {
 
   update();
 }
+
+export const mcp = {
+  convert: ({ text, direction = DIR_HTML_TO_JSX, wrap_component = false, component_name = '' } = {}) => {
+    if (typeof text !== 'string' || !text.trim()) throw new Error('text is required');
+    return convertMarkup(text, { direction, wrapComponent: Boolean(wrap_component), componentName: component_name });
+  },
+};

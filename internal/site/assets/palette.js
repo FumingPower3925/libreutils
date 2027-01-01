@@ -166,3 +166,167 @@ export function createPalette(lu, indexUrl) {
     }
   };
 }
+
+// --- Browser WebMCP (dual-spec progressive enhancement) -----------------------
+
+function detectWebMCPHost() {
+  if (typeof document.modelContext?.registerTool === 'function') return { kind: 'modelContext', host: document.modelContext };
+  if (typeof window.toolManager?.registerTool === 'function') return { kind: 'toolManager', host: window.toolManager };
+  if (typeof navigator.modelContext?.registerTool === 'function') return { kind: 'modelContext', host: navigator.modelContext };
+  return null;
+}
+
+const mcpText = (value, isError = false) => ({
+  content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }],
+  ...(isError ? { isError: true } : {}),
+});
+
+const mcpError = (code, message, path) => mcpText({ error: { code, message, ...(path ? { path } : {}) } }, true);
+
+function validateMCPInput(schema, rawArgs) {
+  const args = rawArgs == null ? {} : rawArgs;
+  if (typeof args !== 'object' || Array.isArray(args)) {
+    return { error: mcpError('invalid_input', 'arguments must be a JSON object') };
+  }
+  const required = Array.isArray(schema?.required) ? schema.required : [];
+  for (const key of required) {
+    if (!(key in args) || args[key] === undefined || args[key] === null) {
+      return { error: mcpError('invalid_input', `${key} is required`, key) };
+    }
+  }
+  return { args };
+}
+
+function registerOneTool(target, def, handler, signal) {
+  const execute = async (rawArgs) => {
+    const checked = validateMCPInput(def.inputSchema, rawArgs);
+    if (checked.error) return checked.error;
+    try {
+      const result = await handler(checked.args);
+      if (result && Array.isArray(result.content)) return result;
+      return mcpText(result);
+    } catch (err) {
+      return mcpError(err?.code || 'invalid_input', String(err?.message ?? err ?? 'operation failed'), err?.path);
+    }
+  };
+  const payload = target.kind === 'toolManager'
+    ? {
+      name: def.name,
+      naturalLanguageProperties: { title: def.title || def.name, description: def.description },
+      inputSchema: def.inputSchema,
+      effectHint: def.readOnly ? 'read-only' : 'mutating',
+      annotations: { readOnlyHint: Boolean(def.readOnly) },
+      execute,
+    }
+    : {
+      name: def.name,
+      title: def.title || def.name,
+      description: def.description,
+      inputSchema: def.inputSchema,
+      annotations: { readOnlyHint: Boolean(def.readOnly) },
+      execute,
+    };
+  try {
+    Promise.resolve(target.host.registerTool(payload, { signal })).catch(() => {});
+  } catch {
+    // Ignore host rejections so unsupported browsers never log unhandled errors.
+  }
+}
+
+let indexCache;
+function loadIndex(indexUrl) {
+  return (indexCache ??= fetch(indexUrl).then((response) => {
+    if (!response.ok) throw new Error('Could not load tools index.');
+    return response.json();
+  }).catch((err) => {
+    indexCache = undefined;
+    throw err;
+  }));
+}
+
+let mcpAC = null;
+let mcpState = null;
+let mcpLifecycleBound = false;
+
+function bindMCPLifecycle() {
+  if (mcpLifecycleBound) return;
+  mcpLifecycleBound = true;
+  addEventListener('pagehide', () => {
+    mcpAC?.abort();
+    mcpAC = null;
+  });
+  addEventListener('pageshow', (event) => {
+    if (event.persisted && mcpState) {
+      registerWebMCP(mcpState.assets, mcpState.mod, mcpState.lu);
+    }
+  });
+}
+
+// registerWebMCP registers catalog discovery tools (search_tools, open_tool) on
+// every page, plus any pure text/data operations exposed by the current tool.
+export function registerWebMCP(assets, mod, lu) {
+  const target = detectWebMCPHost();
+  if (!target) return;
+  bindMCPLifecycle();
+  mcpState = { assets, mod, lu };
+  mcpAC?.abort();
+  mcpAC = new AbortController();
+  const { signal } = mcpAC;
+
+  const catalogTools = [
+    {
+      name: 'search_tools',
+      title: 'Search LibreUtils Tools',
+      description: 'Search the LibreUtils offline tool catalog by keyword or category.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: 'Search query string.' },
+          category: { type: 'string', enum: ['text', 'encryption', 'file', 'privacy', 'image', 'compression'] },
+          limit: { type: 'integer', description: 'Maximum results to return (default 20).' },
+        },
+      },
+      readOnly: true,
+      handler: async ({ query = '', category = '', limit = 20 }) => {
+        const list = await loadIndex(assets.index);
+        let filtered = category ? list.filter((t) => t.category === category) : list;
+        const q = String(query || '').trim();
+        if (q) filtered = search(filtered, q);
+        const cap = Number.isInteger(limit) && limit > 0 ? Math.min(limit, list.length) : 20;
+        const items = filtered.slice(0, cap).map(({ slug, name, category: cat, description, path }) => ({ slug, name, category: cat, description, path }));
+        return { count: items.length, tools: items };
+      },
+    },
+    {
+      name: 'open_tool',
+      title: 'Open LibreUtils Tool',
+      description: 'Navigate to a LibreUtils tool page by its exact catalog slug.',
+      inputSchema: {
+        type: 'object',
+        properties: { slug: { type: 'string', description: 'Catalog tool slug (e.g. json-formatter).' } },
+        required: ['slug'],
+      },
+      readOnly: false,
+      handler: async ({ slug }) => {
+        const needle = String(slug || '').trim().toLowerCase();
+        const list = await loadIndex(assets.index);
+        const match = list.find((t) => t.slug === needle || t.slug === needle.replaceAll('_', '-'));
+        if (!match || typeof match.path !== 'string' || !match.path.startsWith('/tools/')) {
+          return mcpError('invalid_input', `unknown tool slug "${slug}"`, 'slug');
+        }
+        location.href = match.path;
+        return { opened: match.slug, path: match.path };
+      },
+    },
+  ];
+
+  for (const tool of catalogTools) registerOneTool(target, tool, tool.handler, signal);
+
+  if (Array.isArray(assets.mcp) && mod?.mcp) {
+    for (const op of assets.mcp) {
+      if (typeof mod.mcp[op.name] === 'function') {
+        registerOneTool(target, op, (args) => mod.mcp[op.name](args, lu), signal);
+      }
+    }
+  }
+}

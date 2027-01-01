@@ -549,3 +549,20 @@ export function init(lu) {
   writeForm(SAMPLE_META);
   render();
 }
+
+export const mcp = {
+  parse: ({ html } = {}) => {
+    if (typeof html !== 'string' || !html.trim()) throw new Error('html is required');
+    const meta = parseHTML(html);
+    return { meta, analysis: analyze(meta) };
+  },
+  generate: (args = {}) => {
+    const meta = {
+      title: args.title || '', description: args.description || '', url: args.url || '',
+      image: args.image || '', imageAlt: args.image_alt || '', type: args.type || '', siteName: args.site_name || '',
+      twitterCard: args.twitter_card || '', twitterSite: args.twitter_site || '',
+      twitterTitle: args.twitter_title || '', twitterDescription: args.twitter_description || '', twitterImage: args.twitter_image || '',
+    };
+    return { html: generateHTML(meta), analysis: analyze(meta) };
+  },
+};

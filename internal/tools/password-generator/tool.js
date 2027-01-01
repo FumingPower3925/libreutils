@@ -211,3 +211,27 @@ export function init(lu) {
   $('#pw-regenerate').addEventListener('click', generate);
   generate();
 }
+
+let mcpWordlist = null;
+
+export const mcp = {
+  password: ({ length = 20, uppercase = true, lowercase = true, digits = true, symbols = true, exclude_ambiguous = false } = {}) => {
+    const opts = { length: Number(length) || 20, upper: Boolean(uppercase), lower: Boolean(lowercase), digits: Boolean(digits), symbols: Boolean(symbols), excludeAmbiguous: Boolean(exclude_ambiguous) };
+    const value = generatePassword(opts);
+    const bits = passwordEntropy(opts);
+    return { password: value, entropy: { bits, strength: strength(bits) } };
+  },
+  passphrase: async ({ words = 6, separator = DEFAULT_SEPARATOR, capitalize = false, include_number = false, wordlist = null } = {}, lu) => {
+    let list = Array.isArray(wordlist) && wordlist.length ? wordlist : mcpWordlist;
+    if (!list) {
+      if (!lu?.data) throw new Error('wordlist is required outside the browser page');
+      const response = await fetch(lu.data('wordlist.txt'));
+      if (!response.ok) throw new Error(`Could not load wordlist (HTTP ${response.status}).`);
+      list = (mcpWordlist = parseWordlist(await response.text()));
+    }
+    const opts = { words: Number(words) || 6, separator: separator ?? DEFAULT_SEPARATOR, capitalize: Boolean(capitalize), includeNumber: Boolean(include_number) };
+    const value = generatePassphrase(opts, list);
+    const bits = passphraseEntropy(opts, list.length);
+    return { passphrase: value, entropy: { bits, strength: strength(bits) } };
+  },
+};

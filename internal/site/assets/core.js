@@ -418,11 +418,15 @@ document.addEventListener('click', (event) => {
   if (target) copyText('value' in target ? target.value : target.textContent, button);
 });
 
+const syncMCP = (m) => ((document.modelContext?.registerTool || window.toolManager?.registerTool || navigator.modelContext?.registerTool)
+  ? import(assets.palette).then((p) => p.registerWebMCP(assets, m, lu)).catch(() => {})
+  : undefined);
+
 // Load the script of this page, if it has one. `ready` lets tests wait for it.
 export const ready = assets.module
-  ? import(assets.module).then((module) => module.init(lu)).catch((err) => {
+  ? import(assets.module).then((m) => Promise.resolve(m.init(lu)).then(() => syncMCP(m))).catch((err) => {
     console.error(err);
     setStatus($('.status-area'), `This tool could not start. ${errorText(err)}`, 'error');
   })
-  : Promise.resolve();
+  : Promise.resolve(syncMCP(null));
 window.libreutils = { lu, ready };

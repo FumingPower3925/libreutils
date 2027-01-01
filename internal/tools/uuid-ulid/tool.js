@@ -1036,3 +1036,40 @@ export function init(lu) {
 
   generate();
 }
+
+export const mcp = {
+  generate: ({ kind = 'uuidv4', count = 1, namespace = '', name = '', style = 'plain', uppercase = false, export_format = '' } = {}) => {
+    const n = Number(count) || 1;
+    if (n < 1 || n > 1000) throw new Error('count must be between 1 and 1000');
+    const gen = createGenerator();
+    const k = String(kind || 'uuidv4').toLowerCase();
+    const items = [];
+    for (let i = 0; i < n; i++) {
+      let bytes;
+      if (k === 'uuidv4') bytes = gen.v4();
+      else if (k === 'uuidv7') bytes = gen.v7();
+      else if (k === 'ulid') bytes = gen.ulid();
+      else if (k === 'uuidv5') {
+        const ns = NAMESPACES[String(namespace).toLowerCase()] || namespace;
+        if (!ns) throw new Error('namespace is required for uuidv5');
+        bytes = generateV5(ns, String(name ?? ''));
+      } else {
+        throw new Error(`unsupported kind "${kind}"`);
+      }
+      items.push(k === 'ulid' ? formatULID(bytes) : formatUUID(bytes, { style, uppercase: Boolean(uppercase) }));
+    }
+    const res = { kind: k, items };
+    if (export_format) res.formatted = formatBatch(items, export_format);
+    return res;
+  },
+  inspect: ({ input } = {}) => {
+    if (typeof input !== 'string' || !input.trim()) throw new Error('input is required');
+    return inspect(input);
+  },
+  convert: ({ input, to } = {}) => {
+    const target = String(to || '').toLowerCase();
+    if (target === 'ulid') return { output: uuidToULID(input), format: 'ulid' };
+    if (target === 'uuid') return { output: ulidToUUID(input), format: 'uuid' };
+    throw new Error('to must be "uuid" or "ulid"');
+  },
+};

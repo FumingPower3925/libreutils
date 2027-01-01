@@ -715,3 +715,16 @@ export function init(lu) {
   renderGrid();
   renderOutput();
 }
+
+export const mcp = {
+  convert: ({ text, from = 'csv', to = 'markdown-pretty', alignments = [] } = {}) => {
+    if (typeof text !== 'string' || !text.trim()) throw new Error('text is required');
+    const imp = importTable(text, from || 'csv');
+    const tbl = { ...imp.table };
+    if (Array.isArray(alignments) && alignments.length) tbl.alignments = alignments;
+    let target = String(to || 'markdown-pretty').toLowerCase();
+    if (target === 'markdown') target = 'markdown-pretty';
+    else if (target === 'compact') target = 'markdown-compact';
+    return { detected: imp.detected, rows: imp.rows, cols: imp.cols, output: exportTable(tbl, target) };
+  },
+};

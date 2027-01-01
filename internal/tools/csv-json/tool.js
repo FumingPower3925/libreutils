@@ -940,3 +940,17 @@ export function init(lu) {
   syncControls();
   update();
 }
+
+export const mcp = {
+  to_json: ({ text, delimiter = '', header = true, infer = false, pretty = true } = {}) => {
+    if (typeof text !== 'string' || !text.trim()) throw new Error('text is required');
+    const delim = delimiter === '\\t' ? '\t' : delimiter;
+    const res = csvToJSON(text, { delimiter: delim, header: Boolean(header), infer: Boolean(infer), pretty: Boolean(pretty) });
+    return { json: res.output, delimiter: detectDelimiter(text), columns: res.table.headers.length };
+  },
+  from_json: ({ text, delimiter = '', header = true } = {}) => {
+    if (typeof text !== 'string' || !text.trim()) throw new Error('text is required');
+    const delim = delimiter === '\\t' ? '\t' : delimiter;
+    return { csv: jsonToCSV(text, { delimiter: delim, header: Boolean(header) }) };
+  },
+};

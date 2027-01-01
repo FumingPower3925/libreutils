@@ -1234,3 +1234,11 @@ export function init(lu) {
   });
   render();
 }
+
+export const mcp = {
+  inspect: ({ raw } = {}) => {
+    if (typeof raw !== 'string' || !raw.trim()) throw new Error(ERR_EMPTY);
+    const message = parse(raw);
+    return { message, explained: explainAll(message), audit: runAudit(message) };
+  },
+};

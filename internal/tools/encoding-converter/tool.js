@@ -967,3 +967,26 @@ export function init(lu) {
     }
   });
 }
+
+export const mcp = {
+  inspect: ({ text = '', input_hex = '', input_base64 = '', source_encoding = '' } = {}) => {
+    let bytes;
+    if (text) bytes = new TextEncoder().encode(text);
+    else if (input_hex) bytes = parseHex(input_hex);
+    else if (input_base64) bytes = parseBase64(input_base64);
+    else throw new Error('provide one of text, input_hex, or input_base64');
+    return inspect(bytes, source_encoding || '');
+  },
+  convert: ({ text = '', input_hex = '', input_base64 = '', source_encoding = '', target_encoding, line_ending = 'preserve' } = {}) => {
+    if (!target_encoding) throw new Error('target_encoding is required');
+    let bytes;
+    if (text) bytes = new TextEncoder().encode(text);
+    else if (input_hex) bytes = parseHex(input_hex);
+    else if (input_base64) bytes = parseBase64(input_base64);
+    else throw new Error('provide one of text, input_hex, or input_base64');
+    const res = convert(bytes, source_encoding || '', target_encoding, line_ending || 'preserve');
+    let bin = '';
+    for (let i = 0; i < res.bytes.length; i++) bin += String.fromCharCode(res.bytes[i]);
+    return { source_encoding: res.sourceEncoding, target_encoding: res.targetEncoding, line_ending: res.lineEnding, lossy_count: res.lossyCount, base64: btoa(bin), bytes: res.bytes.length };
+  },
+};

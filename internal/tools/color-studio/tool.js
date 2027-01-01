@@ -1000,3 +1000,20 @@ export function init(lu) {
   applyColor(parseColor('#c84326'));
   updateContrast();
 }
+
+export const mcp = {
+  convert: ({ color } = {}) => {
+    const c = parseColor(color);
+    return {
+      hex: toHex(c), hex8: toHex8(c), formats: formatAll(c),
+      hsl: toHSL(c), hsv: toHSV(c), cmyk: toCMYK(c), oklch: toOKLCH(c),
+      luminance: relativeLuminance(c), ramp: tintShadeRamp(c), harmonies: harmonies(c),
+    };
+  },
+  contrast: ({ foreground, background, target_ratio = 4.5 } = {}) => {
+    const fg = parseColor(foreground);
+    const bg = parseColor(background);
+    const suggested = suggestAccessible(fg, bg, Number(target_ratio) || 4.5);
+    return { contrast: contrast(fg, bg), suggested_foreground: toHex(suggested), suggested_ratio: contrastRatio(suggested, bg) };
+  },
+};

@@ -250,3 +250,26 @@ export function init(lu) {
   });
   renderAll();
 }
+
+export const mcp = {
+  convert: ({ value, from, root_font, parent_font, viewport_w, viewport_h, dpi } = {}) => {
+    if (typeof value !== 'number') throw new Error('value is required');
+    const ctx = {
+      rootFont: root_font || DEFAULT_CONTEXT.rootFont,
+      parentFont: parent_font || DEFAULT_CONTEXT.parentFont,
+      viewportW: viewport_w || DEFAULT_CONTEXT.viewportW,
+      viewportH: viewport_h || DEFAULT_CONTEXT.viewportH,
+      dpi: dpi || DEFAULT_CONTEXT.dpi,
+    };
+    return convert(value, from, ctx);
+  },
+  clamp: ({ min_size, max_size, min_viewport, max_viewport, root_font, sample_viewport } = {}) => {
+    const fluid = { minSize: min_size, maxSize: max_size, minViewport: min_viewport, maxViewport: max_viewport, rootFont: root_font || DEFAULT_CONTEXT.rootFont };
+    const out = { clamp: clampRule(fluid) };
+    if (sample_viewport !== undefined) {
+      out.sample_viewport_px = sample_viewport;
+      out.computed_px = clampAt(fluid, sample_viewport);
+    }
+    return out;
+  },
+};

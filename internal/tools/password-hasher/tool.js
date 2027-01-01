@@ -383,3 +383,19 @@ export function init(lu) {
 
   syncAlgorithmUI();
 }
+
+export const mcp = {
+  hash: async ({ password = '', algorithm = 'argon2id', memory_kib = 65536, time = 3, threads = 1, key_len = 32, bcrypt_cost = 10 } = {}, lu) => {
+    if (!password) throw new Error('password is required');
+    if (!lu?.callWasm) throw new Error('WebAssembly runtime is required for password hashing');
+    const res = await lu.callWasm('crypto-hash', 'hashPassword', [password, algorithm, memory_kib, time, threads, key_len, bcrypt_cost]);
+    return { hash: res.hash, parsed: parseHash(res.hash) };
+  },
+  verify: async ({ password = '', hash = '' } = {}, lu) => {
+    if (!password || !hash) throw new Error('password and hash are required');
+    if (!lu?.callWasm) throw new Error('WebAssembly runtime is required for password verification');
+    const res = await lu.callWasm('crypto-hash', 'verifyPassword', [password, hash]);
+    return { matched: Boolean(res.match), parsed: parseHash(hash) };
+  },
+  parse: ({ hash = '' } = {}) => parseHash(hash),
+};

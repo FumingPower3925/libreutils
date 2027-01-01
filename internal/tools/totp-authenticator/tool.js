@@ -702,3 +702,21 @@ export function init(lu) {
     if (parsedInspector && parsedInspector.type === 'totp') refreshInspectorCode();
   }, 1000);
 }
+
+export const mcp = {
+  totp: async ({ secret, unix_sec, period = 30, digits = 6, algorithm = 'SHA1' } = {}) => {
+    const { bytes } = decodeSecret(secret);
+    const sec = unix_sec !== undefined ? Number(unix_sec) : Math.floor(Date.now() / 1000);
+    return totpWindow(bytes, sec, Number(period) || 30, Number(digits) || 6, algorithm || 'SHA1');
+  },
+  hotp: async ({ secret, counter, digits = 6, algorithm = 'SHA1' } = {}) => {
+    if (counter === undefined || counter === null) throw new Error('counter is required');
+    const { bytes } = decodeSecret(secret);
+    const code = await hotp(bytes, Number(counter), Number(digits) || 6, algorithm || 'SHA1');
+    return { code, formatted: formatCode(code), counter: Number(counter) };
+  },
+  parse_uri: ({ uri } = {}) => parseURI(uri),
+  build_uri: ({ type = 'totp', issuer = '', account = '', secret = '', algorithm = 'SHA1', digits = 6, period = 30, counter = 0 } = {}) => ({
+    uri: buildURI({ type, issuer, account, secret, algorithm, digits, period, counter }),
+  }),
+};

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math/big"
 	"strings"
 
 	"github.com/FumingPower3925/libreutils/internal/mcp"
@@ -493,12 +492,9 @@ func handleByteConvert(_ context.Context, _ *mcp.Sandbox, raw json.RawMessage) (
 		if err != nil {
 			return mcp.CallResult{}, mcp.ErrInvalidInput(err.Error()).WithPath("rate")
 		}
-		eff := big.NewRat(1, 1)
-		if strings.TrimSpace(in.Efficiency) != "" {
-			eff, err = datasize.ParseEfficiency(in.Efficiency)
-			if err != nil {
-				return mcp.CallResult{}, mcp.ErrInvalidInput(err.Error()).WithPath("efficiency")
-			}
+		eff, err := datasize.ParseEfficiency(in.Efficiency)
+		if err != nil {
+			return mcp.CallResult{}, mcp.ErrInvalidInput(err.Error()).WithPath("efficiency")
 		}
 		secs := datasize.TransferSeconds(sz, bps, eff)
 		out["transfer_seconds"] = datasize.FormatRat(secs)
