@@ -106,6 +106,32 @@ func lineColAt(s string, offset int) (int, int) {
 	return line, col
 }
 
+// lineTracker answers lineColAt for offsets that mostly grow, by continuing
+// from the last answer instead of counting from the start each time. Converting
+// a document with many tags therefore costs O(length), not O(length * tags).
+type lineTracker struct {
+	s         string
+	off       int
+	line, col int
+}
+
+func newLineTracker(s string) *lineTracker { return &lineTracker{s: s, line: 1, col: 1} }
+
+func (t *lineTracker) at(offset int) (int, int) {
+	if offset < t.off {
+		t.off, t.line, t.col = 0, 1, 1
+	}
+	for ; t.off < offset && t.off < len(t.s); t.off++ {
+		if t.s[t.off] == '\n' {
+			t.line++
+			t.col = 1
+		} else {
+			t.col++
+		}
+	}
+	return t.line, t.col
+}
+
 func isSpace(b byte) bool {
 	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f'
 }
@@ -704,6 +730,7 @@ func convertHTMLToJSX(input string, wrap bool, componentName string) (Result, er
 
 	n := len(input)
 	i := 0
+	tracker := newLineTracker(input)
 	for i < n {
 		if input[i] != '<' {
 			start := i
@@ -715,7 +742,7 @@ func convertHTMLToJSX(input string, wrap bool, componentName string) (Result, er
 		}
 
 		start := i
-		startLine, startCol := lineColAt(input, start)
+		startLine, startCol := tracker.at(start)
 
 		// HTML comment <!-- ... -->
 		if strings.HasPrefix(input[i:], "<!--") {
@@ -908,6 +935,7 @@ func convertJSXToHTML(input string) (Result, error) {
 
 	n := len(input)
 	i := 0
+	tracker := newLineTracker(input)
 	for i < n {
 		// JSX comment {/* ... */}
 		if input[i] == '{' {
@@ -945,7 +973,7 @@ func convertJSXToHTML(input string) (Result, error) {
 		}
 
 		start := i
-		startLine, startCol := lineColAt(input, start)
+		startLine, startCol := tracker.at(start)
 
 		// JSX Fragment <> or </>
 		if i+1 < n && input[i+1] == '>' {

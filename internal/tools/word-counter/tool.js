@@ -36,7 +36,15 @@ const STOP_WORDS = new Set([
 // --- Characters ---------------------------------------------------------------------------------------
 
 const toCodePoints = (text) => Array.from(text, (ch) => ch.codePointAt(0));
-const fromCodePoints = (cps) => String.fromCodePoint(...cps);
+// String.fromCodePoint(...cps) passes every code point as an argument, which
+// throws a RangeError for a long token, so the string is built in chunks.
+const CODE_POINT_CHUNK = 8192;
+const fromCodePoints = (cps) => {
+  if (cps.length <= CODE_POINT_CHUNK) return String.fromCodePoint(...cps);
+  let out = '';
+  for (let i = 0; i < cps.length; i += CODE_POINT_CHUNK) out += String.fromCodePoint(...cps.slice(i, i + CODE_POINT_CHUNK));
+  return out;
+};
 const sliceString = (cps, from, to) => cps.slice(from, to).map((cp) => String.fromCodePoint(cp)).join('');
 
 const LETTER = /\p{L}/u;
@@ -373,7 +381,17 @@ export function init(lu) {
 
   let stats = analyze('');
 
+  const status = $('#wc-status');
   const render = () => {
+    try {
+      draw();
+      lu.setStatus(status);
+    } catch (err) {
+      // Never leave the tiles half drawn without a word about it.
+      lu.setStatus(status, `The text could not be counted: ${lu.errorText(err)}`, 'error');
+    }
+  };
+  const draw = () => {
     const text = input.value;
     stats = analyze(text);
     empty.hidden = text !== '';

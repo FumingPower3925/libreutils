@@ -211,3 +211,52 @@ func FuzzParse(f *testing.F) {
 		_, _ = Parse(data)
 	})
 }
+
+func TestUndoPNGPredictorRejectsHostileParameters(t *testing.T) {
+	// No data means no rows, whatever the parameters ask for.
+	if out, err := undoPNGPredictor(nil, 2_000_000_000, 1, 8); err != nil || len(out) != 0 {
+		t.Errorf("empty data = (%d bytes, %v), want no bytes and no error", len(out), err)
+	}
+	data := []byte{0, 1, 2, 3, 4}
+	for _, c := range []struct{ cols, colors, bpc int }{
+		{2_000_000_000, 1, 8}, // row wider than any stream may be
+		{4, 0, 8},             // no colors
+		{4, 17, 8},            // too many colors
+		{4, 1, 3},             // not a PNG bit depth
+		{4, 1, 32},            // too deep
+		{0, 1, 8},             // no columns
+		{1 << 40, 16, 16},     // row width that would overflow
+		{100, 1, 8},           // row longer than the data
+	} {
+		if _, err := undoPNGPredictor(data, c.cols, c.colors, c.bpc); err == nil {
+			t.Errorf("undoPNGPredictor(cols=%d colors=%d bpc=%d) accepted hostile parameters", c.cols, c.colors, c.bpc)
+		}
+	}
+	// A well-formed Up-predicted row still decodes.
+	out, err := undoPNGPredictor([]byte{2, 1, 2, 3, 4}, 4, 1, 8)
+	if err != nil || !bytes.Equal(out, []byte{1, 2, 3, 4}) {
+		t.Errorf("valid row = %v, %v", out, err)
+	}
+}
+
+func TestStreamLengthWithHugeValueIsSafe(t *testing.T) {
+	// /Length is larger than the file, so the parser has to fall back to
+	// scanning for endstream instead of slicing past the end.
+	pdf := []byte("%PDF-1.4\n1 0 obj\n<< /Length 9223372036854775000 >>\nstream\nabc\nendstream\nendobj\n")
+	p := &pdfParser{data: pdf, pos: bytes.Index(pdf, []byte("<<"))}
+	val, err := p.parseValue(0)
+	if err != nil || val.Kind != KindStream || string(val.Bytes) != "abc" {
+		t.Errorf("huge /Length = %+v, %v; want the stream abc", val, err)
+	}
+}
+
+func TestStreamWithShortLengthKeepsItsStart(t *testing.T) {
+	// /Length 1 is wrong. Whitespace follows the first byte, so the fallback
+	// must measure from where the stream started, not from where skipWS left off.
+	pdf := []byte("<< /Length 1 >>\nstream\na \n  bc\nendstream\n")
+	p := &pdfParser{data: pdf}
+	val, err := p.parseValue(0)
+	if err != nil || val.Kind != KindStream || string(val.Bytes) != "a \n  bc" {
+		t.Errorf("short /Length = %q, %v; want %q", val.Bytes, err, "a \n  bc")
+	}
+}

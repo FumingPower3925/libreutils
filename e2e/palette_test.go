@@ -398,4 +398,32 @@ func TestRecentlyUsed(t *testing.T) {
 			t.Errorf("%s is marked recent after Clear", option.Name)
 		}
 	}
+
+	// A page restored from the back/forward cache is shown again without
+	// running its scripts, so it must refresh the strip on its own pageshow,
+	// not only after Clear has been clicked.
+	p.open(baseURL + path("json-formatter"))
+	p.open(baseURL + "/")
+	if !p.visible("#recent") || len(chips()) != 1 {
+		t.Fatalf("expected one recent tool before the cache restore, got %v", chips())
+	}
+	p.run(nil, `() => localStorage.setItem('libreutils-recent', JSON.stringify(['uuid-ulid', 'url-parser']))`)
+	p.run(nil, `() => dispatchEvent(new PageTransitionEvent('pageshow', { persisted: false }))`)
+	if len(chips()) != 1 {
+		t.Errorf("a pageshow that is not from the cache changed the strip to %v", chips())
+	}
+	p.run(nil, `() => dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))`)
+	if got, want := chips(), []string{path("uuid-ulid"), path("url-parser")}; !slices.Equal(got, want) {
+		t.Errorf("after a restore from the cache the strip links to %v, want %v", got, want)
+	}
+	// Clear still empties the list and hands the focus to the search box.
+	p.click("#recent-clear")
+	if p.visible("#recent") || len(chips()) != 0 {
+		t.Errorf("after Clear the strip is visible: %v, chips %v", p.visible("#recent"), chips())
+	}
+	var focused string
+	p.run(&focused, `() => document.activeElement && document.activeElement.id`)
+	if focused != "tool-search" {
+		t.Errorf("after Clear the focus is on %q, want the search box", focused)
+	}
 }

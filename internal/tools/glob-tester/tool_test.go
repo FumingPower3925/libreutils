@@ -2,6 +2,7 @@ package globtester
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/FumingPower3925/libreutils/internal/jstest"
@@ -31,6 +32,23 @@ func TestGoJSParity(t *testing.T) {
 		parityCase{Patterns: "src/[z-a]", Paths: "src/a", Mode: globtool.ModeGlob},
 		parityCase{Patterns: "src/{a,b", Paths: "src/a", Mode: globtool.ModeGlob},
 		parityCase{Patterns: "src/a,b}", Paths: "src/a", Mode: globtool.ModeGlob},
+		// Hostile sizes: these used to overflow the stack or allocate a table of
+		// pattern length times path length.
+		parityCase{Patterns: strings.Repeat("{a}", 15_000), Paths: "a", Mode: globtool.ModeGlob},
+		parityCase{Patterns: strings.Repeat("{a}", globtool.MaxBraceGroups), Paths: strings.Repeat("a", globtool.MaxBraceGroups), Mode: globtool.ModeGlob},
+		parityCase{Patterns: strings.Repeat("{a}", globtool.MaxBraceGroups+1), Paths: "a", Mode: globtool.ModeGlob},
+		parityCase{Patterns: "x{1,2}y{a,b}z\n{a,{b,c}}d", Paths: "x2ybz\nad\ncd\nxd", Mode: globtool.ModeGlob},
+		parityCase{Patterns: strings.Repeat("{a,b}", 9), Paths: "a", Mode: globtool.ModeGlob},
+		parityCase{Patterns: "pre{a,b}{c", Paths: "a", Mode: globtool.ModeGlob},
+		parityCase{Patterns: strings.Repeat("a", 15_000), Paths: strings.Repeat("a", 15_000), Mode: globtool.ModeGlob},
+		parityCase{Patterns: strings.Repeat("[a-b]", 15_000), Paths: strings.Repeat("a", 15_000), Mode: globtool.ModeGlob},
+		parityCase{Patterns: strings.Repeat("?", 15_000), Paths: strings.Repeat("a", 15_000) + "\n" + strings.Repeat("a", 14_999) + "/", Mode: globtool.ModeGlob},
+		parityCase{Patterns: strings.Repeat("a*", 1_400) + "a", Paths: strings.Repeat("a", 3_000), Mode: globtool.ModeGlob},
+		parityCase{Patterns: strings.Repeat("a**", 1_000), Paths: strings.Repeat("a", 3_000) + "\n" + strings.Repeat("a", 2_999) + "b", Mode: globtool.ModeGlob},
+		// Over the limit on tokens times characters: the same size error in both.
+		parityCase{Patterns: strings.Repeat("a*", 7_000) + "a", Paths: strings.Repeat("a", 15_000), Mode: globtool.ModeGlob},
+		parityCase{Patterns: strings.Repeat("a**", 5_000), Paths: strings.Repeat("a", 15_000), Mode: globtool.ModeGlob},
+		parityCase{Patterns: strings.Repeat("[a-b]", 15_000) + "/**/x", Paths: strings.Repeat("a", 15_000) + "/q/x", Mode: globtool.ModeGlob},
 	)
 
 	var out struct {

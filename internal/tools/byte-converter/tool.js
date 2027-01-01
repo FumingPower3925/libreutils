@@ -35,10 +35,10 @@ const trimSpace = (s) => s.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, '');
 
 // scanNumber splits text into a leading non-negative decimal number and the
 // rest, which is trimmed of white space.
-function scanNumber(raw) {
+function scanNumber(raw, noun = 'size') {
   const text = trimSpace(raw);
   if (text === '') throw new Error('enter a size');
-  if (text[0] === '-') throw new Error('a size cannot be negative');
+  if (text[0] === '-') throw new Error(`a ${noun} cannot be negative`);
   let end = 0;
   let dots = 0;
   while (end < text.length && ((text[end] >= '0' && text[end] <= '9') || text[end] === '.')) {
@@ -106,7 +106,7 @@ export function gap(level) {
 
 // parseRate reads a speed such as "100 Mbps" and returns bits per second.
 export function parseRate(text) {
-  const [number, rest] = scanNumber(text);
+  const [number, rest] = scanNumber(text, 'speed');
   let name = null;
   if (rest.endsWith('ps')) name = rest.slice(0, -2);
   else if (rest.endsWith('/s')) name = rest.slice(0, -2);

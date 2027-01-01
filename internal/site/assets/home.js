@@ -36,11 +36,11 @@ export function init(lu) {
   $('#recent-clear').addEventListener('click', () => {
     lu.recent.clear();
     showRecent();
-  // A page restored from the back button may show a list that has changed since.
-  addEventListener('pageshow', (event) => event.persisted && showRecent());
     search.focus();
   });
   showRecent();
+  // A page restored from the back button may show a list that has changed since.
+  addEventListener('pageshow', (event) => event.persisted && showRecent());
 
   const apply = () => {
     const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);

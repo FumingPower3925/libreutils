@@ -105,6 +105,7 @@ type Document struct {
 	trailer      Value
 	objCache     map[int]Value
 	objStmCache  map[int]map[int]Value
+	inProgress   map[int]bool // objects being parsed right now, to refuse cycles
 	Pages        []PageInfo
 	Version      string
 }
@@ -154,6 +155,7 @@ func Parse(data []byte) (*Document, error) {
 		headerOffset: hdrIdx,
 		xref:         make(map[int]xrefEntry),
 		objCache:     make(map[int]Value),
+		inProgress:   make(map[int]bool),
 		objStmCache:  make(map[int]map[int]Value),
 		Version:      version,
 	}
@@ -443,6 +445,14 @@ func (d *Document) GetObject(objNum int) (Value, error) {
 	if !ok || !entry.inUse {
 		return Value{Kind: KindNull}, nil
 	}
+	if d.inProgress[objNum] {
+		return Value{}, fmt.Errorf("%w: cyclic reference to object %d", ErrCorrupt, objNum)
+	}
+	if d.inProgress == nil {
+		d.inProgress = make(map[int]bool)
+	}
+	d.inProgress[objNum] = true
+	defer delete(d.inProgress, objNum)
 	if entry.kind == 2 {
 		return d.getObjectFromStream(entry.offset, objNum)
 	}
@@ -474,6 +484,9 @@ func (d *Document) getObjectFromStream(stmObjNum, targetObjNum int) (Value, erro
 		}
 		return Value{Kind: KindNull}, nil
 	}
+	if e, ok := d.xref[stmObjNum]; ok && e.kind == 2 {
+		return Value{}, fmt.Errorf("%w: /ObjStm %d is stored inside an object stream", ErrCorrupt, stmObjNum)
+	}
 	stmObj, err := d.GetObject(stmObjNum)
 	if err != nil || stmObj.Kind != KindStream {
 		return Value{}, fmt.Errorf("%w: invalid /ObjStm %d", ErrCorrupt, stmObjNum)
@@ -492,6 +505,9 @@ func (d *Document) getObjectFromStream(stmObjNum, targetObjNum int) (Value, erro
 		return Value{}, fmt.Errorf("%w: /ObjStm %d /First out of bounds", ErrCorrupt, stmObjNum)
 	}
 
+	if nVal.Int > MaxObjects || nVal.Int > int64(len(decoded))/2 {
+		return Value{}, fmt.Errorf("%w: /ObjStm %d /N out of range", ErrCorrupt, stmObjNum)
+	}
 	hdr := &pdfParser{data: decoded[:first], pos: 0}
 	type pair struct{ objNum, off int }
 	pairs := make([]pair, 0, nVal.Int)
@@ -717,10 +733,18 @@ func decodeStreamBytes(stm Value) ([]byte, error) {
 }
 
 func undoPNGPredictor(data []byte, cols, colors, bpc int) ([]byte, error) {
+	if len(data) == 0 {
+		return data, nil
+	}
+	if colors < 1 || colors > 16 || (bpc != 1 && bpc != 2 && bpc != 4 && bpc != 8 && bpc != 16) ||
+		cols < 1 || cols > MaxInflateBytes {
+		return nil, errors.New("invalid PNG predictor parameters")
+	}
 	bpp := max(1, (colors*bpc+7)/8)
+	// cols <= 2^25, colors <= 16 and bpc <= 16, so this cannot overflow.
 	rowBytes := (cols*colors*bpc + 7) / 8
 	stride := rowBytes + 1
-	if stride <= 1 || len(data)%stride != 0 {
+	if stride <= 1 || stride > len(data) || len(data)%stride != 0 {
 		return nil, errors.New("invalid PNG predictor row length")
 	}
 	rows := len(data) / stride
@@ -1093,6 +1117,9 @@ func (p *pdfParser) parseDictOrStream(depth int) (Value, error) {
 			if lv.Kind == KindInt {
 				length = int(lv.Int)
 			} else if lv.Kind == KindRef && p.doc != nil {
+				if p.doc.inProgress[lv.ObjNum] {
+					return Value{}, fmt.Errorf("%w: stream /Length refers to its own object %d", ErrCorrupt, lv.ObjNum)
+				}
 				if resolved, err := p.doc.Resolve(lv); err == nil && resolved.Kind == KindInt {
 					length = int(resolved.Int)
 				}
@@ -1100,15 +1127,15 @@ func (p *pdfParser) parseDictOrStream(depth int) (Value, error) {
 		}
 
 		var stmBytes []byte
-		if length >= 0 && p.pos+length <= len(p.data) {
-			stmBytes = append([]byte(nil), p.data[p.pos:p.pos+length]...)
+		if length >= 0 && length <= len(p.data)-p.pos {
+			start := p.pos
+			stmBytes = append([]byte(nil), p.data[start:start+length]...)
 			p.pos += length
 			p.skipWS()
 			if !p.matchKeyword("endstream") {
 				// Fallback: locate endstream after stream start.
-				if endIdx := bytes.Index(p.data[p.pos-length:], []byte("endstream")); endIdx >= 0 {
-					end := p.pos - length + endIdx
-					start := p.pos - length
+				if endIdx := bytes.Index(p.data[start:], []byte("endstream")); endIdx >= 0 {
+					end := start + endIdx
 					for end > start && (p.data[end-1] == '\n' || p.data[end-1] == '\r') {
 						end--
 					}

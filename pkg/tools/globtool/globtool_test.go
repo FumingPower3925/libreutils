@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestStandardGlobFeatures(t *testing.T) {
@@ -125,4 +126,83 @@ func FuzzEvaluate(f *testing.F) {
 		_, _ = Evaluate(pats, paths, Options{Mode: ModeGlob})
 		_, _ = Evaluate(pats, paths, Options{Mode: ModeGitignore, CaseInsensitive: true})
 	})
+}
+
+func TestLongPatternAndPathAreFast(t *testing.T) {
+	start := time.Now()
+	long := strings.Repeat("a", 15_000)
+	// Without a wildcard the match is one pass, however long.
+	for _, c := range []struct {
+		name, pat string
+		want      bool
+	}{
+		{"literal", long, true},
+		{"literal longer path", long + "b", false},
+		{"classes", strings.Repeat("[a-b]", 15_000), true},
+		{"any char", strings.Repeat("?", 15_000), true},
+	} {
+		res, err := Evaluate(c.pat, long, Options{Mode: ModeGlob})
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if got := res.Results[0].Status == StatusMatched; got != c.want {
+			t.Errorf("%s: matched = %v, want %v", c.name, got, c.want)
+		}
+	}
+	// With a wildcard the table has pattern times path cells: within the limit it
+	// is filled, beyond it the input is refused with a message, never attempted.
+	mid := strings.Repeat("a", 3_000)
+	for _, c := range []struct {
+		name, pat string
+		want      bool
+	}{
+		{"stars", strings.Repeat("a*", 1_400) + "a", true},
+		{"globstars", strings.Repeat("a**", 1_000), true},
+		{"star at the end", strings.Repeat("a", 2_999) + "*", true},
+	} {
+		res, err := Evaluate(c.pat, mid, Options{Mode: ModeGlob})
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if got := res.Results[0].Status == StatusMatched; got != c.want {
+			t.Errorf("%s: matched = %v, want %v", c.name, got, c.want)
+		}
+	}
+	for _, pat := range []string{strings.Repeat("a*", 7_000) + "a", strings.Repeat("a**", 5_000), "**/" + long + "*"} {
+		_, err := Evaluate(pat, long, Options{Mode: ModeGlob})
+		var syn *SyntaxError
+		if !errors.As(err, &syn) || !strings.Contains(syn.Detail, "cannot be matched against a path") || syn.Line != 1 {
+			t.Errorf("a %d byte wildcard pattern on a 15,000 character path: err = %v, want a size error on line 1", len(pat), err)
+		}
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("long pattern and path took %v", d)
+	}
+}
+
+func TestManyBraceGroupsDoNotOverflowTheStack(t *testing.T) {
+	// 15,000 single-alternative groups is over the group limit: a clean syntax error.
+	_, err := Evaluate(strings.Repeat("{a}", 15_000), "a", Options{Mode: ModeGlob})
+	var syn *SyntaxError
+	if !errors.As(err, &syn) || !strings.Contains(syn.Detail, "brace groups") {
+		t.Errorf("15,000 groups: err = %v, want a brace group limit error", err)
+	}
+	// Up to the limit they expand, in order, without recursion.
+	res, err := Evaluate(strings.Repeat("{a}", MaxBraceGroups), strings.Repeat("a", MaxBraceGroups), Options{Mode: ModeGlob})
+	if err != nil || res.Results[0].Status != StatusMatched {
+		t.Errorf("%d groups: %+v, %v", MaxBraceGroups, res, err)
+	}
+	// Order: the first group varies slowest.
+	got, err := expandBraces("x{1,2}y{a,b}z", 1, 0)
+	if err != nil || strings.Join(got, " ") != "x1yaz x1ybz x2yaz x2ybz" {
+		t.Errorf("expandBraces = %v, %v", got, err)
+	}
+	// Nested braces still work and the product stays limited.
+	got, err = expandBraces("{a,{b,c}}d", 1, 0)
+	if err != nil || strings.Join(got, " ") != "ad bd cd" {
+		t.Errorf("nested expandBraces = %v, %v", got, err)
+	}
+	if _, err := expandBraces(strings.Repeat("{a,b}", 9), 1, 0); err == nil {
+		t.Error("2^9 expansions should exceed the limit")
+	}
 }

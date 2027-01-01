@@ -95,3 +95,18 @@ func TestInspectErrors(t *testing.T) {
 		t.Error("Generate(unknown) succeeded")
 	}
 }
+
+func TestWireReaderRejectsHugeLengths(t *testing.T) {
+	// A length of 0xFFFFFFFF is negative as a 32-bit int, which must not sneak
+	// past the bounds check on a 32-bit build (the WebAssembly target).
+	for _, n := range []uint32{0xFFFFFFFF, 0x80000000, 5, 1 << 20} {
+		r := &wireReader{b: []byte{byte(n >> 24), byte(n >> 16), byte(n >> 8), byte(n), 'a', 'b'}}
+		if _, err := r.readString(); err == nil {
+			t.Errorf("a field of %d bytes in a 2 byte buffer was accepted", n)
+		}
+	}
+	r := &wireReader{b: []byte{0, 0, 0, 2, 'a', 'b'}}
+	if got, err := r.readString(); err != nil || string(got) != "ab" {
+		t.Errorf("readString = %q, %v; want ab", got, err)
+	}
+}

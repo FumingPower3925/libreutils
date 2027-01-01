@@ -4439,6 +4439,16 @@ func TestTOTPAuthenticator(t *testing.T) {
 	p.wait("HOTP counter 0", `() => document.getElementById('totp-code').textContent === '755 224'`)
 	p.click("#totp-counter-inc")
 	p.wait("HOTP counter 1", `() => document.getElementById('totp-code').textContent === '287 082'`)
+	// A counter beyond what a number holds exactly is refused with a message,
+	// and so is one whose successor would be.
+	for _, huge := range []string{"9007199254740993", "9007199254740991", "99999999999999999999"} {
+		p.fill("#totp-counter", huge)
+		if msg, kind := p.waitStatus("#totp-status"); kind != "error" || msg != "Counter must be a whole number from 0 to 9007199254740990." {
+			t.Errorf("HOTP counter %s status = (%q, %q)", huge, msg, kind)
+		}
+	}
+	p.fill("#totp-counter", "1")
+	p.wait("HOTP counter back to 1", `() => document.getElementById('totp-code').textContent === '287 082'`)
 
 	// 4. Error path: invalid Base32 secret shows error status and hides stage.
 	p.fill("#totp-secret", "INVALID189!")
@@ -5441,6 +5451,24 @@ func TestChmodCalculator(t *testing.T) {
 	if !slices.Equal(warningCodes(), []string{"world-writable"}) {
 		t.Errorf("666 gave the warnings %v", warningCodes())
 	}
+	// An entry that cannot be read must not leave the warnings of the mode before it.
+	for _, bad := range []struct{ selector, text string }{{"#cm-octal", "89"}, {"#cm-symbolic", "rwx?"}} {
+		p.fill("#cm-octal", "666")
+		if !slices.Equal(warningCodes(), []string{"world-writable"}) {
+			t.Fatalf("666 gave the warnings %v", warningCodes())
+		}
+		p.fill(bad.selector, bad.text)
+		if p.attribute(bad.selector, "aria-invalid") != "true" {
+			t.Errorf("%q in %s is not flagged", bad.text, bad.selector)
+		}
+		if got := warningCodes(); len(got) != 0 || p.visible("#cm-warnings") {
+			t.Errorf("after %q in %s the warnings are %v (visible %v)", bad.text, bad.selector, got, p.visible("#cm-warnings"))
+		}
+		p.fill("#cm-octal", "666")
+		if !slices.Equal(warningCodes(), []string{"world-writable"}) {
+			t.Errorf("a valid entry after %q did not bring the warnings back: %v", bad.text, warningCodes())
+		}
+	}
 	p.click("#cm-preset-dir")
 	if p.value("#cm-octal") != "755" || p.value("#cm-symbolic") != "drwxr-xr-x" {
 		t.Errorf("the directory preset gave %s, %s", p.value("#cm-octal"), p.value("#cm-symbolic"))
@@ -5553,9 +5581,23 @@ func TestBaseConverter(t *testing.T) {
 	if text, kind := p.status("#nb-status"); kind != "error" || text != "Base 37 is out of range: choose a base from 2 to 36." || !invalid("#nb-base") {
 		t.Errorf("base 37 gave %q (%s)", text, kind)
 	}
+	// An empty or fractional base says what to enter and never prints NaN.
+	for _, bad := range []string{"", "1.5"} {
+		p.set("#nb-base", bad)
+		text, kind := p.status("#nb-status")
+		if kind != "error" || text != "Enter a whole number base from 2 to 36." || !invalid("#nb-base") {
+			t.Errorf("custom base %q gave %q (%s)", bad, text, kind)
+		}
+		if strings.Contains(text, "NaN") {
+			t.Errorf("custom base %q printed NaN: %q", bad, text)
+		}
+	}
 	p.set("#nb-base", "36")
 	if invalid("#nb-base") {
 		t.Error("base 36 is still flagged")
+	}
+	if text, _ := p.status("#nb-status"); text != "" {
+		t.Errorf("a valid base left the message %q", text)
 	}
 
 	// Numbers of any size.
@@ -5630,6 +5672,26 @@ func TestBaseConverter(t *testing.T) {
 	}
 	if got := readouts(); got[0] != "135" || got[1] != "-121" {
 		t.Errorf("135 in 8 bits reads %v", got)
+	}
+	// A missing or fractional shift amount says what to enter and never prints NaN.
+	for _, bad := range []string{"", "1.5"} {
+		p.set("#nb-amount", bad)
+		p.click("#nb-op-shl")
+		text, kind := p.status("#nb-status")
+		if kind != "error" || text != "Enter a whole number of bits from 0 to 8." {
+			t.Errorf("shift amount %q gave %q (%s)", bad, text, kind)
+		}
+		if strings.Contains(text, "NaN") {
+			t.Errorf("shift amount %q printed NaN: %q", bad, text)
+		}
+		if got := p.value("#nb-dec"); got != "135" {
+			t.Errorf("a refused shift changed the value to %s", got)
+		}
+	}
+	p.set("#nb-amount", "99")
+	p.click("#nb-op-shl")
+	if text, kind := p.status("#nb-status"); kind != "error" || text != "Shift amount 99 is out of range: use 0 to 8 for a 8-bit value." {
+		t.Errorf("shift amount 99 gave %q (%s)", text, kind)
 	}
 	p.set("#nb-amount", "2")
 	p.click("#nb-op-shl")
@@ -5858,7 +5920,7 @@ func TestByteConverter(t *testing.T) {
 		{"#bc-speed", "100", "Add a speed unit, such as Mbps, Gbps or MB/s."},
 		{"#bc-speed", "0 Mbps", "The speed must be greater than zero."},
 		{"#bc-speed", "fast", `"fast" is not a number.`},
-		{"#bc-speed", "-5 Mbps", "A size cannot be negative."},
+		{"#bc-speed", "-5 Mbps", "A speed cannot be negative."},
 		{"#bc-eff", "0", "The efficiency must be a number above 0 and up to 100 percent."},
 		{"#bc-eff", "150", "The efficiency must be a number above 0 and up to 100 percent."},
 		{"#bc-eff", "abc", "The efficiency must be a number above 0 and up to 100 percent."},
@@ -7075,6 +7137,9 @@ func TestEncodingConverter(t *testing.T) {
 	if p.visible("#ec-results") {
 		t.Error("results should be hidden after invalid hex error")
 	}
+	if got := p.value("#ec-preview"); got != "" {
+		t.Errorf("the decoded preview still holds %q after an invalid hex load", got)
+	}
 
 	// Failure path: empty 0-byte file.
 	p.click("#ec-hex-clear")
@@ -7448,6 +7513,15 @@ func TestWordCounter(t *testing.T) {
 		t.Error("the empty state is shown with text")
 	}
 
+	// One token of 160,000 characters is counted, with no error and no stack overflow.
+	p.fill("#wc-input", strings.Repeat("a", 160_000))
+	if tile("words") != "1" || tile("chars") != "160000" {
+		t.Errorf("a 160,000 character token reads %q words and %q characters", tile("words"), tile("chars"))
+	}
+	if text, kind := p.status("#wc-status"); text != "" || kind == "error" {
+		t.Errorf("a long token left the message %q (%s)", text, kind)
+	}
+
 	// Bytes, graphemes and runes differ for non-ASCII text.
 	p.fill("#wc-input", "café 👍🏽")
 	if tile("bytes") != "14" || tile("graphemes") != "6" || tile("runes") != "7" {
@@ -7803,6 +7877,20 @@ func TestMarkdownTable(t *testing.T) {
 	p.set("#mt-export-format", "markdown-compact")
 	if got := p.text("#mt-output"); !strings.Contains(got, "| Gateway | 443 | HTTPS, HTTP/3 |") {
 		t.Errorf("imported CSV output mismatch:\n%s", got)
+	}
+
+	// One row is "1 row", not "1 rows"; one column is "1 column".
+	p.click("#mt-tab-import-tab")
+	p.fill("#mt-import-input", "Service,Port\nGateway,443")
+	p.click("#mt-import-run")
+	if msg, kind := p.status("#mt-status"); kind != "ok" || msg != "Imported 1 row and 2 columns from CSV." {
+		t.Errorf("import of one row says %q (%s)", msg, kind)
+	}
+	p.click("#mt-tab-import-tab")
+	p.fill("#mt-import-input", "Service\nGateway\nWorker")
+	p.click("#mt-import-run")
+	if msg, kind := p.status("#mt-status"); kind != "ok" || msg != "Imported 2 rows and 1 column from CSV." {
+		t.Errorf("import of one column says %q (%s)", msg, kind)
 	}
 
 	if calls := p.wasmCalls(); len(calls) != 0 {

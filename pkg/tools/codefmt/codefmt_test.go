@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestHTMLPreservesPreScriptStyle(t *testing.T) {
@@ -166,4 +167,74 @@ func FuzzProcess(f *testing.F) {
 			}
 		}
 	})
+}
+
+func TestDeepTemplatesFailCleanly(t *testing.T) {
+	for _, repeat := range []int{100, 20_000} {
+		_, err := Process(strings.Repeat("`${", repeat), Options{Language: "js", Mode: "minify", Indent: "2"})
+		var syn *SyntaxError
+		if !errors.As(err, &syn) || !strings.Contains(syn.Detail, "nested deeper than") {
+			t.Errorf("%d nested templates: err = %v, want a nesting depth error", repeat, err)
+		}
+	}
+	ok := strings.Repeat("`${", MaxTemplateDepth) + "1" + strings.Repeat("}`", MaxTemplateDepth)
+	if _, err := Process(ok, Options{Language: "js", Mode: "minify", Indent: "2"}); err != nil {
+		t.Errorf("%d nested templates are allowed: %v", MaxTemplateDepth, err)
+	}
+}
+
+func TestSelectorHeavyCSSIsFast(t *testing.T) {
+	css := strings.Repeat("a:hover, b:focus, c::before, d :not(.x, .y) { color: red }\n", 5_000)
+	for _, mode := range []string{"beautify", "minify"} {
+		start := time.Now()
+		if _, err := Process(css, Options{Language: "css", Mode: mode, Indent: "2"}); err != nil {
+			t.Fatal(err)
+		}
+		if d := time.Since(start); d > 2*time.Second {
+			t.Errorf("%s of 5,000 selector rules took %v", mode, d)
+		}
+	}
+}
+
+func TestCSSBlockStartsMatchesALookAhead(t *testing.T) {
+	// The table must agree with scanning ahead from every position.
+	scan := func(tokens []cssToken, idx int) bool {
+		paren := 0
+		for k := idx; k < len(tokens); k++ {
+			if tokens[k].kind != cssPunct {
+				continue
+			}
+			switch tokens[k].raw {
+			case "(":
+				paren++
+			case ")":
+				if paren > 0 {
+					paren--
+				}
+			case "{":
+				if paren == 0 {
+					return true
+				}
+			case ";", "}":
+				if paren == 0 {
+					return false
+				}
+			}
+		}
+		return false
+	}
+	for _, src := range []string{
+		"a:hover{b:c}", "x:y;z{}", "a(b{c}d);e{f}", "((a{b}", "a)b{c}", "p:not(.a, .b){x:y}", "a(b;c)d;e", ")){;}",
+	} {
+		tokens, err := lexCSS(src)
+		if err != nil {
+			continue
+		}
+		table := newCSSBlockStarts(tokens)
+		for i := 0; i <= len(tokens); i++ {
+			if got, want := table.at(i), scan(tokens, i); got != want {
+				t.Errorf("%q at %d = %v, want %v", src, i, got, want)
+			}
+		}
+	}
 }

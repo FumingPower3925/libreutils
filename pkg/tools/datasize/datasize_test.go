@@ -144,7 +144,7 @@ func TestRates(t *testing.T) {
 	}
 	for _, tc := range []struct{ text, want string }{
 		{"", "enter a size"},
-		{"-1 Mbps", "a size cannot be negative"},
+		{"-1 Mbps", "a speed cannot be negative"},
 		{"fast", `"fast" is not a number`},
 		{"100", "add a speed unit, such as Mbps, Gbps or MB/s"},
 		{"100 Mb", "add a speed unit, such as Mbps, Gbps or MB/s"},

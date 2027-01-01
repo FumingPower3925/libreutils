@@ -600,25 +600,49 @@ export async function parseCertificates(input, nowUnix = Math.floor(Date.now() /
     throw new Error('this is a certificate signing request (CSR), not a signed certificate');
   }
 
-  const blockRe = /-----BEGIN ([A-Z0-9 ]+)-----\r?\n([\s\S]*?)\r?\n-----END \1-----/g;
+  // One linear pass over the text: find each BEGIN line, then the END line
+  // that closes it. (A regular expression with a lazy body and a back
+  // reference goes quadratic on thousands of BEGIN lines without an END.)
   const certs = [];
-  let match;
   let lastEnd = 0;
-  while ((match = blockRe.exec(text)) !== null) {
-    const label = match[1].trim().toUpperCase();
-    lastEnd = match.index + match[0].length;
+  let pos = 0;
+  const unclosed = new Set(); // labels already known to have no END line after some point
+  for (;;) {
+    const begin = text.indexOf('-----BEGIN ', pos);
+    if (begin < 0) break;
+    pos = begin + 1;
+    const labelStart = begin + '-----BEGIN '.length;
+    const labelEnd = text.indexOf('-----', labelStart);
+    if (labelEnd < 0) break;
+    const rawLabel = text.slice(labelStart, labelEnd);
+    if (!/^[A-Z0-9 ]+$/.test(rawLabel) || unclosed.has(rawLabel)) continue;
+    let bodyStart = labelEnd + 5;
+    if (text[bodyStart] === '\r') bodyStart++;
+    if (text[bodyStart] !== '\n') continue;
+    bodyStart++;
+    const endLine = `\n-----END ${rawLabel}-----`;
+    const endAt = text.indexOf(endLine, bodyStart);
+    if (endAt < 0) {
+      unclosed.add(rawLabel);
+      continue;
+    }
+    const body = text.slice(bodyStart, endAt > bodyStart && text[endAt - 1] === '\r' ? endAt - 1 : endAt);
+    lastEnd = endAt + endLine.length;
+    pos = lastEnd;
+
+    const label = rawLabel.trim().toUpperCase();
     if (label.includes('PRIVATE KEY')) {
       throw new Error('this looks like a private key, not a certificate — never share private keys; paste a public certificate instead');
     }
     if (label !== 'CERTIFICATE' && label !== 'X509 CERTIFICATE' && label !== 'TRUSTED CERTIFICATE') {
-      throw new Error(`unsupported PEM block type "${match[1].trim()}" (expected CERTIFICATE)`);
+      throw new Error(`unsupported PEM block type "${rawLabel.trim()}" (expected CERTIFICATE)`);
     }
     if (certs.length >= MAX_CHAIN_LEN) {
       throw new Error(`certificate chain exceeds maximum of ${MAX_CHAIN_LEN} certificates`);
     }
     let der;
     try {
-      der = decodeBase64Strict(match[2]);
+      der = decodeBase64Strict(body);
     } catch (err) {
       throw new Error(`certificate #${certs.length + 1}: ${err.message}`);
     }

@@ -6,6 +6,7 @@ package globtool
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 // Limits to protect against pathological patterns or oversized input.
@@ -13,6 +14,11 @@ const (
 	MaxInputBytes      = 1 << 20 // 1 MiB
 	MaxBraceExpansions = 256
 	MaxBraceDepth      = 8
+	MaxBraceGroups     = 64 // top-level {...} groups in one pattern
+	// MaxMatchCells bounds pattern tokens times path characters for a pattern
+	// with a wildcard: the table it fills has that many cells. A path of 4,096
+	// characters (PATH_MAX) against a pattern of 4,096 tokens is the most allowed.
+	MaxMatchCells = 1 << 24
 )
 
 // Modes.
@@ -198,6 +204,10 @@ func Evaluate(patternText, pathText string, opts Options) (Result, error) {
 		paths = append(paths, p)
 	}
 
+	if err := checkMatchBudget(rules, paths); err != nil {
+		return Result{}, err
+	}
+
 	res := Result{
 		Mode:      mode,
 		RuleCount: len(rules),
@@ -310,110 +320,155 @@ func parseRules(patternText, mode string, caseInsensitive bool) ([]rule, error) 
 	return rules, nil
 }
 
+// braceGroup is one top-level {a,b,c} group of a pattern: the literal text
+// before it, and the raw text of each alternative.
+type braceGroup struct {
+	prefix string
+	alts   []string
+	column int // 1-based column of the opening brace within its segment
+}
+
+// splitBraceGroups walks the pattern once, left to right, and cuts it into
+// top-level brace groups and the literal tail after the last one. It never
+// recurses, so a pattern made of thousands of groups cannot overflow the stack.
+func splitBraceGroups(pat string, lineNo int) ([]braceGroup, string, error) {
+	var groups []braceGroup
+	pos := 0
+	for {
+		// Find the next unescaped '{' outside '[...]' and reject a stray '}'.
+		openIdx := -1
+		inClass := false
+		for i := pos; i < len(pat); i++ {
+			if pat[i] == '\\' && i+1 < len(pat) {
+				i++
+				continue
+			}
+			if inClass {
+				if pat[i] == ']' {
+					inClass = false
+				}
+				continue
+			}
+			if pat[i] == '[' {
+				inClass = true
+				continue
+			}
+			if pat[i] == '{' {
+				openIdx = i
+				break
+			}
+			if pat[i] == '}' {
+				return nil, "", &SyntaxError{Detail: "unexpected closing brace '}'", Line: lineNo, Column: i - pos + 1}
+			}
+		}
+		if openIdx < 0 {
+			return groups, pat[pos:], nil
+		}
+
+		// Find the matching '}' and the top-level ',' separators.
+		braceDepth := 0
+		closeIdx := -1
+		var splits []int
+		inClass = false
+		for i := openIdx; i < len(pat) && closeIdx < 0; i++ {
+			if pat[i] == '\\' && i+1 < len(pat) {
+				i++
+				continue
+			}
+			if inClass {
+				if pat[i] == ']' {
+					inClass = false
+				}
+				continue
+			}
+			if pat[i] == '[' {
+				inClass = true
+				continue
+			}
+			switch pat[i] {
+			case '{':
+				braceDepth++
+			case '}':
+				braceDepth--
+				if braceDepth == 0 {
+					closeIdx = i
+				}
+			case ',':
+				if braceDepth == 1 {
+					splits = append(splits, i)
+				}
+			}
+		}
+		if closeIdx < 0 {
+			return nil, "", &SyntaxError{Detail: "unclosed brace '{'", Line: lineNo, Column: openIdx - pos + 1}
+		}
+		if len(groups) >= MaxBraceGroups {
+			return nil, "", &SyntaxError{Detail: fmt.Sprintf("more than %d brace groups in one pattern", MaxBraceGroups), Line: lineNo, Column: openIdx - pos + 1}
+		}
+
+		g := braceGroup{prefix: pat[pos:openIdx], column: openIdx - pos + 1}
+		start := openIdx + 1
+		for _, sp := range splits {
+			g.alts = append(g.alts, pat[start:sp])
+			start = sp + 1
+		}
+		g.alts = append(g.alts, pat[start:closeIdx])
+		groups = append(groups, g)
+		pos = closeIdx + 1
+	}
+}
+
 func expandBraces(pat string, lineNo, depth int) ([]string, error) {
 	if depth > MaxBraceDepth {
 		return nil, &SyntaxError{Detail: fmt.Sprintf("brace nesting exceeds maximum depth %d", MaxBraceDepth), Line: lineNo, Column: 1}
 	}
-
-	// Find first unescaped '{' outside '[...]' and also reject unmatched '}'
-	openIdx := -1
-	inClass := false
-	for i := 0; i < len(pat); i++ {
-		if pat[i] == '\\' && i+1 < len(pat) {
-			i++
-			continue
-		}
-		if inClass {
-			if pat[i] == ']' {
-				inClass = false
-			}
-			continue
-		}
-		if pat[i] == '[' {
-			inClass = true
-			continue
-		}
-		if pat[i] == '{' {
-			openIdx = i
-			break
-		}
-		if pat[i] == '}' {
-			return nil, &SyntaxError{Detail: "unexpected closing brace '}'", Line: lineNo, Column: i + 1}
-		}
-	}
-	if openIdx < 0 {
-		return []string{pat}, nil
-	}
-
-	// Find matching '}' and top-level ',' separators
-	braceDepth := 0
-	closeIdx := -1
-	var splits []int
-	inClass = false
-	for i := openIdx; i < len(pat); i++ {
-		if pat[i] == '\\' && i+1 < len(pat) {
-			i++
-			continue
-		}
-		if inClass {
-			if pat[i] == ']' {
-				inClass = false
-			}
-			continue
-		}
-		if pat[i] == '[' {
-			inClass = true
-			continue
-		}
-		switch pat[i] {
-		case '{':
-			braceDepth++
-		case '}':
-			braceDepth--
-			if braceDepth == 0 {
-				closeIdx = i
-			}
-		case ',':
-			if braceDepth == 1 {
-				splits = append(splits, i)
-			}
-		}
-		if closeIdx >= 0 {
-			break
-		}
-	}
-	if closeIdx < 0 {
-		return nil, &SyntaxError{Detail: "unclosed brace '{'", Line: lineNo, Column: openIdx + 1}
-	}
-
-	prefix := pat[:openIdx]
-	suffix := pat[closeIdx+1:]
-	var alts []string
-	start := openIdx + 1
-	for _, sp := range splits {
-		alts = append(alts, pat[start:sp])
-		start = sp + 1
-	}
-	alts = append(alts, pat[start:closeIdx])
-
-	suffixExpanded, err := expandBraces(suffix, lineNo, depth)
+	groups, tail, err := splitBraceGroups(pat, lineNo)
 	if err != nil {
 		return nil, err
 	}
+	if len(groups) == 0 {
+		return []string{pat}, nil
+	}
 
-	var results []string
-	for _, alt := range alts {
-		altExpanded, err := expandBraces(alt, lineNo, depth+1)
-		if err != nil {
-			return nil, err
-		}
-		for _, a := range altExpanded {
-			for _, s := range suffixExpanded {
-				results = append(results, prefix+a+s)
-				if len(results) > MaxBraceExpansions {
-					return nil, &SyntaxError{Detail: fmt.Sprintf("brace expansion exceeds limit of %d patterns", MaxBraceExpansions), Line: lineNo, Column: openIdx + 1}
-				}
+	// Expand the alternatives of every group (nested braces recurse one level
+	// deeper) and make sure the product stays within the limit before it is built.
+	expanded := make([][]string, len(groups))
+	total := 1
+	for i, g := range groups {
+		for _, alt := range g.alts {
+			sub, err := expandBraces(alt, lineNo, depth+1)
+			if err != nil {
+				return nil, err
 			}
+			expanded[i] = append(expanded[i], sub...)
+			if len(expanded[i]) > MaxBraceExpansions {
+				return nil, &SyntaxError{Detail: fmt.Sprintf("brace expansion exceeds limit of %d patterns", MaxBraceExpansions), Line: lineNo, Column: g.column}
+			}
+		}
+		total *= len(expanded[i])
+		if total > MaxBraceExpansions {
+			return nil, &SyntaxError{Detail: fmt.Sprintf("brace expansion exceeds limit of %d patterns", MaxBraceExpansions), Line: lineNo, Column: g.column}
+		}
+	}
+
+	// The first group varies slowest, the last one fastest.
+	results := make([]string, 0, total)
+	var sb strings.Builder
+	idx := make([]int, len(groups))
+	for n := 0; n < total; n++ {
+		sb.Reset()
+		for i, g := range groups {
+			sb.WriteString(g.prefix)
+			sb.WriteString(expanded[i][idx[i]])
+		}
+		sb.WriteString(tail)
+		results = append(results, sb.String())
+		for i := len(idx) - 1; i >= 0; i-- {
+			idx[i]++
+			if idx[i] < len(expanded[i]) {
+				break
+			}
+			idx[i] = 0
 		}
 	}
 	return results, nil
@@ -537,56 +592,104 @@ func matchClass(tok globToken, r rune) bool {
 	return found
 }
 
-// matchTokens runs a memoized match of compiled glob tokens against path runes.
+// hasWildcard reports whether a compiled pattern has a token that can match
+// more or fewer than one character.
+func hasWildcard(toks []globToken) bool {
+	for _, t := range toks {
+		if t.kind == tokStar || t.kind == tokGlobstar {
+			return true
+		}
+	}
+	return false
+}
+
+// checkMatchBudget refuses a pattern and a path whose matching table would
+// have more than MaxMatchCells cells. A pattern without a wildcard is matched
+// in one pass and is never refused.
+func checkMatchBudget(rules []rule, paths []string) error {
+	for _, r := range rules {
+		longest := 0
+		for _, toks := range r.expanded {
+			if hasWildcard(toks) {
+				longest = max(longest, len(toks))
+			}
+		}
+		if longest == 0 {
+			continue
+		}
+		for _, p := range paths {
+			if n := utf8.RuneCountInString(p); longest*n > MaxMatchCells {
+				return &SyntaxError{
+					Detail: fmt.Sprintf("a pattern of %d tokens with a wildcard cannot be matched against a path of %d characters (the limit is %d tokens times characters)", longest, n, MaxMatchCells),
+					Line:   r.line, Column: 1,
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// matchTokens matches compiled glob tokens against path runes. It fills a
+// table from the last token to the first, keeping only the three rows it looks
+// at, so memory is O(len(path)) and nothing recurses, however long the pattern.
 func matchTokens(toks []globToken, path []rune) bool {
 	tn := len(toks)
 	pn := len(path)
-	// memo: 0 = unknown, 1 = false, 2 = true
-	memo := make([]uint8, (tn+1)*(pn+1))
-
-	var dp func(ti, pi int) bool
-	dp = func(ti, pi int) bool {
-		idx := ti*(pn+1) + pi
-		if memo[idx] != 0 {
-			return memo[idx] == 2
+	if !hasWildcard(toks) {
+		// Every token takes exactly one character: compare them in order.
+		if tn != pn {
+			return false
 		}
-		var ok bool
-		switch {
-		case ti == tn:
-			ok = pi == pn
-		case toks[ti].kind == tokGlobstar:
-			switch {
-			case ti+1 < tn && toks[ti+1].kind == tokLit && toks[ti+1].ch == '/' && dp(ti+2, pi):
-				// Case 1: "**/..." matches zero directories (skip both "**" and following "/")
-				ok = true
-			case dp(ti+1, pi):
-				// Match zero characters
-				ok = true
-			case pi < pn && dp(ti, pi+1):
-				// Consume any character including '/'
-				ok = true
+		for i, tok := range toks {
+			switch tok.kind {
+			case tokAnyChar:
+				if path[i] == '/' {
+					return false
+				}
+			case tokClass:
+				if !matchClass(tok, path[i]) {
+					return false
+				}
+			default:
+				if path[i] != tok.ch {
+					return false
+				}
 			}
-		case toks[ti].kind == tokStar:
-			if dp(ti+1, pi) {
-				ok = true
-			} else if pi < pn && path[pi] != '/' && dp(ti, pi+1) {
-				ok = true
-			}
-		case toks[ti].kind == tokAnyChar:
-			ok = pi < pn && path[pi] != '/' && dp(ti+1, pi+1)
-		case toks[ti].kind == tokClass:
-			ok = pi < pn && matchClass(toks[ti], path[pi]) && dp(ti+1, pi+1)
-		case toks[ti].kind == tokLit:
-			ok = pi < pn && path[pi] == toks[ti].ch && dp(ti+1, pi+1)
 		}
-		if ok {
-			memo[idx] = 2
-		} else {
-			memo[idx] = 1
-		}
-		return ok
+		return true
 	}
-	return dp(0, 0)
+	// cur is row ti, next is row ti+1 and after is row ti+2; each holds one
+	// entry per path position 0..pn and says whether toks[ti:] matches path[pi:].
+	cur := make([]bool, pn+1)
+	next := make([]bool, pn+1)
+	after := make([]bool, pn+1)
+	next[pn] = true // no tokens left matches the end of the path only
+
+	for ti := tn - 1; ti >= 0; ti-- {
+		tok := toks[ti]
+		slashNext := tok.kind == tokGlobstar && ti+1 < tn && toks[ti+1].kind == tokLit && toks[ti+1].ch == '/'
+		for pi := pn; pi >= 0; pi-- {
+			var ok bool
+			switch tok.kind {
+			case tokGlobstar:
+				// "**/" may match zero directories, "**" may match nothing,
+				// or it consumes any character including '/'.
+				ok = (slashNext && after[pi]) || next[pi] || (pi < pn && cur[pi+1])
+			case tokStar:
+				ok = next[pi] || (pi < pn && path[pi] != '/' && cur[pi+1])
+			case tokAnyChar:
+				ok = pi < pn && path[pi] != '/' && next[pi+1]
+			case tokClass:
+				ok = pi < pn && matchClass(tok, path[pi]) && next[pi+1]
+			case tokLit:
+				ok = pi < pn && path[pi] == tok.ch && next[pi+1]
+			}
+			cur[pi] = ok
+		}
+		// Rotate: the row just filled becomes "next", the old "after" is reused.
+		cur, next, after = after, cur, next
+	}
+	return next[0]
 }
 
 func foldRunes(s string, caseInsensitive bool) []rune {

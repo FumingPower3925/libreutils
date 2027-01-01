@@ -706,7 +706,7 @@ export function init(lu) {
       renderGrid();
       renderOutput();
       $('#mt-tab-editor-tab').click();
-      lu.setStatus(statusEl, `Imported ${res.rows} rows and ${res.cols} columns from ${res.detected.toUpperCase()}.`, 'ok');
+      lu.setStatus(statusEl, `Imported ${res.rows} ${res.rows === 1 ? 'row' : 'rows'} and ${res.cols} ${res.cols === 1 ? 'column' : 'columns'} from ${res.detected.toUpperCase()}.`, 'ok');
     } catch (err) {
       lu.setStatus(importStatus, lu.errorText(err), 'error');
     }

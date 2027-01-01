@@ -13,6 +13,10 @@ import (
 // MaxInputBytes bounds the input size accepted in a single call.
 const MaxInputBytes = 1 << 20 // 1 MiB
 
+// MaxTemplateDepth bounds how deeply template literals may nest inside the
+// ${...} of one another before the formatter gives up with a syntax error.
+const MaxTemplateDepth = 64
+
 // Option describes a UI choice.
 type Option struct {
 	ID    string `json:"id"`
@@ -458,31 +462,60 @@ func isMathFunc(name string) bool {
 	return false
 }
 
-func isCSSBlockStart(tokens []cssToken, idx int) bool {
-	// Look ahead at depth 0 for '{' before ';' or '}'
-	paren := 0
-	for k := idx; k < len(tokens); k++ {
-		t := tokens[k]
-		if t.kind == cssPunct {
-			switch t.raw {
-			case "(":
-				paren++
-			case ")":
-				if paren > 0 {
-					paren--
-				}
-			case "{":
-				if paren == 0 {
-					return true
-				}
-			case ";", "}":
-				if paren == 0 {
-					return false
-				}
+// cssBlockStarts answers, for every token position, whether a '{' comes before
+// the next ';' or '}' at parenthesis depth 0 when reading on from that token.
+// One backward pass fills the whole table, so each later lookup is O(1) instead
+// of a scan to the end of the rule (which made selector-heavy CSS quadratic).
+type cssBlockStarts []bool
+
+func newCSSBlockStarts(tokens []cssToken) cssBlockStarts {
+	n := len(tokens)
+	// closeOf[k] is the ')' matching the '(' at k, or -1 when there is none.
+	closeOf := make([]int, n)
+	var open []int
+	for k, t := range tokens {
+		closeOf[k] = -1
+		if t.kind != cssPunct {
+			continue
+		}
+		switch t.raw {
+		case "(":
+			open = append(open, k)
+		case ")":
+			if len(open) > 0 {
+				closeOf[open[len(open)-1]] = k
+				open = open[:len(open)-1]
 			}
 		}
 	}
-	return false
+	res := make(cssBlockStarts, n+1)
+	for k := n - 1; k >= 0; k-- {
+		t := tokens[k]
+		res[k] = res[k+1]
+		if t.kind != cssPunct {
+			continue
+		}
+		switch t.raw {
+		case "(":
+			// Everything up to the matching ')' is inside parentheses; an
+			// unmatched '(' swallows the rest of the input.
+			if closeOf[k] >= 0 {
+				res[k] = res[closeOf[k]+1]
+			} else {
+				res[k] = false
+			}
+		case "{":
+			res[k] = true
+		case ";", "}":
+			res[k] = false
+		}
+	}
+	return res
+}
+
+// at reports whether the tokens from idx on begin a block rather than a declaration.
+func (r cssBlockStarts) at(idx int) bool {
+	return idx >= 0 && idx < len(r) && r[idx]
 }
 
 func processCSS(input, mode, indentUnit string) (string, error) {
@@ -530,6 +563,7 @@ func minifyCSS(tokens []cssToken) string {
 	}
 
 	n := len(clean)
+	blockStart := newCSSBlockStarts(clean)
 	for i := range n {
 		t := clean[i]
 		if t.kind == cssPunct && t.raw == "(" {
@@ -584,7 +618,7 @@ func minifyCSS(tokens []cssToken) string {
 			// Space before ':' only if in selector? Never drop space before pseudo-class like `div :hover`!
 			if next.kind == cssPunct && next.raw == ":" {
 				// If in a declaration block (not followed by '{'), drop space before ':'
-				if !isCSSBlockStart(clean, i+1) {
+				if !blockStart.at(i + 1) {
 					continue
 				}
 			}
@@ -597,6 +631,7 @@ func minifyCSS(tokens []cssToken) string {
 }
 
 func beautifyCSS(tokens []cssToken, indentUnit string) string {
+	blockStart := newCSSBlockStarts(tokens)
 	var b strings.Builder
 	indent := 0
 	lineStart := true
@@ -726,7 +761,7 @@ func beautifyCSS(tokens []cssToken, indentUnit string) string {
 			b.WriteByte(':')
 			lineStart = false
 			// Add space after ':' in declarations (or media query parens like (min-width: 48rem))
-			if len(mathStack) > 0 || (indent > 0 && !isCSSBlockStart(tokens, i+1)) {
+			if len(mathStack) > 0 || (indent > 0 && !blockStart.at(i+1)) {
 				inDecl = true
 				b.WriteByte(' ')
 			}
@@ -738,7 +773,7 @@ func beautifyCSS(tokens []cssToken, indentUnit string) string {
 			switch {
 			case inDecl || len(mathStack) > 0:
 				b.WriteByte(' ')
-			case isCSSBlockStart(tokens, i+1):
+			case blockStart.at(i + 1):
 				newline(indent)
 			default:
 				b.WriteByte(' ')
@@ -839,9 +874,12 @@ func lexJS(input string) ([]jsToken, error) {
 		}
 	}
 
-	var scanTemplate func(startOff, startLine, startCol int) error
-	scanTemplate = func(startOff, startLine, startCol int) error {
+	var scanTemplate func(startOff, startLine, startCol, nest int) error
+	scanTemplate = func(startOff, startLine, startCol, nest int) error {
 		// input[i] is '`'
+		if nest > MaxTemplateDepth {
+			return &SyntaxError{Detail: fmt.Sprintf("template literals nested deeper than %d levels", MaxTemplateDepth), Offset: startOff, Line: startLine, Column: startCol}
+		}
 		advance(1)
 		for i < n {
 			if input[i] == '\\' && i+1 < n {
@@ -887,7 +925,7 @@ func lexJS(input string) ([]jsToken, error) {
 						continue
 					}
 					if c == '`' {
-						if err := scanTemplate(i, line, col); err != nil {
+						if err := scanTemplate(i, line, col, nest+1); err != nil {
 							return err
 						}
 						continue
@@ -1051,7 +1089,7 @@ func lexJS(input string) ([]jsToken, error) {
 
 		// Template literal
 		if b == '`' {
-			if err := scanTemplate(startOff, startLine, startCol); err != nil {
+			if err := scanTemplate(startOff, startLine, startCol, 0); err != nil {
 				return nil, err
 			}
 			tok := jsToken{kind: jsTemplate, raw: input[startOff:i], offset: startOff, line: startLine, col: startCol, precededByLine: preNL}

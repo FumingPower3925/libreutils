@@ -233,6 +233,13 @@ export function init(lu) {
     warningList.hidden = notes.length === 0;
   };
 
+  // While an entry cannot be read, the warnings would describe the mode that was
+  // typed before it, so the box is emptied until the next valid entry.
+  const clearWarnings = () => {
+    warningList.replaceChildren();
+    warningList.hidden = true;
+  };
+
   // render writes the mode everywhere except the field being typed in.
   const render = (except = null) => {
     CLASSES.forEach((_, i) => PERMISSIONS.forEach((_perm, j) => {
@@ -255,6 +262,7 @@ export function init(lu) {
     } catch (err) {
       octalInput.setAttribute('aria-invalid', 'true');
       lu.setStatus(status, lu.errorText(err), 'error');
+      clearWarnings();
       return;
     }
     octalInput.removeAttribute('aria-invalid');
@@ -270,6 +278,7 @@ export function init(lu) {
     } catch (err) {
       symbolicInput.setAttribute('aria-invalid', 'true');
       lu.setStatus(status, lu.errorText(err), 'error');
+      clearWarnings();
       return;
     }
     symbolicInput.removeAttribute('aria-invalid');

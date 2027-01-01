@@ -827,6 +827,14 @@ export function init(lu) {
     }
   };
 
+  // discard forgets the loaded bytes and everything drawn from them, the decoded
+  // preview included, so a failed load never leaves the text of the one before.
+  const discard = () => {
+    currentBytes = null;
+    resultsEl.hidden = true;
+    previewEl.value = '';
+  };
+
   const render = () => {
     if (!currentBytes) {
       resultsEl.hidden = true;
@@ -871,14 +879,14 @@ export function init(lu) {
       }
     } catch (err) {
       resultsEl.hidden = true;
+      previewEl.value = '';
       setStatus(statusEl, errorText(err), 'error');
     }
   };
 
   const loadBytes = (bytes, name) => {
     if (!bytes || bytes.length === 0) {
-      currentBytes = null;
-      resultsEl.hidden = true;
+      discard();
       setStatus(statusEl, 'Input is empty; choose a non-empty file or enter hex/base64 bytes.', 'error');
       return;
     }
@@ -895,8 +903,7 @@ export function init(lu) {
       const bytes = await readFile(file, MAX_FILE_BYTES);
       loadBytes(bytes, file.name);
     } catch (err) {
-      currentBytes = null;
-      resultsEl.hidden = true;
+      discard();
       setStatus(statusEl, errorText(err), 'error');
     }
   });
@@ -913,16 +920,14 @@ export function init(lu) {
       const bytes = parseHex(hexInputEl.value);
       loadBytes(bytes, 'hex-input.txt');
     } catch (err) {
-      currentBytes = null;
-      resultsEl.hidden = true;
+      discard();
       setStatus(statusEl, errorText(err), 'error');
     }
   });
 
   $('#ec-hex-clear').addEventListener('click', () => {
     hexInputEl.value = '';
-    currentBytes = null;
-    resultsEl.hidden = true;
+    discard();
     setStatus(statusEl, '', 'info');
   });
 
@@ -931,16 +936,14 @@ export function init(lu) {
       const bytes = parseBase64(b64InputEl.value);
       loadBytes(bytes, 'base64-input.txt');
     } catch (err) {
-      currentBytes = null;
-      resultsEl.hidden = true;
+      discard();
       setStatus(statusEl, errorText(err), 'error');
     }
   });
 
   $('#ec-b64-clear').addEventListener('click', () => {
     b64InputEl.value = '';
-    currentBytes = null;
-    resultsEl.hidden = true;
+    discard();
     setStatus(statusEl, '', 'info');
   });
 

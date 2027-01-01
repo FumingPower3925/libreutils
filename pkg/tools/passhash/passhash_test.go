@@ -1,6 +1,7 @@
 package passhash
 
 import (
+	"encoding/base64"
 	"strings"
 	"testing"
 )
@@ -113,5 +114,25 @@ func TestErrors(t *testing.T) {
 	}
 	if _, _, err := Verify("pw", highCost); err == nil {
 		t.Error("Verify accepted cost 18 bcrypt hash")
+	}
+}
+
+func TestArgon2PHCSizeCaps(t *testing.T) {
+	digest := "aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g"
+	ok := "$argon2id$v=19$m=4096,t=2,p=1$c2FsdHNhbHRzYWx0$" + digest
+	if _, err := ParseHash(ok); err != nil {
+		t.Fatalf("ordinary hash: %v", err)
+	}
+	longSalt := strings.Repeat("A", 4*((MaxParsedSaltBytes/3)+2)) // decodes to more than the cap
+	if _, err := ParseHash("$argon2id$v=19$m=4096,t=2,p=1$" + longSalt + "$" + digest); err == nil {
+		t.Error("a salt over the cap was accepted")
+	}
+	if _, err := ParseHash("$argon2id$v=19$m=4096,t=2,p=1$c2FsdHNhbHRzYWx0$" + strings.Repeat("A", MaxEncodedHashBytes)); err == nil {
+		t.Error("a hash over 4 KiB was accepted")
+	}
+	// Just under the salt cap still parses.
+	salt := base64.RawStdEncoding.EncodeToString(make([]byte, MaxParsedSaltBytes))
+	if _, err := ParseHash("$argon2id$v=19$m=4096,t=2,p=1$" + salt + "$" + digest); err != nil {
+		t.Errorf("a %d byte salt is allowed: %v", MaxParsedSaltBytes, err)
 	}
 }

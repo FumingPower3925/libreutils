@@ -43,7 +43,11 @@ const (
 	DefaultArgon2KeyLen    = uint32(32)
 	MinArgon2SaltLen       = 8
 	MaxArgon2SaltLen       = 32
-	DefaultArgon2SaltLen   = 16
+	// MaxEncodedHashBytes and MaxParsedSaltBytes bound a PHC string that is
+	// pasted in to be verified, so that a hash from elsewhere cannot be huge.
+	MaxEncodedHashBytes  = 4096
+	MaxParsedSaltBytes   = 128
+	DefaultArgon2SaltLen = 16
 
 	MinBcryptCost          = 4
 	MaxBcryptCost          = 14
@@ -225,6 +229,9 @@ func ParseHash(encoded string) (ParsedHash, error) {
 }
 
 func parseArgon2PHC(s string) (ParsedHash, error) {
+	if len(s) > MaxEncodedHashBytes {
+		return ParsedHash{}, fmt.Errorf("Argon2 hash is %d characters long, more than the %d allowed", len(s), MaxEncodedHashBytes)
+	}
 	parts := strings.Split(s, "$")
 	if len(parts) != 6 || parts[0] != "" {
 		return ParsedHash{}, errors.New("malformed Argon2 PHC string (expected $argon2id$v=19$m=...,t=...,p=...$salt$hash)")
@@ -295,6 +302,9 @@ func parseArgon2PHC(s string) (ParsedHash, error) {
 	salt, err := decodePHCBase64(parts[4])
 	if err != nil || len(salt) == 0 {
 		return ParsedHash{}, errors.New("invalid Base64 Argon2 salt")
+	}
+	if len(salt) > MaxParsedSaltBytes {
+		return ParsedHash{}, fmt.Errorf("Argon2 salt is %d bytes long, more than the %d allowed", len(salt), MaxParsedSaltBytes)
 	}
 	digest, err := decodePHCBase64(parts[5])
 	if err != nil || len(digest) < int(MinArgon2KeyLen) || len(digest) > int(MaxArgon2KeyLen) {

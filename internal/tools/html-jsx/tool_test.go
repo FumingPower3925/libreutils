@@ -2,6 +2,7 @@ package htmljsxtool
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/FumingPower3925/libreutils/internal/jstest"
@@ -33,6 +34,11 @@ func TestGoJSParity(t *testing.T) {
 		{Input: `<!-- oops`, Direction: htmljsx.DirHTMLToJSX},
 		{Input: `{/* oops`, Direction: htmljsx.DirJSXToHTML},
 		{Input: `<div style={bad}></div>`, Direction: htmljsx.DirJSXToHTML},
+		// Thousands of tags used to cost O(n squared) in line counting.
+		{Input: strings.Repeat("<a></a>\n", 15_000), Direction: htmljsx.DirHTMLToJSX},
+		{Input: strings.Repeat("<a></a>\n", 15_000), Direction: htmljsx.DirJSXToHTML},
+		{Input: strings.Repeat("<a>\n", 3_000) + "</b>", Direction: htmljsx.DirHTMLToJSX},
+		{Input: strings.Repeat("<a>\n", 3_000), Direction: htmljsx.DirJSXToHTML},
 	}
 
 	var out struct {

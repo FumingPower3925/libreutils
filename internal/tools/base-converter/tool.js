@@ -190,7 +190,10 @@ export function init(lu) {
 
   const baseOfCustom = () => {
     const text = customBase.value.trim();
-    const base = /^-?\d+$/.test(text) ? Number(text) : Number.NaN;
+    // Say what is wrong in words: the raw text may be empty or not a number
+    // at all, and a message about "base NaN" would tell the reader nothing.
+    if (!/^-?\d{1,9}$/.test(text)) throw new Error('Enter a whole number base from 2 to 36.');
+    const base = Number(text);
     checkBase(base);
     return base;
   };
@@ -331,7 +334,8 @@ export function init(lu) {
       const op = button.dataset.op;
       try {
         const text = amountInput.value.trim();
-        const amount = op === 'not' ? 0 : (/^\d+$/.test(text) ? Number(text) : Number.NaN);
+        if (op !== 'not' && !/^\d{1,9}$/.test(text)) throw new Error(`Enter a whole number of bits from 0 to ${width()}.`);
+        const amount = op === 'not' ? 0 : Number(text);
         value = apply(value, width(), op, amount);
       } catch (err) {
         lu.setStatus(status, lu.errorText(err), 'error');

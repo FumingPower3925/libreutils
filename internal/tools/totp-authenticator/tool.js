@@ -502,6 +502,10 @@ export function init(lu) {
           throw new Error('counter must be a non-negative integer');
         }
         const counter = Number(rawCounter);
+        // The next code is counter + 1, so that must stay an exact integer too.
+        if (!Number.isSafeInteger(counter) || counter < 0 || !Number.isSafeInteger(counter + 1)) {
+          throw new Error(`counter must be a whole number from 0 to ${Number.MAX_SAFE_INTEGER - 1}`);
+        }
         const current = await hotp(decoded.bytes, counter, digits, alg);
         const next = await hotp(decoded.bytes, counter + 1, digits, alg);
         const prev = counter > 0 ? await hotp(decoded.bytes, counter - 1, digits, alg) : '';
@@ -629,7 +633,8 @@ export function init(lu) {
 
   counterIncBtn.addEventListener('click', () => {
     const cur = Number(counterEl.value);
-    counterEl.value = String(Number.isFinite(cur) && cur >= 0 ? Math.floor(cur) + 1 : 0);
+    const next = Number.isFinite(cur) && cur >= 0 ? Math.floor(cur) + 1 : 0;
+    counterEl.value = String(Number.isSafeInteger(next + 1) ? next : Number.MAX_SAFE_INTEGER - 1);
     refreshGenerator();
   });
 

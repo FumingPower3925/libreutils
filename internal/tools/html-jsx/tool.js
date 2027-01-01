@@ -136,6 +136,31 @@ function lineColAt(s, offset) {
   return [line, col];
 }
 
+// Answers lineColAt for offsets that mostly grow, by continuing from the last
+// answer instead of counting from the start each time, so converting a
+// document with many tags costs O(length), not O(length * tags).
+function makeLineTracker(s) {
+  let off = 0;
+  let line = 1;
+  let col = 1;
+  return (offset) => {
+    if (offset < off) {
+      off = 0;
+      line = 1;
+      col = 1;
+    }
+    for (; off < offset && off < s.length; off++) {
+      if (s.charCodeAt(off) === 10) {
+        line++;
+        col = 1;
+      } else {
+        col++;
+      }
+    }
+    return [line, col];
+  };
+}
+
 function isSpace(c) {
   return c === 32 || c === 9 || c === 10 || c === 13 || c === 12;
 }
@@ -562,6 +587,7 @@ function convertHTMLToJSX(input, wrap, componentName) {
 
   const n = input.length;
   let i = 0;
+  const lineAt = makeLineTracker(input);
   while (i < n) {
     if (input[i] !== '<') {
       const start = i;
@@ -571,7 +597,7 @@ function convertHTMLToJSX(input, wrap, componentName) {
     }
 
     const start = i;
-    const [startLine, startCol] = lineColAt(input, start);
+    const [startLine, startCol] = lineAt(start);
 
     if (input.startsWith('<!--', i)) {
       const end = input.indexOf('-->', i + 4);
@@ -685,6 +711,7 @@ function convertJSXToHTML(input) {
 
   const n = input.length;
   let i = 0;
+  const lineAt = makeLineTracker(input);
   while (i < n) {
     if (input[i] === '{') {
       let j = i + 1;
@@ -716,7 +743,7 @@ function convertJSXToHTML(input) {
     }
 
     const start = i;
-    const [startLine, startCol] = lineColAt(input, start);
+    const [startLine, startCol] = lineAt(start);
 
     if (i + 1 < n && input[i + 1] === '>') {
       stack.push({ name: '', offset: start, line: startLine, col: startCol });

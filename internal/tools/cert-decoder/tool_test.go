@@ -11,6 +11,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/pem"
+	"fmt"
 	"math/big"
 	"net"
 	"net/url"
@@ -126,6 +127,12 @@ func TestScriptMatchesEngine(t *testing.T) {
 		{"csr", []byte("-----BEGIN CERTIFICATE REQUEST-----\nAAAA\n-----END CERTIFICATE REQUEST-----\n"), now.Unix()},
 		{"broken PEM", []byte("-----BEGIN CERTIFICATE-----\nAAAA\n"), now.Unix()},
 		{"truncated DER", []byte{0x30, 0x82, 0x01, 0x00, 0x30, 0x02}, now.Unix()},
+		{"chain PEM with CRLF line ends", bytes.ReplaceAll(chainPEM, []byte("\n"), []byte("\r\n")), now.Unix()},
+		{"text before and between blocks", append(append([]byte("Subject: x\n"), leafPEM...), append([]byte("\nsome note\n"), caPEM...)...), now.Unix()},
+		// Thousands of BEGIN lines and no END: this must fail at once, not
+		// after a scan to the end of the text for each of them.
+		{"many BEGIN lines and no END", bytes.Repeat([]byte("-----BEGIN CERTIFICATE-----\nAAAA\n"), 20_000), now.Unix()},
+		{"many BEGIN lines of different labels", []byte(manyLabels(5_000)), now.Unix()},
 	}
 
 	reqCases := make([]map[string]any, len(cases))
@@ -220,4 +227,13 @@ func TestScriptMatchesEngine(t *testing.T) {
 			}
 		}
 	}
+}
+
+// manyLabels is n BEGIN lines, each with a label of its own and none closed.
+func manyLabels(n int) string {
+	var b strings.Builder
+	for i := range n {
+		fmt.Fprintf(&b, "-----BEGIN CERT %d-----\nAAAA\n", i)
+	}
+	return b.String()
 }

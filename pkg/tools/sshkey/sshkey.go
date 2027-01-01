@@ -601,7 +601,7 @@ func (r *wireReader) readString() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if int(n) > r.remaining() {
+	if uint64(n) > uint64(r.remaining()) {
 		return nil, errors.New("truncated SSH wire field")
 	}
 	out := r.b[r.off : r.off+int(n)]

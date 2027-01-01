@@ -64,6 +64,7 @@ func page() g.Node {
 				ui.Button("wc-copy", "Copy stats summary", "secondary"),
 				ui.Button("wc-clear", "Clear", "quiet"),
 			),
+			ui.Status("wc-status"),
 			h.P(h.ID("wc-empty"), h.Class("hint"), g.Text("Nothing to count yet. Type or paste some text, or load the sample.")),
 			h.Dl(h.Class("wc-tiles"), g.Group(cells)),
 			ui.Label("Top keywords"),

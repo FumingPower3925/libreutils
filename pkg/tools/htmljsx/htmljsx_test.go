@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestHTMLToJSX(t *testing.T) {
@@ -128,4 +129,37 @@ func FuzzConvert(f *testing.F) {
 		_, _ = Convert(s, Options{Direction: DirHTMLToJSX, WrapComponent: true})
 		_, _ = Convert(s, Options{Direction: DirJSXToHTML})
 	})
+}
+
+func TestManyTagsConvertQuickly(t *testing.T) {
+	html := strings.Repeat("<a></a>\n", 15_000)
+	start := time.Now()
+	res, err := Convert(html, Options{Direction: DirHTMLToJSX})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d > 500*time.Millisecond {
+		t.Errorf("15,000 tags took %v, want well under 50 ms of work", d)
+	}
+	if strings.Count(res.Output, "<a></a>") != 15_000 {
+		t.Errorf("converted %d tags, want 15000", strings.Count(res.Output, "<a></a>"))
+	}
+	start = time.Now()
+	if _, err := Convert(strings.Repeat("<a></a>\n", 15_000), Options{Direction: DirJSXToHTML}); err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d > 500*time.Millisecond {
+		t.Errorf("JSX to HTML on 15,000 tags took %v", d)
+	}
+}
+
+func TestLineTrackerMatchesLineColAt(t *testing.T) {
+	s := "ab\ncd\n\nefg"
+	tr := newLineTracker(s)
+	for _, off := range []int{0, 1, 3, 4, 7, 5, 2, 10, 20, 0} {
+		wl, wc := lineColAt(s, off)
+		if gl, gc := tr.at(off); gl != wl || gc != wc {
+			t.Errorf("at(%d) = %d:%d, want %d:%d", off, gl, gc, wl, wc)
+		}
+	}
 }

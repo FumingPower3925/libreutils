@@ -94,6 +94,9 @@ func TestScriptMatchesEngine(t *testing.T) {
 			"The cat sat on the mat. The dog ran to the man. It was a fun day.", strings.Repeat("word ", 450), strings.Repeat("w ", 100), strings.Repeat("a. ", 1000),
 			"Line one\nLine two\n\n\nLine three  \n   \nLine four\n", "tail\n", "\ntop", "-- -- - 'x' -x- x-", "1,000,000.50 and 3,14 and 1.2.3 and 4,,5", "Mr. Smith went to Washington. He arrived at 5 p.m. Then left.",
 			wordcount.SampleText, strings.Repeat("lorem ipsum dolor sit amet ", 40),
+			// One token of 160,000 characters: spreading it into String.fromCodePoint
+			// used to exceed the call stack.
+			strings.Repeat("a", 160_000), strings.Repeat("Éa", 100_000) + " x", strings.Repeat("ab", 80_000) + "\n\n" + strings.Repeat("cd", 80_000),
 		},
 		Words: []string{"the", "cat", "table", "little", "make", "made", "created", "walked", "houses", "boxes", "beautiful", "queue", "3.14", "rhythm", "Über", "a", "fire", "people", "wanted", "plays", "don't", "well-known", "café", "naïve", "ÀÉÎ", "Ærø", "日本語", "x", "bye", "free", "see", "apple", "cables", "rules", "ties", "changes", "judges"},
 		Usage: [][2]int{{0, 160}, {143, 160}, {144, 160}, {160, 160}, {161, 160}, {54, 60}, {0, 1}, {1, 1}, {2, 1}, {9, 10}, {8, 10}},

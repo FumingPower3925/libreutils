@@ -2,6 +2,7 @@ package codeformatter
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/FumingPower3925/libreutils/internal/jstest"
@@ -40,6 +41,15 @@ func TestGoJSParity(t *testing.T) {
 		parityCase{Input: "const t = `oops", Language: "js", Mode: "minify", Indent: "2"},
 		parityCase{Input: `const r = /oops`, Language: "js", Mode: "minify", Indent: "2"},
 		parityCase{Input: `function f() { return 1;`, Language: "js", Mode: "beautify", Indent: "2"},
+		// Nesting far beyond the limit, exactly at it and just past it.
+		parityCase{Input: strings.Repeat("`${", 100), Language: "js", Mode: "beautify", Indent: "2"},
+		parityCase{Input: strings.Repeat("`${", 20_000), Language: "js", Mode: "minify", Indent: "2"},
+		parityCase{Input: nestedTemplate(codefmt.MaxTemplateDepth + 1), Language: "js", Mode: "minify", Indent: "2"},
+		parityCase{Input: nestedTemplate(codefmt.MaxTemplateDepth + 2), Language: "js", Mode: "minify", Indent: "2"},
+		// Thousands of selectors that each need a look ahead.
+		parityCase{Input: strings.Repeat("a:hover, b:focus, c::before { color: red }\n", 3_000), Language: "css", Mode: "beautify", Indent: "2"},
+		parityCase{Input: strings.Repeat("a :hover, b (x, y), c::before { color: red }\n", 3_000), Language: "css", Mode: "minify", Indent: "2"},
+		parityCase{Input: strings.Repeat("(", 5_000) + "a { b: c }", Language: "css", Mode: "beautify", Indent: "2"},
 	)
 
 	var out struct {
@@ -81,4 +91,9 @@ func TestGoJSParity(t *testing.T) {
 			t.Errorf("case %d mismatch:\nGo: %+v\nJS: %+v", i, goRes, js.OK)
 		}
 	}
+}
+
+// nestedTemplate is a well-formed template literal nested depth levels deep.
+func nestedTemplate(depth int) string {
+	return strings.Repeat("`${", depth) + "1" + strings.Repeat("}`", depth)
 }

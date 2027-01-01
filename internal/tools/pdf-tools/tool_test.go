@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"compress/zlib"
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/FumingPower3925/libreutils/internal/jstest"
@@ -129,5 +131,119 @@ func TestScriptMatchesEngine(t *testing.T) {
 	}
 	if got.BadRangeErr == "" || got.NotPDFErr == "" || got.EncryptedErr == "" {
 		t.Errorf("expected error diagnostics, got badRange=%q notPDF=%q enc=%q", got.BadRangeErr, got.NotPDFErr, got.EncryptedErr)
+	}
+}
+
+// buildXRefStreamPDF writes a PDF 1.5 file. objs holds the body of every
+// uncompressed object by number, and compressed maps an object number to the
+// object stream and index that the cross-reference stream claims it lives in.
+func buildXRefStreamPDF(objs map[int]string, compressed map[int][2]int) []byte {
+	var buf bytes.Buffer
+	buf.WriteString("%PDF-1.5\n")
+	highest := 0
+	for n := range objs {
+		highest = max(highest, n)
+	}
+	for n := range compressed {
+		highest = max(highest, n)
+	}
+	xrefNum := highest + 1
+	offsets := map[int]int{}
+	for n := 1; n <= highest; n++ {
+		body, ok := objs[n]
+		if !ok {
+			continue
+		}
+		offsets[n] = buf.Len()
+		fmt.Fprintf(&buf, "%d 0 obj\n%s\nendobj\n", n, body)
+	}
+	xrefOff := buf.Len()
+	var rows bytes.Buffer
+	for n := 0; n <= xrefNum; n++ {
+		switch {
+		case n == xrefNum:
+			rows.Write([]byte{1, byte(xrefOff >> 16), byte(xrefOff >> 8), byte(xrefOff), 0})
+		case offsets[n] > 0:
+			o := offsets[n]
+			rows.Write([]byte{1, byte(o >> 16), byte(o >> 8), byte(o), 0})
+		case compressed[n][0] > 0:
+			c := compressed[n]
+			rows.Write([]byte{2, 0, 0, byte(c[0]), byte(c[1])})
+		default:
+			rows.Write([]byte{0, 0, 0, 0, 0})
+		}
+	}
+	fmt.Fprintf(&buf, "%d 0 obj\n<< /Type /XRef /Size %d /Root 1 0 R /W [1 3 1] /Length %d >>\nstream\n", xrefNum, xrefNum+1, rows.Len())
+	buf.Write(rows.Bytes())
+	buf.WriteString("\nendstream\nendobj\n")
+	fmt.Fprintf(&buf, "startxref\n%d\n%%%%EOF\n", xrefOff)
+	return buf.Bytes()
+}
+
+func emptyZlib() string {
+	var b bytes.Buffer
+	zw := zlib.NewWriter(&b)
+	_ = zw.Close()
+	return b.String()
+}
+
+// hostilePDFs are small files built to make a careless parser recurse without
+// end or allocate gigabytes.
+func hostilePDFs() map[string][]byte {
+	empty := emptyZlib()
+	return map[string][]byte{
+		// The catalog is a stream whose /Length is the catalog itself.
+		"cyclicLength": buildXRefStreamPDF(map[int]string{
+			1: "<< /Type /Catalog /Pages 2 0 R /Length 1 0 R >>\nstream\nabc\nendstream",
+		}, nil),
+		// The object stream that should hold the catalog is stored inside itself.
+		"selfObjStm": buildXRefStreamPDF(nil, map[int][2]int{1: {3, 0}, 3: {3, 1}}),
+		// Two object streams that live in each other.
+		"loopObjStm": buildXRefStreamPDF(nil, map[int][2]int{1: {3, 0}, 3: {4, 0}, 4: {3, 1}}),
+		// An empty object stream with a predictor that asks for 2 GB rows.
+		"emptyPredictor": buildXRefStreamPDF(map[int]string{
+			3: fmt.Sprintf("<< /Type /ObjStm /N 1 /First 0 /Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns 2000000000 >> /Length %d >>\nstream\n%s\nendstream", len(empty), empty),
+		}, map[int][2]int{1: {3, 0}}),
+		// A predictor with parameters that cannot be real.
+		"badPredictor": buildXRefStreamPDF(map[int]string{
+			3: fmt.Sprintf("<< /Type /ObjStm /N 1 /First 0 /Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns 4 /Colors 99 >> /Length %d >>\nstream\n%s\nendstream", len(empty), empty),
+		}, map[int][2]int{1: {3, 0}}),
+		// An object stream that claims two billion objects.
+		"hugeObjStm": buildXRefStreamPDF(map[int]string{
+			3: "<< /Type /ObjStm /N 2000000000 /First 0 /Length 4 >>\nstream\n1 0 \nendstream",
+		}, map[int][2]int{1: {3, 0}}),
+	}
+}
+
+func TestHostilePDFsFailCleanly(t *testing.T) {
+	files := hostilePDFs()
+	for name, data := range files {
+		if len(data) > 1024 {
+			t.Errorf("%s is %d bytes, want a tiny file", name, len(data))
+		}
+		_, err := pdftool.Parse(data)
+		if err == nil {
+			t.Errorf("Go: %s parsed without an error", name)
+		} else if !errors.Is(err, pdftool.ErrCorrupt) {
+			t.Errorf("Go: %s error = %v, want ErrCorrupt", name, err)
+		}
+	}
+
+	in := map[string]string{}
+	for name, data := range files {
+		in[name] = base64.StdEncoding.EncodeToString(data)
+	}
+	var got map[string]string
+	jstest.Run(t, "testdata/hostile.mjs", in, &got)
+	for name := range files {
+		msg, ok := got[name]
+		switch {
+		case !ok:
+			t.Errorf("JS: %s missing from the result", name)
+		case msg == "":
+			t.Errorf("JS: %s parsed without an error", name)
+		case strings.Contains(msg, "call stack") || strings.Contains(msg, "allocation"):
+			t.Errorf("JS: %s raised %q, want a clean corruption error", name, msg)
+		}
 	}
 }

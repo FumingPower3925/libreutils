@@ -1,6 +1,8 @@
 // JavaScript / CSS / HTML Minifier & Beautifier: mirrors pkg/tools/codefmt.
 
 export const MAX_INPUT_BYTES = 1 << 20;
+// How deeply template literals may nest inside the ${...} of one another.
+export const MAX_TEMPLATE_DEPTH = 64;
 
 export const SAMPLES = {
   html: `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Demo</title><style>.card{width:calc(100% - 2rem);padding:1rem;}</style></head><body><!-- hero --><main class="card"><h1>Hello</h1><p>Keep <strong>inline</strong> spacing.</p><pre>  line 1\n    line 2  </pre></main><script>const msg=\`hi \${1 + 2}\`;const re=/[a-z]+\\/test/gi;console.log(msg,re);</script></body></html>`,
@@ -243,18 +245,33 @@ function validateCSSBalance(tokens) {
   }
 }
 
-function isCSSBlockStart(tokens, idx) {
-  let paren = 0;
-  for (let k = idx; k < tokens.length; k++) {
+// For every token position: does a '{' come before the next ';' or '}' at
+// parenthesis depth 0 when reading on from that token? One backward pass fills
+// the whole table, so each lookup is O(1) instead of a scan to the end of the
+// rule (which made selector-heavy CSS quadratic).
+function cssBlockStarts(tokens) {
+  const n = tokens.length;
+  const closeOf = new Int32Array(n).fill(-1);
+  const open = [];
+  for (let k = 0; k < n; k++) {
     const t = tokens[k];
-    if (t.kind === CSS_PUNCT) {
-      if (t.raw === '(') paren++;
-      else if (t.raw === ')') { if (paren > 0) paren--; }
-      else if (t.raw === '{' && paren === 0) return true;
-      else if ((t.raw === ';' || t.raw === '}') && paren === 0) return false;
-    }
+    if (t.kind !== CSS_PUNCT) continue;
+    if (t.raw === '(') open.push(k);
+    else if (t.raw === ')' && open.length > 0) closeOf[open.pop()] = k;
   }
-  return false;
+  const res = new Uint8Array(n + 1);
+  for (let k = n - 1; k >= 0; k--) {
+    const t = tokens[k];
+    res[k] = res[k + 1];
+    if (t.kind !== CSS_PUNCT) continue;
+    if (t.raw === '(') {
+      // Everything up to the matching ')' is inside parentheses; an unmatched
+      // '(' swallows the rest of the input.
+      res[k] = closeOf[k] >= 0 ? res[closeOf[k] + 1] : 0;
+    } else if (t.raw === '{') res[k] = 1;
+    else if (t.raw === ';' || t.raw === '}') res[k] = 0;
+  }
+  return (idx) => idx >= 0 && idx < n + 1 && res[idx] === 1;
 }
 
 function minifyCSS(tokens) {
@@ -271,6 +288,7 @@ function minifyCSS(tokens) {
   const mathStack = [];
   const inMath = () => mathStack.some(Boolean);
   const n = clean.length;
+  const blockStart = cssBlockStarts(clean);
 
   for (let i = 0; i < n; i++) {
     const t = clean[i];
@@ -310,7 +328,7 @@ function minifyCSS(tokens) {
         ((prev.kind === CSS_OP && (prev.raw === '>' || prev.raw === '~' || prev.raw === '+')) ||
           (next.kind === CSS_OP && (next.raw === '>' || next.raw === '~' || next.raw === '+')))
       ) continue;
-      if (next.kind === CSS_PUNCT && next.raw === ':' && !isCSSBlockStart(clean, i + 1)) continue;
+      if (next.kind === CSS_PUNCT && next.raw === ':' && !blockStart(i + 1)) continue;
       out += ' ';
       continue;
     }
@@ -320,6 +338,7 @@ function minifyCSS(tokens) {
 }
 
 function beautifyCSS(tokens, indentUnit) {
+  const blockStart = cssBlockStarts(tokens);
   let out = '';
   let indent = 0;
   let lineStart = true;
@@ -405,7 +424,7 @@ function beautifyCSS(tokens, indentUnit) {
     if (t.kind === CSS_PUNCT && t.raw === ':') {
       out += ':';
       lineStart = false;
-      if (mathStack.length > 0 || (indent > 0 && !isCSSBlockStart(tokens, i + 1))) {
+      if (mathStack.length > 0 || (indent > 0 && !blockStart(i + 1))) {
         inDecl = true;
         out += ' ';
       }
@@ -415,7 +434,7 @@ function beautifyCSS(tokens, indentUnit) {
       out += ',';
       lineStart = false;
       if (inDecl || mathStack.length > 0) out += ' ';
-      else if (isCSSBlockStart(tokens, i + 1)) newline(indent);
+      else if (blockStart(i + 1)) newline(indent);
       else out += ' ';
       continue;
     }
@@ -522,7 +541,10 @@ function lexJS(input) {
     }
   };
 
-  const scanTemplate = (startOff, startLine, startCol) => {
+  const scanTemplate = (startOff, startLine, startCol, nest) => {
+    if (nest > MAX_TEMPLATE_DEPTH) {
+      throw new CodeSyntaxError(`template literals nested deeper than ${MAX_TEMPLATE_DEPTH} levels`, startOff, startLine, startCol);
+    }
     advance(1);
     while (i < n) {
       if (input.charCodeAt(i) === 92 && i + 1 < n) {
@@ -566,7 +588,7 @@ function lexJS(input) {
             continue;
           }
           if (ch === 96) {
-            scanTemplate(i, line, col);
+            scanTemplate(i, line, col, nest + 1);
             continue;
           }
           if (ch === 47 && i + 1 < n && input.charCodeAt(i + 1) === 47) {
@@ -701,7 +723,7 @@ function lexJS(input) {
     }
 
     if (c === 96) {
-      scanTemplate(startOff, startLine, startCol);
+      scanTemplate(startOff, startLine, startCol, 0);
       const tok = { kind: JS_TEMPLATE, raw: input.slice(startOff, i), offset: startOff, line: startLine, col: startCol, precededByLine: preNL };
       tokens.push(tok);
       lastSig = tok;

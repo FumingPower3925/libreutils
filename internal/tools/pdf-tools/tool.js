@@ -207,10 +207,15 @@ function paeth(a, b, c) {
 }
 
 function undoPNGPredictor(data, cols, colors, bpc) {
+  if (data.length === 0) return data;
+  if (!Number.isInteger(colors) || colors < 1 || colors > 16 || ![1, 2, 4, 8, 16].includes(bpc)
+    || !Number.isInteger(cols) || cols < 1 || cols > MAX_INFLATE_BYTES) {
+    throw new Error('Invalid PNG predictor parameters.');
+  }
   const bpp = Math.max(1, Math.floor((colors * bpc + 7) / 8));
   const rowBytes = Math.floor((cols * colors * bpc + 7) / 8);
   const stride = rowBytes + 1;
-  if (stride <= 1 || data.length % stride !== 0) {
+  if (stride <= 1 || stride > data.length || data.length % stride !== 0) {
     throw new Error('Invalid PNG predictor row length.');
   }
   const rows = data.length / stride;
@@ -503,6 +508,9 @@ class PDFParser {
       if (lv) {
         if (lv.kind === 'int') length = lv.int;
         else if (lv.kind === 'ref' && this.doc) {
+          if (this.doc.inProgress.has(lv.objNum)) {
+            throw new Error(`PDF file is corrupted: stream /Length refers to its own object ${lv.objNum}.`);
+          }
           try {
             const res = this.doc.resolve(lv);
             if (res.kind === 'int') length = res.int;
@@ -590,9 +598,13 @@ function decodeStreamBytes(stm) {
   if (parms && parms.kind === 'dict') {
     const pred = dictGet(parms, 'Predictor');
     if (pred && pred.kind === 'int' && pred.int >= 10) {
-      const cols = dictGet(parms, 'Columns')?.int || 1;
-      const colors = dictGet(parms, 'Colors')?.int || 1;
-      const bpc = dictGet(parms, 'BitsPerComponent')?.int || 8;
+      const positive = (key, fallback) => {
+        const v = dictGet(parms, key);
+        return v && v.kind === 'int' && v.int > 0 ? v.int : fallback;
+      };
+      const cols = positive('Columns', 1);
+      const colors = positive('Colors', 1);
+      const bpc = positive('BitsPerComponent', 8);
       data = undoPNGPredictor(data, cols, colors, bpc);
     }
   }
@@ -623,6 +635,7 @@ export class PDFDocument {
     this.trailer = null;
     this.objCache = new Map();
     this.objStmCache = new Map();
+    this.inProgress = new Set(); // objects being parsed right now, to refuse cycles
     this.pages = [];
   }
 
@@ -656,29 +669,39 @@ export class PDFDocument {
     if (this.objCache.has(objNum)) return this.objCache.get(objNum);
     const entry = this.xref.get(objNum);
     if (!entry || !entry.inUse) return { kind: 'null' };
-    if (entry.kind === 2) return this.getObjectFromStream(entry.offset, objNum);
+    if (this.inProgress.has(objNum)) throw new Error(`PDF file is corrupted: cyclic reference to object ${objNum}.`);
+    this.inProgress.add(objNum);
+    try {
+      if (entry.kind === 2) return this.getObjectFromStream(entry.offset, objNum);
 
-    const absOff = this.headerOffset + entry.offset;
-    if (absOff < 0 || absOff >= this.data.length) {
-      throw new Error(`PDF file is corrupted: object ${objNum} offset out of bounds.`);
+      const absOff = this.headerOffset + entry.offset;
+      if (absOff < 0 || absOff >= this.data.length) {
+        throw new Error(`PDF file is corrupted: object ${objNum} offset out of bounds.`);
+      }
+      const p = new PDFParser(this.data, absOff, this);
+      p.skipWS();
+      const num = p.readInt();
+      p.skipWS();
+      const gen = p.readInt();
+      p.skipWS();
+      if (num !== objNum || gen === null || !p.matchKeyword('obj')) {
+        throw new Error(`PDF file is corrupted: invalid object header for ${objNum}.`);
+      }
+      const val = p.parseValue(0);
+      this.objCache.set(objNum, val);
+      return val;
+    } finally {
+      this.inProgress.delete(objNum);
     }
-    const p = new PDFParser(this.data, absOff, this);
-    p.skipWS();
-    const num = p.readInt();
-    p.skipWS();
-    const gen = p.readInt();
-    p.skipWS();
-    if (num !== objNum || gen === null || !p.matchKeyword('obj')) {
-      throw new Error(`PDF file is corrupted: invalid object header for ${objNum}.`);
-    }
-    const val = p.parseValue(0);
-    this.objCache.set(objNum, val);
-    return val;
   }
 
   getObjectFromStream(stmObjNum, targetObjNum) {
     if (this.objStmCache.has(stmObjNum)) {
       return this.objStmCache.get(stmObjNum).get(targetObjNum) ?? { kind: 'null' };
+    }
+    const stmEntry = this.xref.get(stmObjNum);
+    if (stmEntry && stmEntry.kind === 2) {
+      throw new Error(`PDF file is corrupted: /ObjStm ${stmObjNum} is stored inside an object stream.`);
     }
     const stmObj = this.getObject(stmObjNum);
     if (!stmObj || stmObj.kind !== 'stream') throw new Error(`PDF file is corrupted: invalid /ObjStm ${stmObjNum}.`);
@@ -690,6 +713,9 @@ export class PDFDocument {
     const decoded = decodeStreamBytes(stmObj);
     const first = firstVal.int;
     if (first > decoded.length) throw new Error(`PDF file is corrupted: /ObjStm ${stmObjNum} /First out of bounds.`);
+    if (nVal.int > MAX_OBJECTS || nVal.int > Math.floor(decoded.length / 2)) {
+      throw new Error(`PDF file is corrupted: /ObjStm ${stmObjNum} /N out of range.`);
+    }
 
     const hdr = new PDFParser(decoded.subarray(0, first), 0);
     const pairs = [];

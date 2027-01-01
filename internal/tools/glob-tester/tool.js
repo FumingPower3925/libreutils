@@ -3,6 +3,11 @@
 export const MAX_INPUT_BYTES = 1 << 20;
 export const MAX_BRACE_EXPANSIONS = 256;
 export const MAX_BRACE_DEPTH = 8;
+export const MAX_BRACE_GROUPS = 64; // top-level {...} groups in one pattern
+// Pattern tokens times path characters allowed for a pattern with a wildcard:
+// the table it fills has that many cells. A path of 4,096 characters (PATH_MAX)
+// against a pattern of 4,096 tokens is the most allowed.
+export const MAX_MATCH_CELLS = 1 << 24;
 
 export const MODE_GLOB = 'glob';
 export const MODE_GITIGNORE = 'gitignore';
@@ -98,86 +103,112 @@ function trimTrailingUnescapedSpaces(s) {
   return s.slice(0, end);
 }
 
+// Cuts a pattern into its top-level {a,b,c} groups and the literal tail after
+// the last one, in one left-to-right pass with no recursion, so a pattern made
+// of thousands of groups cannot overflow the stack.
+function splitBraceGroups(pat, lineNo) {
+  const groups = [];
+  let pos = 0;
+  for (;;) {
+    let openIdx = -1;
+    let inClass = false;
+    for (let i = pos; i < pat.length; i++) {
+      if (pat[i] === '\\' && i + 1 < pat.length) {
+        i++;
+        continue;
+      }
+      if (inClass) {
+        if (pat[i] === ']') inClass = false;
+        continue;
+      }
+      if (pat[i] === '[') {
+        inClass = true;
+        continue;
+      }
+      if (pat[i] === '{') {
+        openIdx = i;
+        break;
+      }
+      if (pat[i] === '}') {
+        throw new GlobSyntaxError("unexpected closing brace '}'", lineNo, i - pos + 1);
+      }
+    }
+    if (openIdx < 0) return { groups, tail: pat.slice(pos) };
+
+    let braceDepth = 0;
+    let closeIdx = -1;
+    const splits = [];
+    inClass = false;
+    for (let i = openIdx; i < pat.length && closeIdx < 0; i++) {
+      if (pat[i] === '\\' && i + 1 < pat.length) {
+        i++;
+        continue;
+      }
+      if (inClass) {
+        if (pat[i] === ']') inClass = false;
+        continue;
+      }
+      if (pat[i] === '[') {
+        inClass = true;
+        continue;
+      }
+      if (pat[i] === '{') braceDepth++;
+      else if (pat[i] === '}') {
+        braceDepth--;
+        if (braceDepth === 0) closeIdx = i;
+      } else if (pat[i] === ',' && braceDepth === 1) {
+        splits.push(i);
+      }
+    }
+    if (closeIdx < 0) throw new GlobSyntaxError("unclosed brace '{'", lineNo, openIdx - pos + 1);
+    if (groups.length >= MAX_BRACE_GROUPS) {
+      throw new GlobSyntaxError(`more than ${MAX_BRACE_GROUPS} brace groups in one pattern`, lineNo, openIdx - pos + 1);
+    }
+
+    const alts = [];
+    let start = openIdx + 1;
+    for (const sp of splits) {
+      alts.push(pat.slice(start, sp));
+      start = sp + 1;
+    }
+    alts.push(pat.slice(start, closeIdx));
+    groups.push({ prefix: pat.slice(pos, openIdx), alts, column: openIdx - pos + 1 });
+    pos = closeIdx + 1;
+  }
+}
+
 function expandBraces(pat, lineNo, depth) {
   if (depth > MAX_BRACE_DEPTH) {
     throw new GlobSyntaxError(`brace nesting exceeds maximum depth ${MAX_BRACE_DEPTH}`, lineNo, 1);
   }
-  let openIdx = -1;
-  let inClass = false;
-  for (let i = 0; i < pat.length; i++) {
-    if (pat[i] === '\\' && i + 1 < pat.length) {
-      i++;
-      continue;
-    }
-    if (inClass) {
-      if (pat[i] === ']') inClass = false;
-      continue;
-    }
-    if (pat[i] === '[') {
-      inClass = true;
-      continue;
-    }
-    if (pat[i] === '{') {
-      openIdx = i;
-      break;
-    }
-    if (pat[i] === '}') {
-      throw new GlobSyntaxError("unexpected closing brace '}'", lineNo, i + 1);
-    }
-  }
-  if (openIdx < 0) return [pat];
+  const { groups, tail } = splitBraceGroups(pat, lineNo);
+  if (groups.length === 0) return [pat];
 
-  let braceDepth = 0;
-  let closeIdx = -1;
-  const splits = [];
-  inClass = false;
-  for (let i = openIdx; i < pat.length; i++) {
-    if (pat[i] === '\\' && i + 1 < pat.length) {
-      i++;
-      continue;
+  const limitError = (column) => new GlobSyntaxError(`brace expansion exceeds limit of ${MAX_BRACE_EXPANSIONS} patterns`, lineNo, column);
+  const expanded = [];
+  let total = 1;
+  for (const g of groups) {
+    const list = [];
+    for (const alt of g.alts) {
+      for (const sub of expandBraces(alt, lineNo, depth + 1)) list.push(sub);
+      if (list.length > MAX_BRACE_EXPANSIONS) throw limitError(g.column);
     }
-    if (inClass) {
-      if (pat[i] === ']') inClass = false;
-      continue;
-    }
-    if (pat[i] === '[') {
-      inClass = true;
-      continue;
-    }
-    if (pat[i] === '{') braceDepth++;
-    else if (pat[i] === '}') {
-      braceDepth--;
-      if (braceDepth === 0) {
-        closeIdx = i;
-        break;
-      }
-    } else if (pat[i] === ',' && braceDepth === 1) {
-      splits.push(i);
-    }
+    expanded.push(list);
+    total *= list.length;
+    if (total > MAX_BRACE_EXPANSIONS) throw limitError(g.column);
   }
-  if (closeIdx < 0) throw new GlobSyntaxError("unclosed brace '{'", lineNo, openIdx + 1);
 
-  const prefix = pat.slice(0, openIdx);
-  const suffix = pat.slice(closeIdx + 1);
-  const alts = [];
-  let start = openIdx + 1;
-  for (const sp of splits) {
-    alts.push(pat.slice(start, sp));
-    start = sp + 1;
-  }
-  alts.push(pat.slice(start, closeIdx));
-
-  const suffixExpanded = expandBraces(suffix, lineNo, depth);
+  // The first group varies slowest, the last one fastest.
   const results = [];
-  for (const alt of alts) {
-    const altExpanded = expandBraces(alt, lineNo, depth + 1);
-    for (const a of altExpanded) {
-      for (const s of suffixExpanded) {
-        results.push(prefix + a + s);
-        if (results.length > MAX_BRACE_EXPANSIONS) {
-          throw new GlobSyntaxError(`brace expansion exceeds limit of ${MAX_BRACE_EXPANSIONS} patterns`, lineNo, openIdx + 1);
-        }
-      }
+  const idx = new Array(groups.length).fill(0);
+  for (let n = 0; n < total; n++) {
+    let out = '';
+    for (let i = 0; i < groups.length; i++) out += groups[i].prefix + expanded[i][idx[i]];
+    results.push(out + tail);
+    for (let i = idx.length - 1; i >= 0; i--) {
+      idx[i]++;
+      if (idx[i] < expanded[i].length) break;
+      idx[i] = 0;
     }
   }
   return results;
@@ -338,39 +369,87 @@ function matchClass(tok, cp) {
   return tok.negated ? !found : found;
 }
 
+// Fills a table from the last token to the first, keeping only the three rows
+// it looks at: O(path) memory and no recursion, however long the pattern is.
+// Whether a compiled pattern has a token that can match more or fewer than one character.
+const hasWildcard = (toks) => toks.some((t) => t.kind === TOK_STAR || t.kind === TOK_GLOBSTAR);
+
+// Refuses a pattern and a path whose matching table would have more than
+// MAX_MATCH_CELLS cells. A pattern without a wildcard is matched in one pass
+// and is never refused.
+function checkMatchBudget(rules, paths) {
+  for (const r of rules) {
+    let longest = 0;
+    for (const toks of r.expanded) if (hasWildcard(toks)) longest = Math.max(longest, toks.length);
+    if (longest === 0) continue;
+    for (const p of paths) {
+      let n = 0;
+      for (const _ of p) n++; // code points, as the engine counts runes
+      if (longest * n > MAX_MATCH_CELLS) {
+        throw new GlobSyntaxError(
+          `a pattern of ${longest} tokens with a wildcard cannot be matched against a path of ${n} characters (the limit is ${MAX_MATCH_CELLS} tokens times characters)`,
+          r.line,
+          1,
+        );
+      }
+    }
+  }
+}
+
 function matchTokens(toks, path) {
   const tn = toks.length;
   const pn = path.length;
-  const memo = new Uint8Array((tn + 1) * (pn + 1));
-
-  const dp = (ti, pi) => {
-    const idx = ti * (pn + 1) + pi;
-    if (memo[idx] !== 0) return memo[idx] === 2;
-    let ok = false;
-    if (ti === tn) {
-      ok = pi === pn;
-    } else if (toks[ti].kind === TOK_GLOBSTAR) {
-      if (ti + 1 < tn && toks[ti + 1].kind === TOK_LIT && toks[ti + 1].ch === 47 && dp(ti + 2, pi)) {
-        ok = true;
-      } else if (dp(ti + 1, pi)) {
-        ok = true;
-      } else if (pi < pn && dp(ti, pi + 1)) {
-        ok = true;
+  if (!hasWildcard(toks)) {
+    // Every token takes exactly one character: compare them in order.
+    if (tn !== pn) return false;
+    for (let i = 0; i < tn; i++) {
+      const tok = toks[i];
+      if (tok.kind === TOK_ANY_CHAR) {
+        if (path[i] === 47) return false;
+      } else if (tok.kind === TOK_CLASS) {
+        if (!matchClass(tok, path[i])) return false;
+      } else if (path[i] !== tok.ch) {
+        return false;
       }
-    } else if (toks[ti].kind === TOK_STAR) {
-      if (dp(ti + 1, pi)) ok = true;
-      else if (pi < pn && path[pi] !== 47 && dp(ti, pi + 1)) ok = true;
-    } else if (toks[ti].kind === TOK_ANY_CHAR) {
-      ok = pi < pn && path[pi] !== 47 && dp(ti + 1, pi + 1);
-    } else if (toks[ti].kind === TOK_CLASS) {
-      ok = pi < pn && matchClass(toks[ti], path[pi]) && dp(ti + 1, pi + 1);
-    } else if (toks[ti].kind === TOK_LIT) {
-      ok = pi < pn && path[pi] === toks[ti].ch && dp(ti + 1, pi + 1);
     }
-    memo[idx] = ok ? 2 : 1;
-    return ok;
-  };
-  return dp(0, 0);
+    return true;
+  }
+  // cur is row ti, next is row ti+1 and after is row ti+2; each holds one entry
+  // per path position 0..pn and says whether toks[ti..] matches path[pi..].
+  let cur = new Uint8Array(pn + 1);
+  let next = new Uint8Array(pn + 1);
+  let after = new Uint8Array(pn + 1);
+  next[pn] = 1; // no tokens left matches the end of the path only
+
+  for (let ti = tn - 1; ti >= 0; ti--) {
+    const tok = toks[ti];
+    const slashNext = tok.kind === TOK_GLOBSTAR && ti + 1 < tn && toks[ti + 1].kind === TOK_LIT && toks[ti + 1].ch === 47;
+    for (let pi = pn; pi >= 0; pi--) {
+      let ok = false;
+      switch (tok.kind) {
+        case TOK_GLOBSTAR:
+          ok = (slashNext && after[pi] === 1) || next[pi] === 1 || (pi < pn && cur[pi + 1] === 1);
+          break;
+        case TOK_STAR:
+          ok = next[pi] === 1 || (pi < pn && path[pi] !== 47 && cur[pi + 1] === 1);
+          break;
+        case TOK_ANY_CHAR:
+          ok = pi < pn && path[pi] !== 47 && next[pi + 1] === 1;
+          break;
+        case TOK_CLASS:
+          ok = pi < pn && matchClass(tok, path[pi]) && next[pi + 1] === 1;
+          break;
+        case TOK_LIT:
+          ok = pi < pn && path[pi] === tok.ch && next[pi + 1] === 1;
+          break;
+        default:
+          break;
+      }
+      cur[pi] = ok ? 1 : 0;
+    }
+    [cur, next, after] = [after, cur, next];
+  }
+  return next[0] === 1;
 }
 
 function matchRuleSingle(r, candidate, caseInsensitive) {
@@ -518,6 +597,8 @@ export function evaluateGlob(patternText, pathText, opts = {}) {
     const p = rawLine.replace(/\r+$/, '').trim();
     if (p) paths.push(p);
   }
+
+  checkMatchBudget(rules, paths);
 
   const summary = { total: paths.length, matched: 0, ignored: 0, reincluded: 0, unmatched: 0 };
   const results = paths.map((p) => {

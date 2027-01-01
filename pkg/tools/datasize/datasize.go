@@ -91,14 +91,15 @@ type Size struct {
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 
 // scanNumber splits text into a leading non-negative decimal number and the
-// rest, which is trimmed of white space.
-func scanNumber(text string) (*big.Rat, string, error) {
+// rest, which is trimmed of white space. noun ("size" or "speed") names what a
+// minus sign was put in front of.
+func scanNumber(text, noun string) (*big.Rat, string, error) {
 	text = strings.Trim(text, " \t\n\r")
 	if text == "" {
 		return nil, "", fmt.Errorf("enter a size")
 	}
 	if text[0] == '-' {
-		return nil, "", fmt.Errorf("a size cannot be negative")
+		return nil, "", fmt.Errorf("a %s cannot be negative", noun)
 	}
 	end, dots := 0, 0
 	for end < len(text) && (isDigit(text[end]) || text[end] == '.') {
@@ -128,7 +129,7 @@ func scanNumber(text string) (*big.Rat, string, error) {
 // unit takes the unit named by fallback; an empty fallback makes the unit
 // required.
 func Parse(text, fallback string) (Size, error) {
-	number, rest, err := scanNumber(text)
+	number, rest, err := scanNumber(text, "size")
 	if err != nil {
 		return Size{}, err
 	}
@@ -215,7 +216,7 @@ func Gap(level int) string {
 // returns it in bits per second. The unit is any unit of data followed by
 // "ps" or "/s"; a unit in lower case only (mbps, kbps) means bits.
 func ParseRate(text string) (*big.Rat, error) {
-	number, rest, err := scanNumber(text)
+	number, rest, err := scanNumber(text, "speed")
 	if err != nil {
 		return nil, err
 	}
@@ -248,7 +249,7 @@ func ParseEfficiency(text string) (*big.Rat, error) {
 	if text == "" {
 		return big.NewRat(100, 1), nil
 	}
-	number, rest, err := scanNumber(text)
+	number, rest, err := scanNumber(text, "size")
 	if err != nil || rest != "" {
 		return nil, fmt.Errorf("the efficiency must be a number above 0 and up to 100 percent")
 	}
