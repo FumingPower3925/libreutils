@@ -48,6 +48,8 @@ var toolGlyphs = map[string]glyphPath{
 	"csv-json": {"M3.5 4.5h17v15h-17zM3.5 9.5h17M3.5 14.5h17M9.5 4.5v15"},
 	// A split comparison frame: minus on the left, plus on the right.
 	"diff-checker": {"M3.5 4.5h17v15h-17zM12 4.5v15M5.75 12h4M14.25 12h4M16.25 10v4"},
+	// Two pages with a swap arrow between them: one document format becomes another.
+	"document-converter": {"M3.5 4.5h7v8h-7zM5.5 7.5h3M5.5 10h3M13.5 11.5h7v8h-7zM15.5 14.5h3M15.5 17h3M12 6.5h4.5a2 2 0 0 1 2 2V9.5M10.5 16.5H7.5a2 2 0 0 1-2-2V14"},
 	// A document with bidirectional encoding-conversion arrows.
 	"encoding-converter": {"M4 4.5h10l5 5V20H4zM14 4.5v5h5M8 13h8M13.5 10.5 16 13l-2.5 2.5M16 17H8M10.5 14.5 8 17l2.5 2.5"},
 	// A padlock.
@@ -96,6 +98,8 @@ var toolGlyphs = map[string]glyphPath{
 	"qr-code": {"M3.5 3.5h6v6h-6zM14.5 3.5h6v6h-6zM3.5 14.5h6v6h-6zM6.5 6.5h.01M17.5 6.5h.01M6.5 17.5h.01M14.5 14.5h2.5v2.5M18 18h2.5v2.5M14.5 20.5h1.5M20.5 14.5v1.5"},
 	// A regex literal: /.* / — two slashes around a dot and an asterisk.
 	"regex-tester": {"M6.5 4.5l-3.5 15M21 4.5l-3.5 15M8.5 15.25a1 1 0 1 0 0 2 1 1 0 1 0 0-2zM14 7v7M11 8.75l6 3.5M11 12.25l6-3.5"},
+	// A grid with a header row and an arrow leaving it: a sheet becomes another format.
+	"spreadsheet-converter": {"M3.5 4.5h11v10h-11zM3.5 8h11M8.5 4.5v10M16.5 10.5h4M18.5 8.5l2 2-2 2M3.5 18.5h17"},
 	// A database cylinder with query bands.
 	"sql-formatter": {"M5 7c0-1.65 3.13-3 7-3s7 1.35 7 3-3.13 3-7 3-7-1.35-7-3zM5 7v10c0 1.65 3.13 3 7 3s7-1.35 7-3V7M5 12c0 1.65 3.13 3 7 3s7-1.35 7-3"},
 	// A key with a bow ring and notched bit.

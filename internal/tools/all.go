@@ -26,6 +26,7 @@ import (
 	cssunits "github.com/FumingPower3925/libreutils/internal/tools/css-units"
 	csvjsonconverter "github.com/FumingPower3925/libreutils/internal/tools/csv-json"
 	diffchecker "github.com/FumingPower3925/libreutils/internal/tools/diff-checker"
+	documentconverter "github.com/FumingPower3925/libreutils/internal/tools/document-converter"
 	encodingconverter "github.com/FumingPower3925/libreutils/internal/tools/encoding-converter"
 	encryptiondecryption "github.com/FumingPower3925/libreutils/internal/tools/encryption-decryption"
 	envcompare "github.com/FumingPower3925/libreutils/internal/tools/env-compare"
@@ -50,6 +51,7 @@ import (
 	pdftools "github.com/FumingPower3925/libreutils/internal/tools/pdf-tools"
 	qrcode "github.com/FumingPower3925/libreutils/internal/tools/qr-code"
 	regextester "github.com/FumingPower3925/libreutils/internal/tools/regex-tester"
+	spreadsheetconverter "github.com/FumingPower3925/libreutils/internal/tools/spreadsheet-converter"
 	sqlformatter "github.com/FumingPower3925/libreutils/internal/tools/sql-formatter"
 	sshkeygen "github.com/FumingPower3925/libreutils/internal/tools/ssh-keygen"
 	subnetcalculator "github.com/FumingPower3925/libreutils/internal/tools/subnet-calculator"
@@ -83,6 +85,7 @@ var All = []registry.Tool{
 	cssunits.Tool,
 	csvjsonconverter.Tool,
 	diffchecker.Tool,
+	documentconverter.Tool,
 	encodingconverter.Tool,
 	encryptiondecryption.Tool,
 	envcompare.Tool,
@@ -107,6 +110,7 @@ var All = []registry.Tool{
 	pdftools.Tool,
 	qrcode.Tool,
 	regextester.Tool,
+	spreadsheetconverter.Tool,
 	sqlformatter.Tool,
 	sshkeygen.Tool,
 	subnetcalculator.Tool,

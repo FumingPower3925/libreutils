@@ -8826,3 +8826,226 @@ details.license > summary:hover {
     transition: none !important;
   }
 }
+
+/* Spreadsheet Converter ---------------------------------------------------- */
+
+.panes .sc-input,
+.sc-input,
+.sc-output {
+  min-height: 9rem;
+  white-space: pre;
+  overflow-wrap: normal;
+  overflow: auto;
+  tab-size: 4;
+}
+
+.sc-summary {
+  margin: 0 0 1rem;
+  padding: 0.375rem 0.75rem;
+  border-left: 2px solid var(--lu-ok-text);
+  border-radius: 0 3px 3px 0;
+  background: var(--lu-ok-bg);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--lu-ok-text);
+  overflow-wrap: anywhere;
+}
+
+.sc-tabs {
+  max-width: 100%;
+  margin-bottom: 1rem;
+}
+
+.sc-tabs .tab-btn {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sc-table th,
+.sc-table td {
+  max-width: 16rem;
+  overflow-wrap: anywhere;
+  font-size: 0.8125rem;
+}
+
+.sc-table td {
+  white-space: pre-wrap;
+}
+
+.sc-table .sc-rownum {
+  width: 1%;
+  color: var(--lu-text-muted);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.sc-table .sc-num {
+  text-align: right;
+}
+
+.sc-table .sc-header-row td {
+  font-weight: 600;
+}
+
+.sc-option {
+  min-width: 0;
+}
+
+.sc-option[hidden] {
+  display: none;
+}
+
+/* Document Converter ------------------------------------------------------- */
+
+.panes .dc-input,
+.dc-input,
+.dc-output {
+  min-height: 9rem;
+  white-space: pre;
+  overflow-wrap: normal;
+  overflow: auto;
+  tab-size: 4;
+}
+
+.dc-summary {
+  margin: 0 0 1rem;
+  padding: 0.375rem 0.75rem;
+  border-left: 2px solid var(--lu-ok-text);
+  border-radius: 0 3px 3px 0;
+  background: var(--lu-ok-bg);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--lu-ok-text);
+  overflow-wrap: anywhere;
+}
+
+.dc-banner,
+.dc-notes {
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--lu-warn-text);
+  border-radius: 3px;
+  background: var(--lu-warn-bg);
+  color: var(--lu-warn-text);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.dc-banner[hidden],
+.dc-notes[hidden] {
+  display: none;
+}
+
+.dc-banner p,
+.dc-notes p {
+  margin: 0;
+}
+
+.dc-banner-title,
+.dc-notes-title {
+  margin-bottom: 0.375rem;
+  font-weight: 600;
+}
+
+.dc-notes-list {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+.dc-preview {
+  max-height: 28rem;
+  margin-bottom: 1rem;
+  padding: 0.75rem 1rem;
+  overflow: auto;
+  border: 1px solid var(--lu-border);
+  border-radius: 3px;
+  background: var(--lu-bg-card);
+  color: var(--lu-text);
+  font-size: 0.875rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.dc-preview[hidden] {
+  display: none;
+}
+
+.dc-preview h1,
+.dc-preview h2,
+.dc-preview h3,
+.dc-preview h4,
+.dc-preview h5,
+.dc-preview h6 {
+  margin: 0.75rem 0 0.375rem;
+  line-height: 1.25;
+}
+
+.dc-preview h1 {
+  font-size: 1.25rem;
+}
+
+.dc-preview h2 {
+  font-size: 1.125rem;
+}
+
+.dc-preview h3,
+.dc-preview h4,
+.dc-preview h5,
+.dc-preview h6 {
+  font-size: 1rem;
+}
+
+.dc-preview p,
+.dc-preview ul,
+.dc-preview ol {
+  margin: 0 0 0.5rem;
+}
+
+.dc-preview ul,
+.dc-preview ol {
+  padding-left: 1.5rem;
+}
+
+.dc-link {
+  color: var(--lu-link);
+  text-decoration: underline;
+}
+
+.dc-code {
+  margin: 0 0 0.5rem;
+  padding: 0.5rem 0.75rem;
+  overflow: auto;
+  border-radius: 3px;
+  background: var(--lu-bg-subtle);
+  font-size: 0.8125rem;
+  white-space: pre;
+}
+
+.dc-quote {
+  margin: 0 0 0.5rem;
+  padding-left: 0.75rem;
+  border-left: 2px solid var(--lu-border-strong);
+  color: var(--lu-text-muted);
+}
+
+.dc-table th,
+.dc-table td {
+  max-width: 16rem;
+  overflow-wrap: anywhere;
+  font-size: 0.8125rem;
+}
+
+.dc-picture {
+  color: var(--lu-text-muted);
+  font-style: italic;
+}
+
+.dc-option {
+  min-width: 0;
+}
+
+.dc-option[hidden] {
+  display: none;
+}

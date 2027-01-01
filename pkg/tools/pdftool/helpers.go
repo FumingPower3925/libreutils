@@ -7,21 +7,6 @@ func (v Value) DictGet(key string) (Value, bool) {
 	return v.dictGet(key)
 }
 
-// Inherited returns an inherited page attribute (MediaBox, CropBox, Resources,
-// Rotate) collected while walking the page tree.
-func (p PageInfo) Inherited(key string) (Value, bool) {
-	if p.inherited == nil {
-		return Value{}, false
-	}
-	v, ok := p.inherited[key]
-	return v, ok
-}
-
-// Trailer returns the parsed trailer dictionary of d.
-func (d *Document) Trailer() Value {
-	return d.trailer
-}
-
 // ObjectCount returns the number of in-use entries in the document's xref table.
 func (d *Document) ObjectCount() int {
 	count := 0
