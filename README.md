@@ -16,7 +16,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/home-dark.png">
-  <img src="docs/assets/home-light.png" alt="The LibreUtils catalog: fifty-one numbered tools, a search bar and a category filter" width="100%">
+  <img src="docs/assets/home-light.png" alt="The LibreUtils catalog: fifty-seven numbered tools, a search bar and a category filter" width="100%">
 </picture>
 
 <sub>No upload · No account · No cookies · Works offline · Open source</sub>
@@ -57,7 +57,7 @@
 
 ## Tools
 
-Fifty-one tools, all running on your device. The runtime column says what does the work.
+Fifty-seven tools, all running on your device. The runtime column says what does the work.
 
 | Tool | What it does | Runtime |
 |------|--------------|---------|
@@ -65,6 +65,8 @@ Fifty-one tools, all running on your device. The runtime column says what does t
 | [**Archive Manager**](https://libreutils.org/tools/archive-manager/) | Open, search, preview and extract 15 archive formats, or create password-protected ones. | Go WASM |
 | [**ASCII Art & Box Drawing Generator**](https://libreutils.org/tools/ascii-art/) | Turn text into FIGlet-style banners and draw boxes and tables with Unicode or ASCII borders, ready to paste into code comments. | JavaScript |
 | [**Aspect Ratio Calculator**](https://libreutils.org/tools/aspect-ratio/) | Simplify a width and height to an exact ratio such as 16:9, see megapixels and orientation, resize proportionally and copy the CSS `aspect-ratio` rule. | JavaScript |
+| [**Audio Converter**](https://libreutils.org/tools/audio-converter/) | Convert audio between MP3, Ogg Opus, WAV, FLAC, WebM and M4A, with resampling, trimming and normalising. | JavaScript |
+| [**Batch Image Format Converter**](https://libreutils.org/tools/image-converter/) | Convert batches of images between PNG, JPEG, WebP, AVIF, BMP and multi-size ICO, with resize, matte fill, EXIF stripping and a ZIP download. | Browser Canvas |
 | [**Checksum Generator**](https://libreutils.org/tools/checksum-generator/) | 25 hashes of text or files of any size, and a one-paste verifier. | TinyGo WASM |
 | [**Chmod Permissions Calculator**](https://libreutils.org/tools/chmod-calculator/) | Tick permissions or type an octal or symbolic mode, read it back in every form, and copy the chmod commands. | JavaScript |
 | [**Color Studio**](https://libreutils.org/tools/color-studio/) | Convert HEX, RGB, HSL, HSV, CMYK and OKLCH, check WCAG contrast and extract palettes from images. | Browser Canvas |
@@ -75,6 +77,7 @@ Fifty-one tools, all running on your device. The runtime column says what does t
 | [**CSV and JSON Converter**](https://libreutils.org/tools/csv-json/) | Convert CSV, TSV, semicolon and pipe data to JSON and back, with delimiter detection, type inference and a table preview. | JavaScript |
 | [**Data Size and Byte Converter**](https://libreutils.org/tools/byte-converter/) | Convert between SI, IEC and bit units, see the 1000 vs 1024 gap and estimate transfer times. | JavaScript |
 | [**Diff Checker**](https://libreutils.org/tools/diff-checker/) | Compare two texts side by side or unified, and export a `.patch`. | JavaScript |
+| [**Document Converter**](https://libreutils.org/tools/document-converter/) | Convert Word documents, PDFs, Markdown, HTML and plain text to one another, with a structure preview and notes on what was lost. | JavaScript |
 | [**Encoding Detector and Converter**](https://libreutils.org/tools/encoding-converter/) | Detect BOMs, UTF-8 validity, Windows-1252, ISO-8859 and UTF-16/32, inspect byte offsets and convert text files. | JavaScript |
 | [**Encryption / Decryption**](https://libreutils.org/tools/encryption-decryption/) | Encrypt text and files with a password, key or keyfile. | Web Crypto + TinyGo WASM |
 | [**Favicon Generator**](https://libreutils.org/tools/favicon-generator/) | Make favicon.ico, PNG and Apple and Android icons, a web manifest and the HTML link tags from an image or monogram. | Browser Canvas |
@@ -96,11 +99,13 @@ Fifty-one tools, all running on your device. The runtime column says what does t
 | [**Open Graph Previewer**](https://libreutils.org/tools/og-preview/) | Parse, edit and validate Open Graph and Twitter Card tags and preview the social card without network calls. | JavaScript |
 | [**Password Generator**](https://libreutils.org/tools/password-generator/) | Random passwords and passphrases, with their exact entropy. | Web Crypto |
 | [**Password Hasher**](https://libreutils.org/tools/password-hasher/) | Generate and verify Argon2id, Argon2i and Bcrypt hashes in standard PHC and crypt formats. | TinyGo WASM |
+| [**PDF Converter & Compressor**](https://libreutils.org/tools/pdf-converter/) | Build PDFs from images, render PDF pages to PNG, JPEG or WebP, and compress PDFs with metadata stripping. | Browser Canvas |
 | [**PDF Merge, Split & Rotate**](https://libreutils.org/tools/pdf-tools/) | Merge PDFs, extract page ranges, split into files and rotate pages, all locally. | JavaScript |
 | [**Protobuf & MessagePack Decoder**](https://libreutils.org/tools/binary-decoder/) | Decode schemaless Protobuf payloads into a field tree and JSON, and decode or encode MessagePack from hex, Base64 or files. | JavaScript |
 | [**QR Code Generator & Reader**](https://libreutils.org/tools/qr-code/) | Generate QR codes for URLs, Wi-Fi, vCards and email as SVG or PNG, and decode QR images offline. | Browser Canvas |
 | [**Regex Tester and Explainer**](https://libreutils.org/tools/regex-tester/) | Test and replace with live match and group highlights, and read any pattern in plain English. | JavaScript |
 | [**Slug and Case Converter**](https://libreutils.org/tools/case-converter/) | Turn text into a URL slug, camelCase, snake_case, kebab-case, Title Case and every other case at once, line by line, with acronyms handled and accents transliterated. | JavaScript |
+| [**Spreadsheet Converter**](https://libreutils.org/tools/spreadsheet-converter/) | Convert XLSX and ODS spreadsheets to and from CSV, TSV, JSON and Markdown tables, with a sheet preview. | JavaScript |
 | [**SQL Formatter & Minifier**](https://libreutils.org/tools/sql-formatter/) | Format or minify Standard SQL, PostgreSQL, MySQL and SQLite with keyword casing and indent options. | JavaScript |
 | [**SSH Key Generator & Fingerprint**](https://libreutils.org/tools/ssh-keygen/) | Generate Ed25519, ECDSA and RSA SSH keypairs, or inspect a public key for its fingerprints and randomart. | Web Crypto |
 | [**SSL/TLS Certificate Decoder**](https://libreutils.org/tools/cert-decoder/) | Decode X.509 PEM and DER certificates or chains: subject, issuer, SANs, validity countdown and fingerprints. | Web Crypto |
@@ -111,6 +116,7 @@ Fifty-one tools, all running on your device. The runtime column says what does t
 | [**Unix Timestamp and Time Zone Converter**](https://libreutils.org/tools/timestamp-converter/) | Convert Unix timestamps and dates in any time zone, with a live clock and a world clock. | JavaScript |
 | [**URL Parser and Builder**](https://libreutils.org/tools/url-parser/) | Split a URL into its parts, edit any of them live and manage query parameters in a table. | JavaScript |
 | [**UUID / ULID Generator**](https://libreutils.org/tools/uuid-ulid/) | Generate UUID v4, v5 and v7 and ULIDs in bulk, then inspect and convert any UUID or ULID. | Web Crypto |
+| [**Video Converter and Compressor**](https://libreutils.org/tools/video-converter/) | Convert and compress MP4, WebM, MOV and MKV videos, export animated GIFs, strip audio or extract WAV and Ogg Opus audio. | JavaScript |
 | [**Word and Character Counter**](https://libreutils.org/tools/word-counter/) | Words, characters, UTF-8 bytes, graphemes, sentences and reading time, a Flesch readability estimate, top keywords and bars for SMS, meta and post length limits. | JavaScript |
 
 ## Run it

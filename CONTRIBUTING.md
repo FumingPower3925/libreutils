@@ -110,16 +110,18 @@ libreutils/
 │   ├── devserver/             # Local server that behaves like the hosting
 │   └── jstest/                # Runs browser scripts under Node.js for Go tests
 ├── pkg/tools/                 # The engines: plain Go, no syscall/js
-│   ├── archive/  asciiart/  aspectratio/  bindec/  caseconv/
-│   ├── certtool/  checksum/  chmodtool/  codefmt/  colortool/
-│   ├── configfmt/  crontool/  csseffects/  cssunit/  csvjson/
-│   ├── datasize/  diffcheck/  encodingconv/  envcmp/  envelope/
-│   ├── favicon/  globtool/  htmljsx/  httpheaders/  imagecompress/
-│   ├── jsonfmt/  jsontree/  jsontypes/  jwttool/  linetool/
-│   ├── loremgen/  mdtable/  metadatascrubber/  mockdata/  netcalc/
-│   ├── numbase/  ogmeta/  passhash/  password/  pdftool/  qrcode/
-│   ├── regextool/  sqlfmt/  sshkey/  svgopt/  textencode/  timestamp/
-│   └── totptool/  unicodeinfo/  urltool/  uuidulid/  wordcount/
+│   ├── archive/  asciiart/  aspectratio/  audioconv/  bindec/
+│   ├── caseconv/  certtool/  checksum/  chmodtool/  codefmt/
+│   ├── colortool/  configfmt/  crontool/  csseffects/  cssunit/
+│   ├── csvjson/  datasize/  diffcheck/  docconv/  encodingconv/
+│   ├── envcmp/  envelope/  favicon/  globtool/  htmljsx/
+│   ├── httpheaders/  imagecompress/  imgconv/  jsonfmt/  jsontree/
+│   ├── jsontypes/  jwttool/  linetool/  loremgen/  mdtable/
+│   ├── metadatascrubber/  mockdata/  netcalc/  numbase/  ogmeta/
+│   ├── ooxml/  passhash/  password/  pdfconv/  pdftool/
+│   ├── qrcode/  regextool/  sheetconv/  sqlfmt/  sshkey/
+│   ├── svgopt/  textencode/  timestamp/  totptool/  unicodeinfo/
+│   └── urltool/  uuidulid/  videoconv/  wordcount/
 ├── e2e/                       # End-to-end tests in headless Chromium, standard library only
 ├── magefiles/                 # Build, test, lint and check targets (own go.mod)
 └── docs/assets/               # README images and demo GIFs; not part of the site build
