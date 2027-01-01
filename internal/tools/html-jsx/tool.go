@@ -21,4 +21,14 @@ var Tool = registry.Tool{
 	Keywords:    []string{"html", "jsx", "react", "tsx", "convert", "converter", "classname", "svg", "style", "component"},
 	Page:        page,
 	Script:      script,
+	Ops: []registry.Op{
+		{
+			Name:        "convert",
+			Title:       "Convert HTML and JSX",
+			Description: "Convert markup between HTML and React JSX (1 MiB cap).",
+			InputSchema: `{"type":"object","properties":{"text":{"type":"string","description":"HTML or JSX markup."},"direction":{"type":"string","description":"Direction: html-to-jsx or jsx-to-html (default html-to-jsx).","enum":["html-to-jsx","jsx-to-html"]},"wrap_component":{"type":"boolean","description":"Wrap output in a React functional component."},"component_name":{"type":"string","description":"Component name when wrap_component is true."}},"required":["text"]}`,
+			ReadOnly:    true,
+			Idempotent:  true,
+		},
+	},
 }

@@ -30,4 +30,14 @@ var Tool = registry.Tool{
 	},
 	Page:   page,
 	Script: script,
+	Ops: []registry.Op{
+		{
+			Name:        "compress",
+			Title:       "Compress Image",
+			Description: "Compress and resize JPEG, PNG, WebP (decode), GIF, BMP, TIFF, or ICO to JPEG, PNG, GIF, ICO, or BMP. WebP/AVIF output and SVG rasterization are browser-only.",
+			InputSchema: `{"type":"object","properties":{"input_path":{"type":"string","description":"Input file path relative to root."},"input_base64":{"type":"string","description":"Inline base64 input (up to inline limit)."},"format":{"type":"string","description":"Output format: auto, jpeg, png, gif, ico, bmp (webp/avif return unsupported_in_native)."},"quality":{"type":"integer","description":"Quality 1..100 (default 82)."},"max_width":{"type":"integer","description":"Optional maximum width (proportional downscale only)."},"max_height":{"type":"integer","description":"Optional maximum height (proportional downscale only)."},"output_path":{"type":"string","description":"Output file path relative to root."},"overwrite":{"type":"boolean","description":"Allow replacing an existing output file (default false)."},"create_dirs":{"type":"boolean","description":"Create missing parent directories for output_path (default false)."}}}`,
+			Idempotent:  true,
+			Writes:      true,
+		},
+	},
 }

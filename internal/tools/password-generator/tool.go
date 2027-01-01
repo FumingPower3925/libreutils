@@ -24,4 +24,20 @@ var Tool = registry.Tool{
 	Page:        page,
 	Script:      script,
 	Data:        []registry.DataAsset{{Name: "wordlist.txt", Data: []byte(password.WordlistText())}},
+	Ops: []registry.Op{
+		{
+			Name:        "password",
+			Title:       "Generate Password",
+			Description: "Generate a cryptographically random password and its exact policy entropy.",
+			InputSchema: `{"type":"object","properties":{"length":{"type":"integer","description":"Password length (default 20)."},"uppercase":{"type":"boolean","description":"Include A-Z (default true)."},"lowercase":{"type":"boolean","description":"Include a-z (default true)."},"digits":{"type":"boolean","description":"Include 0-9 (default true)."},"symbols":{"type":"boolean","description":"Include symbols (default true)."},"exclude_ambiguous":{"type":"boolean","description":"Exclude visually ambiguous characters."}}}`,
+			ReadOnly:    true,
+		},
+		{
+			Name:        "passphrase",
+			Title:       "Generate Passphrase",
+			Description: "Generate a Diceware-style random passphrase and its exact entropy.",
+			InputSchema: `{"type":"object","properties":{"words":{"type":"integer","description":"Word count (default 6)."},"separator":{"type":"string","description":"Word separator (default '-')."},"capitalize":{"type":"boolean","description":"Capitalize each word."},"include_number":{"type":"boolean","description":"Append a random number to one word."}}}`,
+			ReadOnly:    true,
+		},
+	},
 }

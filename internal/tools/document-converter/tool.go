@@ -23,4 +23,14 @@ var Tool = registry.Tool{
 	Keywords:    []string{"document", "docx", "word", "pdf", "markdown", "html", "text", "txt", "convert", "converter", "office", "export", "import", "page", "paper", "a4", "letter", "heading", "table", "libreoffice"},
 	Page:        page,
 	Script:      script,
+	Ops: []registry.Op{
+		{
+			Name:        "convert",
+			Title:       "Convert Document",
+			Description: "Convert between DOCX, PDF (text extraction / PDF output), Markdown, HTML, and plain text.",
+			InputSchema: `{"type":"object","properties":{"input_path":{"type":"string","description":"Input file path relative to root."},"input_base64":{"type":"string","description":"Inline base64 input (up to inline limit)."},"text":{"type":"string","description":"Inline Markdown, HTML, or plain text document."},"source_name":{"type":"string","description":"Source filename hint for format detection (e.g. doc.md, doc.html, doc.docx)."},"target_format":{"type":"string","description":"Target format.","enum":["docx","pdf","html","md","txt"]},"page_size":{"type":"string","description":"Page size for PDF/DOCX output: a4 or letter.","enum":["a4","letter"]},"output_path":{"type":"string","description":"Output file path relative to root."},"overwrite":{"type":"boolean","description":"Allow replacing an existing output file (default false)."},"create_dirs":{"type":"boolean","description":"Create missing parent directories for output_path (default false)."}},"required":["target_format"]}`,
+			Idempotent:  true,
+			Writes:      true,
+		},
+	},
 }

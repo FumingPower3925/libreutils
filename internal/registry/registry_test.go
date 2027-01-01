@@ -184,6 +184,9 @@ func TestToolHelpers(t *testing.T) {
 	if tool.Path() != "/tools/sample-tool/" {
 		t.Errorf("Path = %q", tool.Path())
 	}
+	if tool.MCPName() != "sample_tool" {
+		t.Errorf("MCPName = %q, want sample_tool", tool.MCPName())
+	}
 	search := tool.SearchText()
 	for _, want := range []string{"sample tool", "exercise the checks", "text", "javascript", "test"} {
 		if !strings.Contains(search, want) {
@@ -192,5 +195,67 @@ func TestToolHelpers(t *testing.T) {
 	}
 	if search != strings.ToLower(search) {
 		t.Error("SearchText is not lower-case")
+	}
+}
+
+func TestOpValidation(t *testing.T) {
+	validOp := Op{
+		Name:        "format_text",
+		Title:       "Format Text",
+		Description: "Formats input text.",
+		InputSchema: `{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}`,
+		ReadOnly:    true,
+		Idempotent:  true,
+	}
+
+	tool := validTool()
+	tool.Ops = []Op{validOp}
+	if err := tool.Validate(); err != nil {
+		t.Fatalf("valid op was rejected: %v", err)
+	}
+
+	for name, tc := range map[string]struct {
+		ops  []Op
+		want string
+	}{
+		"invalid op name": {
+			ops:  []Op{{Name: "Bad-Name", Title: "T", Description: "D", InputSchema: `{"type":"object"}`}},
+			want: "invalid op name",
+		},
+		"duplicate op": {
+			ops:  []Op{validOp, validOp},
+			want: `op "format_text" is listed twice`,
+		},
+		"empty title": {
+			ops:  []Op{{Name: "run", Title: " ", Description: "D", InputSchema: `{"type":"object"}`}},
+			want: "title is empty",
+		},
+		"empty description": {
+			ops:  []Op{{Name: "run", Title: "Run", Description: "", InputSchema: `{"type":"object"}`}},
+			want: "description is empty",
+		},
+		"long description": {
+			ops:  []Op{{Name: "run", Title: "Run", Description: strings.Repeat("a", MaxOpDescription+1), InputSchema: `{"type":"object"}`}},
+			want: "description has",
+		},
+		"read-only and writes": {
+			ops:  []Op{{Name: "run", Title: "Run", Description: "D", InputSchema: `{"type":"object"}`, ReadOnly: true, Writes: true}},
+			want: "cannot be both read-only and writing",
+		},
+		"invalid schema json": {
+			ops:  []Op{{Name: "run", Title: "Run", Description: "D", InputSchema: `{bad`}},
+			want: "invalid JSON input schema",
+		},
+		"non-object schema": {
+			ops:  []Op{{Name: "run", Title: "Run", Description: "D", InputSchema: `{"type":"string"}`}},
+			want: `must declare type "object"`,
+		},
+	} {
+		tool := validTool()
+		tool.Ops = tc.ops
+		err := tool.Validate()
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want substring %q", name, err, tc.want)
+		}
 	}
 }

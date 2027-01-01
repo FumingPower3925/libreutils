@@ -22,4 +22,22 @@ var Tool = registry.Tool{
 	Keywords:    []string{"yaml", "toml", "json", "jsonc", "jsonl", "toon", "convert", "converter", "config", "configuration", "kubernetes", "cargo", "yml", "ndjson", "json lines", "format", "transform", "detect", "comments"},
 	Page:        page,
 	Script:      script,
+	Ops: []registry.Op{
+		{
+			Name:        "convert",
+			Title:       "Convert Config Format",
+			Description: "Convert between JSON, JSONC, JSON Lines, YAML, TOML, and TOON.",
+			InputSchema: `{"type":"object","properties":{"text":{"type":"string","description":"Configuration document text."},"from":{"type":"string","description":"Source format (default auto).","enum":["auto","json","jsonc","jsonl","yaml","toml","toon"]},"to":{"type":"string","description":"Target format.","enum":["json","jsonc","jsonl","yaml","toml","toon"]},"pretty":{"type":"boolean","description":"Pretty/block-style output (default true)."}},"required":["text","to"]}`,
+			ReadOnly:    true,
+			Idempotent:  true,
+		},
+		{
+			Name:        "detect",
+			Title:       "Detect Config Format",
+			Description: "Detect whether a text snippet is JSON, JSONC, JSONL, YAML, TOML, or TOON.",
+			InputSchema: `{"type":"object","properties":{"text":{"type":"string","description":"Configuration document text."}},"required":["text"]}`,
+			ReadOnly:    true,
+			Idempotent:  true,
+		},
+	},
 }

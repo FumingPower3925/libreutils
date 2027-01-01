@@ -22,4 +22,22 @@ var Tool = registry.Tool{
 	Modules:     []registry.WASMModule{{Name: "crypto-hash", Actions: []string{"hashInit", "hashText", "hashUpdate", "hashFinal", "hashAbort"}}},
 	Page:        page,
 	Script:      script,
+	Ops: []registry.Op{
+		{
+			Name:        "hash",
+			Title:       "Compute Checksums",
+			Description: "Compute one or more of 25 checksums/hashes over text, inline base64, or a streamed file.",
+			InputSchema: `{"type":"object","properties":{"text":{"type":"string","description":"Text to hash."},"input_path":{"type":"string","description":"Input file path relative to root."},"input_base64":{"type":"string","description":"Inline base64 input (up to inline limit)."},"algorithms":{"type":"array","description":"Algorithms (e.g. sha256, blake3, xxhash64); omit for defaults.","items":{"type":"string"}}}}`,
+			ReadOnly:    true,
+			Idempotent:  true,
+		},
+		{
+			Name:        "verify",
+			Title:       "Verify Checksum",
+			Description: "Verify a text or file against an expected digest.",
+			InputSchema: `{"type":"object","properties":{"text":{"type":"string","description":"Text to verify."},"input_path":{"type":"string","description":"Input file path relative to root."},"input_base64":{"type":"string","description":"Inline base64 input (up to inline limit)."},"algorithm":{"type":"string","description":"Hash algorithm name (e.g. sha256, blake3)."},"expected":{"type":"string","description":"Expected hex digest."}},"required":["algorithm","expected"]}`,
+			ReadOnly:    true,
+			Idempotent:  true,
+		},
+	},
 }

@@ -21,4 +21,14 @@ var Tool = registry.Tool{
 	Keywords:    []string{"sql", "format", "formatter", "beautify", "pretty", "minify", "postgresql", "mysql", "sqlite", "cte", "query"},
 	Page:        page,
 	Script:      script,
+	Ops: []registry.Op{
+		{
+			Name:        "format",
+			Title:       "Format or Minify SQL",
+			Description: "Format or minify Standard SQL, PostgreSQL, MySQL, or SQLite queries (1 MiB cap).",
+			InputSchema: `{"type":"object","properties":{"text":{"type":"string","description":"SQL query text."},"dialect":{"type":"string","description":"SQL dialect: standard, postgresql, mysql, sqlite.","enum":["standard","postgresql","mysql","sqlite"]},"mode":{"type":"string","description":"Mode: format or minify (default format).","enum":["format","minify"]},"keyword_case":{"type":"string","description":"Keyword casing: upper, lower, preserve.","enum":["upper","lower","preserve"]},"indent":{"type":"string","description":"Indent style: 2, 4, tab.","enum":["2","4","tab"]}},"required":["text"]}`,
+			ReadOnly:    true,
+			Idempotent:  true,
+		},
+	},
 }

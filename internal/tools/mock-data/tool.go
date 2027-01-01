@@ -22,4 +22,13 @@ var Tool = registry.Tool{
 	Keywords:    []string{"mock", "fake", "faker", "dummy", "sample", "test", "data", "generator", "random", "seed", "json", "jsonl", "csv", "schema", "fixture", "uuid", "name", "email", "seeded", "deterministic"},
 	Page:        page,
 	Script:      script,
+	Ops: []registry.Op{
+		{
+			Name:        "generate",
+			Title:       "Generate Mock Data",
+			Description: "Generate 1 to 500 rows of realistic fake data from a field schema as JSON, JSONL, or CSV.",
+			InputSchema: `{"type":"object","properties":{"fields":{"type":"array","description":"Schema field definitions ({name, type, min?, max?, decimals?, values?}).","items":{"type":"object"}},"count":{"type":"integer","description":"Number of rows (1..500, default 10)."},"seed":{"type":"string","description":"Optional seed string for deterministic output."},"format":{"type":"string","description":"Output format: json, jsonl, or csv (default json).","enum":["json","jsonl","csv"]},"pretty":{"type":"boolean","description":"Pretty-print JSON output (default true)."}},"required":["fields"]}`,
+			ReadOnly:    true,
+		},
+	},
 }

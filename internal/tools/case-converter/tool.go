@@ -22,4 +22,14 @@ var Tool = registry.Tool{
 	Keywords:    []string{"case", "converter", "slug", "slugify", "url", "camelcase", "pascalcase", "snake_case", "kebab-case", "screaming", "cobol", "dot", "path", "title", "sentence", "uppercase", "lowercase", "capitalize", "transliterate", "diacritics", "accents", "identifier", "naming", "batch"},
 	Page:        page,
 	Script:      script,
+	Ops: []registry.Op{
+		{
+			Name:        "convert",
+			Title:       "Convert Case and Slug",
+			Description: "Convert lines into URL slugs, camelCase, snake_case, kebab-case, PascalCase, Title Case, and more.",
+			InputSchema: `{"type":"object","properties":{"text":{"type":"string","description":"Text to convert (one or more lines)."},"separator":{"type":"string","description":"Slug separator: '-' or '_' (default '-').","enum":["-","_"]},"max_length":{"type":"integer","description":"Maximum slug length (0 for unlimited)."}},"required":["text"]}`,
+			ReadOnly:    true,
+			Idempotent:  true,
+		},
+	},
 }

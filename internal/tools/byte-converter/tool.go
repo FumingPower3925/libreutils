@@ -23,4 +23,14 @@ var Tool = registry.Tool{
 	Keywords:    []string{"bytes", "byte", "bits", "bit", "size", "data", "storage", "kilobyte", "megabyte", "gigabyte", "terabyte", "petabyte", "kib", "mib", "gib", "tib", "si", "iec", "1000", "1024", "bandwidth", "mbps", "gbps", "transfer", "download", "speed", "time", "convert"},
 	Page:        page,
 	Script:      script,
+	Ops: []registry.Op{
+		{
+			Name:        "convert",
+			Title:       "Convert Data Size",
+			Description: "Convert data sizes exactly between SI, IEC, and bit units and estimate transfer durations.",
+			InputSchema: `{"type":"object","properties":{"value":{"type":"string","description":"Data size string (e.g. '10 GB', '512 MiB', '1000')."},"fallback_unit":{"type":"string","description":"Unit used when value has no unit suffix (default B)."},"rate":{"type":"string","description":"Optional transfer rate (e.g. '100 Mbps', '1 Gbps')."},"efficiency":{"type":"string","description":"Optional protocol efficiency percentage (e.g. '90%')."}},"required":["value"]}`,
+			ReadOnly:    true,
+			Idempotent:  true,
+		},
+	},
 }
