@@ -316,6 +316,7 @@ export function topWords(text, ignoreCommon, limit) {
     counts.set(word, counts.get(word) + 1);
   }
   out.unique = order.length;
+  if (limit <= 0) return out;
   order.sort((a, b) => (counts.get(a) !== counts.get(b) ? counts.get(b) - counts.get(a) : compare(a, b)));
   for (const word of order.slice(0, Math.min(limit, order.length))) {
     const percent = round((counts.get(word) * 100) / out.total, 1);
@@ -435,8 +436,13 @@ export function init(lu) {
 }
 
 export const mcp = {
-  analyze: ({ text = '', ignore_common = true, top_limit = 10 } = {}) => {
+  analyze: ({ text = '', ignore_common = true, top_limit } = {}) => {
+    let limit = 10;
+    if (top_limit !== undefined && top_limit !== null) {
+      limit = Number(top_limit);
+      if (!Number.isFinite(limit) || limit < 0) throw new Error('top_limit must be non-negative');
+    }
     const stats = analyze(String(text));
-    return { stats, summary: summary(stats), keywords: topWords(String(text), Boolean(ignore_common), Number(top_limit) || 10) };
+    return { stats, summary: summary(stats), keywords: topWords(String(text), Boolean(ignore_common), limit) };
   },
 };

@@ -438,6 +438,32 @@ func handleSheetConvert(_ context.Context, sb *mcp.Sandbox, raw json.RawMessage)
 	return mcp.SuccessResult(res)
 }
 
+func clampArchiveLimits(limits archive.Limits, maxBytes int64) archive.Limits {
+	if maxBytes <= 0 {
+		return limits
+	}
+	if limits.MaxFileSize <= 0 || limits.MaxFileSize > maxBytes {
+		limits.MaxFileSize = maxBytes
+	}
+	if limits.MaxTotalSize <= 0 || limits.MaxTotalSize > maxBytes {
+		limits.MaxTotalSize = maxBytes
+	}
+	if limits.MaxInflatedBytes <= 0 || limits.MaxInflatedBytes > maxBytes {
+		limits.MaxInflatedBytes = maxBytes
+	}
+	return limits
+}
+
+func classifyArchiveError(err error) error {
+	if errors.Is(err, archive.ErrSizeLimitExceeded) || errors.Is(err, archive.ErrFileLimitExceeded) {
+		return mcp.ErrTooLarge(err.Error())
+	}
+	if errors.Is(err, archive.ErrZipSlip) {
+		return mcp.ErrPathDenied(err.Error())
+	}
+	return mcp.ErrInvalidInput(err.Error())
+}
+
 func openArchiveSource(sb *mcp.Sandbox, inputPath, inputBase64, filename, format, password, passwordEnv, passwordFile string) (archive.Source, io.Closer, archive.Limits, error) {
 	var pass string
 	if password != "" || passwordEnv != "" || passwordFile != "" {
@@ -471,7 +497,7 @@ func openArchiveSource(sb *mcp.Sandbox, inputPath, inputBase64, filename, format
 			Format:   archive.Format(format),
 			Password: pass,
 		}
-		return src, f, archive.StreamingLimits(size), nil
+		return src, f, clampArchiveLimits(archive.StreamingLimits(size), sb.MaxInputBytes), nil
 	}
 
 	data, _, err := sb.ReadInputBytes("", inputBase64, 0)
@@ -484,7 +510,7 @@ func openArchiveSource(sb *mcp.Sandbox, inputPath, inputBase64, filename, format
 		Format:   archive.Format(format),
 		Password: pass,
 	}
-	return src, nil, archive.DefaultLimits(), nil
+	return src, nil, clampArchiveLimits(archive.DefaultLimits(), sb.MaxInputBytes), nil
 }
 
 func handleArchiveList(_ context.Context, sb *mcp.Sandbox, raw json.RawMessage) (mcp.CallResult, error) {
@@ -513,7 +539,7 @@ func handleArchiveList(_ context.Context, sb *mcp.Sandbox, raw json.RawMessage) 
 	}
 	res, err := archive.List(src, limits)
 	if err != nil {
-		return mcp.CallResult{}, mcp.ErrInvalidInput(err.Error())
+		return mcp.CallResult{}, classifyArchiveError(err)
 	}
 	return mcp.SuccessResult(map[string]any{
 		"format":    res.Format,
@@ -556,9 +582,10 @@ func handleArchiveExtractOne(_ context.Context, sb *mcp.Sandbox, raw json.RawMes
 		defer func() { _ = closer.Close() }()
 	}
 	if in.MaxBytes > 0 {
-		prev, err := archive.ExtractOneBounded(src, in.EntryName, in.MaxBytes, limits)
+		maxBytes := min(in.MaxBytes, sb.MaxInputBytes)
+		prev, err := archive.ExtractOneBounded(src, in.EntryName, maxBytes, limits)
 		if err != nil {
-			return mcp.CallResult{}, mcp.ErrInvalidInput(err.Error())
+			return mcp.CallResult{}, classifyArchiveError(err)
 		}
 		outInfo, err := sb.WriteOutputBytes(in.OutputPath, prev.Data, mcp.WriteOptions{
 			Overwrite:  in.Overwrite,
@@ -576,7 +603,7 @@ func handleArchiveExtractOne(_ context.Context, sb *mcp.Sandbox, raw json.RawMes
 
 	ef, err := archive.ExtractOne(src, in.EntryName, limits)
 	if err != nil {
-		return mcp.CallResult{}, mcp.ErrInvalidInput(err.Error())
+		return mcp.CallResult{}, classifyArchiveError(err)
 	}
 	outInfo, err := sb.WriteOutputBytes(in.OutputPath, ef.Data, mcp.WriteOptions{
 		Overwrite:  in.Overwrite,
@@ -631,7 +658,7 @@ func handleArchiveExtractAll(ctx context.Context, sb *mcp.Sandbox, raw json.RawM
 
 	ext, err := archive.OpenExtractor(src, limits)
 	if err != nil {
-		return mcp.CallResult{}, mcp.ErrInvalidInput(err.Error())
+		return mcp.CallResult{}, classifyArchiveError(err)
 	}
 	defer ext.Close()
 
@@ -646,7 +673,7 @@ func handleArchiveExtractAll(ctx context.Context, sb *mcp.Sandbox, raw json.RawM
 			break
 		}
 		if err != nil {
-			return mcp.CallResult{}, mcp.ErrInvalidInput(err.Error())
+			return mcp.CallResult{}, classifyArchiveError(err)
 		}
 		if ef.IsDir {
 			continue

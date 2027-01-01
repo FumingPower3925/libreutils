@@ -204,4 +204,37 @@ func TestFileIOSecurityAndSecrets(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("archive extract_one enforces max-input-mb against zip bomb", func(t *testing.T) {
+		// 2 MiB of zeros compresses to ~2 KiB inside a ZIP, exceeding the 1 MiB sandbox cap.
+		var buf bytes.Buffer
+		zw := zip.NewWriter(&buf)
+		w, err := zw.Create("bomb.bin")
+		if err != nil {
+			t.Fatal(err)
+		}
+		zeros := make([]byte, 2<<20)
+		if _, err := w.Write(zeros); err != nil {
+			t.Fatal(err)
+		}
+		if err := zw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sb.WriteFile("bomb.zip", buf.Bytes(), mcp.WriteOptions{Overwrite: true}); err != nil {
+			t.Fatal(err)
+		}
+
+		isErr, sc := call("archive_manager", map[string]any{
+			"operation":   "extract_one",
+			"input_path":  "bomb.zip",
+			"entry_name":  "bomb.bin",
+			"output_path": "bomb.out",
+		})
+		if !isErr || getCode(sc) != mcp.CodeTooLarge {
+			t.Errorf("extract_one zip bomb: isErr=%v code=%q (%+v), want too_large", isErr, getCode(sc), sc)
+		}
+		if _, err := os.Stat(filepath.Join(rootDir, "bomb.out")); err == nil {
+			t.Error("extract_one wrote bomb.out despite exceeding max-input-mb")
+		}
+	})
 }

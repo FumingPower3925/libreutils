@@ -159,3 +159,12 @@ func TestSummary(t *testing.T) {
 		t.Errorf("empty summary:\n%s", got)
 	}
 }
+
+func TestTopWordsNonPositiveLimit(t *testing.T) {
+	for _, limit := range []int{-10, -1, 0} {
+		kw := TopWords("alpha beta alpha gamma", true, limit)
+		if kw.Total != 4 || kw.Unique != 3 || len(kw.Rows) != 0 {
+			t.Errorf("TopWords(limit=%d) = %+v, want Total=4 Unique=3 Rows=[]", limit, kw)
+		}
+	}
+}

@@ -289,7 +289,7 @@ export function registerWebMCP(assets, mod, lu) {
       readOnly: true,
       handler: async ({ query = '', category = '', limit = 20 }) => {
         const list = await loadIndex(assets.index);
-        let filtered = category ? list.filter((t) => t.category === category) : list;
+        let filtered = category ? list.filter((t) => t.category.toLowerCase() === String(category).toLowerCase()) : list;
         const q = String(query || '').trim();
         if (q) filtered = search(filtered, q);
         const cap = Number.isInteger(limit) && limit > 0 ? Math.min(limit, list.length) : 20;

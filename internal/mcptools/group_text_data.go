@@ -647,8 +647,12 @@ func handleWordCountAnalyze(_ context.Context, _ *mcp.Sandbox, raw json.RawMessa
 	if err := decodeArgs(raw, &in); err != nil {
 		return mcp.CallResult{}, err
 	}
+	topLimit := intOrDefault(in.TopLimit, 10)
+	if topLimit < 0 {
+		return mcp.CallResult{}, mcp.ErrInvalidInput("top_limit must be non-negative").WithPath("top_limit")
+	}
 	stats := wordcount.Analyze(in.Text)
-	kw := wordcount.TopWords(in.Text, boolOrDefaultTrue(in.IgnoreCommon), intOrDefault(in.TopLimit, 10))
+	kw := wordcount.TopWords(in.Text, boolOrDefaultTrue(in.IgnoreCommon), topLimit)
 	return mcp.SuccessResult(map[string]any{
 		"stats":    stats,
 		"summary":  wordcount.Summary(stats),

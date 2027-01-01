@@ -91,6 +91,36 @@ func TestWebMCPHomeAndToolPages(t *testing.T) {
 			t.Fatalf("search_tools('json') = %+v", searchRes)
 		}
 
+		// search_tools({category: 'text'}) matches capitalized "Text" entries case-insensitively.
+		var catRes struct {
+			IsError bool `json:"isError"`
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		}
+		p.run(&catRes, `async () => await window.__webmcp.exec('search_tools', { category: 'text' })`)
+		if catRes.IsError || len(catRes.Content) == 0 {
+			t.Fatalf("search_tools({category:'text'}) failed: %+v", catRes)
+		}
+		var catPayload struct {
+			Count int `json:"count"`
+			Tools []struct {
+				Slug     string `json:"slug"`
+				Category string `json:"category"`
+			} `json:"tools"`
+		}
+		if err := json.Unmarshal([]byte(catRes.Content[0].Text), &catPayload); err != nil {
+			t.Fatalf("search_tools category JSON parse failed: %v", err)
+		}
+		if catPayload.Count == 0 || len(catPayload.Tools) == 0 {
+			t.Fatalf("search_tools({category:'text'}) returned 0 tools: %s", catRes.Content[0].Text)
+		}
+		for _, item := range catPayload.Tools {
+			if !strings.EqualFold(item.Category, "text") {
+				t.Errorf("search_tools({category:'text'}) returned non-text tool %q with category %q", item.Slug, item.Category)
+			}
+		}
+
 		// open_tool rejects unknown slugs with isError:true without navigating.
 		var badOpen struct {
 			IsError bool `json:"isError"`

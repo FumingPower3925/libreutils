@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func TestCLIValidationAndVersion(t *testing.T) {
@@ -105,5 +108,52 @@ func TestCompiledBinaryStdioCleanJSONRPC(t *testing.T) {
 	err5, _ := sc5["error"].(map[string]any)
 	if err5["code"] != "unsupported_in_native" {
 		t.Errorf("video_converter transcode error code = %v, want unsupported_in_native", err5["code"])
+	}
+}
+
+func TestCompiledBinaryExitsCleanlyOnSIGTERM(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("SIGTERM is Unix-specific")
+	}
+	binPath := filepath.Join(t.TempDir(), "libreutils-mcp")
+	buildCmd := exec.CommandContext(t.Context(), "go", "build", "-o", binPath, ".")
+	if out, err := buildCmd.CombinedOutput(); err != nil {
+		t.Fatalf("go build failed: %v\n%s", err, string(out))
+	}
+
+	cmd := exec.CommandContext(t.Context(), binPath, "--root", t.TempDir())
+	stdinPipe, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stdinPipe.Close() }()
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Send one ping to confirm the server is live while keeping stdin open.
+	if _, err := stdinPipe.Write([]byte(`{"jsonrpc":"2.0","id":1,"method":"ping"}` + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(50 * time.Millisecond)
+
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("binary exited with error on SIGTERM: %v (stderr=%q)", err, stderr.String())
+		}
+	case <-time.After(2 * time.Second):
+		_ = cmd.Process.Kill()
+		t.Fatal("binary did not exit within 2s after SIGTERM while stdin remained open")
 	}
 }

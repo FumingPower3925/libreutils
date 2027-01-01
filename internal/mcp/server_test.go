@@ -199,11 +199,24 @@ func TestProtocolMethodsAndErrors(t *testing.T) {
 		}
 	})
 
-	t.Run("notifications receive no reply", func(t *testing.T) {
+	t.Run("valid JSON non-object scalars return -32600", func(t *testing.T) {
+		for _, scalar := range []string{`123`, `"hello"`, `true`, `null`} {
+			raw := srv.ProcessMessage(t.Context(), []byte(scalar))
+			resp := decodeResp(t, raw)
+			if resp.Error == nil || resp.Error.Code != ErrCodeInvalidRequest || string(resp.ID) != "null" {
+				t.Errorf("scalar %s: got %+v, want -32600 with id null", scalar, resp)
+			}
+		}
+	})
+
+	t.Run("notifications and malformed notifications receive no reply", func(t *testing.T) {
 		for _, msg := range []string{
 			`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
 			`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":99}}`,
 			`{"jsonrpc":"2.0","method":"unknown/notification"}`,
+			`{"jsonrpc":"2.0","method":""}`,
+			`{"jsonrpc":"1.0","method":"ping"}`,
+			`{"jsonrpc":"2.0","method":123}`,
 		} {
 			if raw := srv.ProcessMessage(t.Context(), []byte(msg)); raw != nil {
 				t.Errorf("notification %s returned reply %q", msg, string(raw))
@@ -248,7 +261,7 @@ func TestServeCancellationAndOversizedLine(t *testing.T) {
 		MaxLineBytes: 512,
 	}, testTools())
 
-	t.Run("cancellation via notifications/cancelled", func(t *testing.T) {
+	t.Run("cancellation via notifications/cancelled suppresses stale response", func(t *testing.T) {
 		pr, pw := io.Pipe()
 		var out bytes.Buffer
 		done := make(chan error, 1)
@@ -271,13 +284,31 @@ func TestServeCancellationAndOversizedLine(t *testing.T) {
 			t.Fatal("Serve did not finish after cancellation")
 		}
 
-		resp := decodeResp(t, bytes.TrimSpace(out.Bytes()))
-		if string(resp.ID) != "42" {
-			t.Errorf("response id = %s, want 42", string(resp.ID))
+		if got := strings.TrimSpace(out.String()); got != "" {
+			t.Errorf("expected no stale response for cancelled request, got %q", got)
 		}
-		res, _ := resp.Result.(map[string]any)
-		if res["isError"] != true {
-			t.Errorf("expected isError:true after cancellation, got %v", res)
+	})
+
+	t.Run("Serve exits promptly on context cancellation with open stdin", func(t *testing.T) {
+		pr, pw := io.Pipe()
+		defer func() { _ = pw.Close() }()
+		ctx, cancel := context.WithCancel(t.Context())
+		var out bytes.Buffer
+		done := make(chan error, 1)
+		go func() {
+			done <- srv.Serve(ctx, pr, &out)
+		}()
+
+		time.Sleep(20 * time.Millisecond)
+		cancel()
+
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Fatal("expected context.Canceled error, got nil")
+			}
+		case <-time.After(time.Second):
+			t.Fatal("Serve remained blocked on stdin after context cancellation")
 		}
 	})
 

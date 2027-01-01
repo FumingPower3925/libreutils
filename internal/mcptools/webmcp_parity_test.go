@@ -84,6 +84,7 @@ func TestWebMCPGroupAParityAndExports(t *testing.T) {
 		},
 		"word-counter": {
 			op: "analyze", happy: map[string]any{"text": "Hello world from LibreUtils."},
+			errOp: "analyze", errArgs: map[string]any{"text": "Hello world", "top_limit": -1},
 			compareKeys: []string{"summary"},
 		},
 		"csv-json": {

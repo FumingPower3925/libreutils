@@ -115,11 +115,20 @@ func (s *Sandbox) CleanRelPath(raw string) (string, error) {
 }
 
 // OpenRead opens a regular file inside the sandbox for streaming reads and
-// returns the open file and its size in bytes.
+// returns the open file and its size in bytes. Non-regular files (directories,
+// FIFOs, sockets, devices) are rejected before opening so a named pipe cannot
+// block the server.
 func (s *Sandbox) OpenRead(relPath string) (*os.File, int64, error) {
 	clean, err := s.CleanRelPath(relPath)
 	if err != nil {
 		return nil, 0, err
+	}
+	preInfo, err := s.root.Stat(clean)
+	if err != nil {
+		return nil, 0, classifyRootError(clean, err)
+	}
+	if !preInfo.Mode().IsRegular() {
+		return nil, 0, ErrInvalidInput(fmt.Sprintf("%q is not a regular file", clean))
 	}
 	f, err := s.root.Open(clean)
 	if err != nil {
@@ -130,9 +139,9 @@ func (s *Sandbox) OpenRead(relPath string) (*os.File, int64, error) {
 		_ = f.Close()
 		return nil, 0, classifyRootError(clean, err)
 	}
-	if info.IsDir() {
+	if !info.Mode().IsRegular() {
 		_ = f.Close()
-		return nil, 0, ErrInvalidInput(fmt.Sprintf("%q is a directory, not a file", clean))
+		return nil, 0, ErrInvalidInput(fmt.Sprintf("%q is not a regular file", clean))
 	}
 	return f, info.Size(), nil
 }

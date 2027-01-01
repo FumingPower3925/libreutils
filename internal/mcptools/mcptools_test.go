@@ -285,8 +285,9 @@ func TestAll57ToolsHappyAndErrorPaths(t *testing.T) {
 			errArgs: map[string]any{"operation": "inspect", "input": "not-a-uuid"},
 		},
 		"word-counter": {
-			happy:   map[string]any{"text": "Hello world from LibreUtils."},
-			errArgs: map[string]any{"operation": "nonexistent", "text": "x"},
+			happy:    map[string]any{"text": "Hello world from LibreUtils."},
+			errArgs:  map[string]any{"text": "Hello world", "top_limit": -1},
+			wantCode: mcp.CodeInvalidInput,
 		},
 		"csv-json": {
 			happy:   map[string]any{"operation": "to_json", "text": "name,age\nAda,36", "infer": true},

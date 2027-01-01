@@ -453,6 +453,9 @@ func TopWords(text string, ignoreCommon bool, limit int) Keywords {
 		counts[word]++
 	}
 	out.Unique = len(order)
+	if limit <= 0 {
+		return out
+	}
 	slices.SortFunc(order, func(a, b string) int {
 		if counts[a] != counts[b] {
 			return counts[b] - counts[a]

@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -40,6 +41,11 @@ type ServerOptions struct {
 	Logger       io.Writer
 }
 
+type inflightCall struct {
+	cancel    context.CancelFunc
+	cancelled atomic.Bool
+}
+
 // Server serves MCP requests over newline-delimited JSON-RPC 2.0 stdio.
 type Server struct {
 	opts       ServerOptions
@@ -48,7 +54,7 @@ type Server struct {
 	sem        chan struct{}
 	writeMu    sync.Mutex
 	inflightMu sync.Mutex
-	inflight   map[string]context.CancelFunc
+	inflight   map[string]*inflightCall
 }
 
 // NewServer constructs an MCP Server with the provided options and tools.
@@ -83,7 +89,7 @@ func NewServer(opts ServerOptions, tools []RegisteredTool) *Server {
 		defs:     defs,
 		handlers: handlers,
 		sem:      make(chan struct{}, concurrency),
-		inflight: make(map[string]context.CancelFunc),
+		inflight: make(map[string]*inflightCall),
 	}
 }
 
@@ -111,58 +117,92 @@ func (s *Server) Tools() []ToolDef {
 	return out
 }
 
+type readResult struct {
+	line    []byte
+	tooLong bool
+	err     error
+}
+
 // Serve reads newline-delimited JSON-RPC 2.0 messages from in and writes
 // responses to out until in reaches EOF or ctx is cancelled.
 // out is strictly guarded so only protocol JSON lines are written to it.
 func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
-	br := bufio.NewReaderSize(in, 64*1024)
+	lines := make(chan readResult)
+	go func() {
+		defer close(lines)
+		br := bufio.NewReaderSize(in, 64*1024)
+		for {
+			line, tooLong, err := readBoundedLine(br, s.opts.MaxLineBytes)
+			select {
+			case lines <- readResult{line: line, tooLong: tooLong, err: err}:
+			case <-ctx.Done():
+				return
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+
 	var wg sync.WaitGroup
 	defer wg.Wait()
 
 	for {
-		if ctx.Err() != nil {
+		select {
+		case <-ctx.Done():
 			return ctx.Err()
-		}
-		line, tooLong, err := readBoundedLine(br, s.opts.MaxLineBytes)
-		if err != nil && !errors.Is(err, io.EOF) {
-			return err
-		}
-		if tooLong {
-			if wErr := s.writeResponse(out, errorResponse(json.RawMessage("null"), ErrCodeInvalidRequest, fmt.Sprintf("request exceeds maximum line length of %d bytes", s.opts.MaxLineBytes))); wErr != nil {
-				return wErr
-			}
-			if errors.Is(err, io.EOF) {
+		case item, ok := <-lines:
+			if !ok {
 				return nil
 			}
-			continue
-		}
-
-		trimmed := bytes.TrimSpace(line)
-		if len(trimmed) > 0 {
-			msg := append([]byte(nil), trimmed...)
-			if s.isImmediateControl(msg) {
-				resp := s.ProcessMessage(ctx, msg)
-				if len(resp) > 0 {
-					if wErr := s.writeRawLine(out, resp); wErr != nil {
-						return wErr
-					}
+			if item.err != nil && !errors.Is(item.err, io.EOF) {
+				return item.err
+			}
+			if item.tooLong {
+				if wErr := s.writeResponse(out, errorResponse(json.RawMessage("null"), ErrCodeInvalidRequest, fmt.Sprintf("request exceeds maximum line length of %d bytes", s.opts.MaxLineBytes))); wErr != nil {
+					return wErr
 				}
-			} else {
-				wg.Add(1)
-				go func(payload []byte) {
-					defer wg.Done()
-					resp := s.ProcessMessage(ctx, payload)
+				if errors.Is(item.err, io.EOF) {
+					return nil
+				}
+				continue
+			}
+
+			trimmed := bytes.TrimSpace(item.line)
+			if len(trimmed) > 0 {
+				msg := append([]byte(nil), trimmed...)
+				if s.isImmediateControl(msg) {
+					resp := s.ProcessMessage(ctx, msg)
 					if len(resp) > 0 {
 						if wErr := s.writeRawLine(out, resp); wErr != nil {
-							_, _ = fmt.Fprintf(s.opts.Logger, "libreutils-mcp: write error: %v\n", wErr)
+							return wErr
 						}
 					}
-				}(msg)
+				} else {
+					// Acquire concurrency slot before spawning so concurrent
+					// requests cannot queue unbounded payloads in memory.
+					select {
+					case s.sem <- struct{}{}:
+					case <-ctx.Done():
+						return ctx.Err()
+					}
+					wg.Add(1)
+					go func(payload []byte) {
+						defer wg.Done()
+						defer func() { <-s.sem }()
+						resp := s.ProcessMessage(ctx, payload)
+						if len(resp) > 0 {
+							if wErr := s.writeRawLine(out, resp); wErr != nil {
+								_, _ = fmt.Fprintf(s.opts.Logger, "libreutils-mcp: write error: %v\n", wErr)
+							}
+						}
+					}(msg)
+				}
 			}
-		}
 
-		if errors.Is(err, io.EOF) {
-			return nil
+			if errors.Is(item.err, io.EOF) {
+				return nil
+			}
 		}
 	}
 }
@@ -226,13 +266,28 @@ func (s *Server) ProcessMessage(ctx context.Context, raw []byte) []byte {
 }
 
 func (s *Server) handleSingleRaw(ctx context.Context, raw []byte) *Response {
+	trimmed := bytes.TrimSpace(raw)
+	if !json.Valid(trimmed) {
+		return errorResponse(json.RawMessage("null"), ErrCodeParse, "parse error: invalid JSON")
+	}
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return errorResponse(json.RawMessage("null"), ErrCodeInvalidRequest, "invalid JSON-RPC 2.0 request: expected JSON object")
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &obj); err != nil {
+		return errorResponse(json.RawMessage("null"), ErrCodeInvalidRequest, "invalid JSON-RPC 2.0 request")
+	}
+	idRaw, hasID := obj["id"]
 	var req Request
-	if err := json.Unmarshal(raw, &req); err != nil {
-		return errorResponse(json.RawMessage("null"), ErrCodeParse, "parse error: "+err.Error())
+	if err := json.Unmarshal(trimmed, &req); err != nil {
+		if !hasID {
+			return nil
+		}
+		return errorResponse(idRaw, ErrCodeInvalidRequest, "invalid JSON-RPC 2.0 request")
 	}
 	if req.JSONRPC != "2.0" || req.Method == "" {
-		if req.IsNotification() {
-			return errorResponse(json.RawMessage("null"), ErrCodeInvalidRequest, "invalid JSON-RPC 2.0 request")
+		if !hasID {
+			return nil
 		}
 		return errorResponse(req.ID, ErrCodeInvalidRequest, "invalid JSON-RPC 2.0 request")
 	}
@@ -336,10 +391,11 @@ func (s *Server) handleCancelled(raw json.RawMessage) {
 	}
 	key := canonicalID(p.RequestID)
 	s.inflightMu.Lock()
-	cancel, ok := s.inflight[key]
+	call, ok := s.inflight[key]
 	s.inflightMu.Unlock()
 	if ok {
-		cancel()
+		call.cancelled.Store(true)
+		call.cancel()
 	}
 }
 
@@ -386,15 +442,15 @@ func (s *Server) handleToolsCall(ctx context.Context, req Request) *Response {
 		return errorResponse(req.ID, ErrCodeInvalidParams, "tool arguments must be a JSON object")
 	}
 
-	// Acquire concurrency semaphore while respecting cancellation.
 	callCtx, cancel := context.WithTimeout(ctx, s.opts.Timeout)
 	defer cancel()
 
-	var idKey string
+	var entry *inflightCall
 	if !req.IsNotification() {
-		idKey = canonicalID(req.ID)
+		idKey := canonicalID(req.ID)
+		entry = &inflightCall{cancel: cancel}
 		s.inflightMu.Lock()
-		s.inflight[idKey] = cancel
+		s.inflight[idKey] = entry
 		s.inflightMu.Unlock()
 		defer func() {
 			s.inflightMu.Lock()
@@ -403,22 +459,11 @@ func (s *Server) handleToolsCall(ctx context.Context, req Request) *Response {
 		}()
 	}
 
-	select {
-	case s.sem <- struct{}{}:
-		defer func() { <-s.sem }()
-	case <-callCtx.Done():
-		if req.IsNotification() {
-			return nil
-		}
-		return &Response{
-			JSONRPC: "2.0",
-			ID:      req.ID,
-			Result:  ErrorResult(ErrInternal("request cancelled or timed out before execution")),
-		}
-	}
-
 	res := s.invokeSafely(callCtx, p.Name, handler, args)
 	if req.IsNotification() {
+		return nil
+	}
+	if entry != nil && entry.cancelled.Load() {
 		return nil
 	}
 	return &Response{
