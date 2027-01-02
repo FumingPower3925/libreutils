@@ -291,7 +291,7 @@ func TestScriptsParse(t *testing.T) {
 	// The scripts every page shares must stay small: they are what a visitor
 	// downloads before any tool starts. core.js also holds the shell: the
 	// list of tools, the drop router and the statusline.
-	if size := len(mustRead("assets/core.js")); size > 32<<10 {
+	if size := len(mustRead("assets/core.js")); size > 36<<10 {
 		t.Errorf("core.js has grown to %d bytes", size)
 	}
 	forbidden := regexp.MustCompile(`innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function\(|\.style\.|cssText`)

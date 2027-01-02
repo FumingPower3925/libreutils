@@ -264,7 +264,7 @@ func dropBar(hero bool) g.Node {
 		h.Span(h.Class("dropbar-note"), g.Text("→ the right tool opens")),
 		h.Span(h.Class("dropbar-types"), h.Aria("hidden", "true"), g.Text(".ogg .docx .pdf .json .jpg …")),
 		h.Button(h.Type("button"), h.ID("dropbar-browse"), h.Class("bt dropbar-browse"), g.Text("Browse…")),
-		h.Input(h.Type("file"), h.ID("dropbar-input"), h.Class("sr-only"), h.TabIndex("-1"), h.Aria("label", "Choose a file; the tool that fits it opens")),
+		h.Input(h.Type("file"), h.ID("dropbar-input"), h.Multiple(), h.Class("sr-only"), h.TabIndex("-1"), h.Aria("label", "Choose files; the tool that fits them opens")),
 		h.P(h.ID("dropbar-status"), h.Class("dropbar-status"), h.Role("status")),
 	)
 }
@@ -339,9 +339,11 @@ func (gen *generator) sidebar(active string) g.Node {
 	)
 }
 
-// statusline is the powerline at the foot of the shell. It is decoration
-// that happens to be true: nothing is ever sent (0 B), and the mode, the
-// layout and the position follow what the scripts do.
+// statusline is the powerline at the foot of the shell. It only says what is
+// true: nothing is ever sent (0 B), and the mode, the layout and the position
+// follow what the scripts do. The last segment reads LOCAL until a WebMCP
+// host has really taken the page's tools; only then does a script make it
+// read MCP:OK.
 func (gen *generator) statusline(position, label string) g.Node {
 	return h.Div(h.ID("statusline"), h.Class("statusline"), h.Role("group"), h.Aria("label", "Status"),
 		h.Span(h.ID("sl-mode"), h.Class("sg sg-mode sg-l"), g.Text("NORMAL")),
@@ -350,7 +352,7 @@ func (gen *generator) statusline(position, label string) g.Node {
 		h.Span(h.Class("sg sg-l sg-count"), g.Text(gen.toolCount()+" TOOLS")),
 		h.Span(h.Class("sl-mid"), g.Text(label)),
 		h.Span(h.ID("sl-layout"), h.Class("sg sg-r sg-layout"), g.Text("SPLIT")),
-		h.Span(h.Class("sg sg-r sg-mcp"), g.Text("MCP:OK")),
+		h.Span(h.ID("sl-runtime"), h.Class("sg sg-r sg-mcp"), g.Text("LOCAL")),
 	)
 }
 

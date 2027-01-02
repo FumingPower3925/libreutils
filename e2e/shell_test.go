@@ -11,6 +11,7 @@ import (
 
 	"github.com/FumingPower3925/libreutils/internal/registry"
 	"github.com/FumingPower3925/libreutils/internal/tools"
+	"github.com/FumingPower3925/libreutils/pkg/tools/pdftool"
 )
 
 // The shell is the same on every page: the list of tools on the left, the
@@ -111,11 +112,11 @@ func TestSplitShell(t *testing.T) {
 
 	// The powerline names the position: a tool, or the home of the site.
 	p.open(baseURL + "/tools/audio-converter/")
-	if got := look().Segments; !slices.Equal(got, []string{"NORMAL", "06 audio-converter", "0 B NET", fmt.Sprintf("%d TOOLS", len(tools.All)), "SPLIT", "MCP:OK"}) {
+	if got := look().Segments; !slices.Equal(got, []string{"NORMAL", "06 audio-converter", "0 B NET", fmt.Sprintf("%d TOOLS", len(tools.All)), "SPLIT", "LOCAL"}) {
 		t.Errorf("the statusline of a tool says %q", got)
 	}
 	p.open(baseURL + "/")
-	if got := look().Segments; !slices.Equal(got, []string{"NORMAL", "~/libreutils", "0 B NET", fmt.Sprintf("%d TOOLS", len(tools.All)), "SPLIT", "MCP:OK"}) {
+	if got := look().Segments; !slices.Equal(got, []string{"NORMAL", "~/libreutils", "0 B NET", fmt.Sprintf("%d TOOLS", len(tools.All)), "SPLIT", "LOCAL"}) {
 		t.Errorf("the statusline of the home page says %q", got)
 	}
 	// The mode follows the focus: INSERT in a field, NORMAL outside one.
@@ -355,6 +356,15 @@ func TestSidebarDrawerOnSmallScreens(t *testing.T) {
 	if d := look(); d.Expanded != "true" || d.Width > 320*0.88+1 || !d.Scrim {
 		t.Errorf("the open drawer: %+v", d)
 	}
+	// The open drawer is modal: the page and the statusline behind it are out of reach.
+	inert := func() []bool {
+		var got []bool
+		p.run(&got, `() => [document.querySelector('.shell-main').inert, document.getElementById('statusline').inert]`)
+		return got
+	}
+	if got := inert(); !slices.Equal(got, []bool{true, true}) {
+		t.Errorf("behind the open drawer, inert is %v", got)
+	}
 	if wide := overflow(p); wide != "" {
 		t.Errorf("open drawer at 320 pixels: %s", wide)
 	}
@@ -373,6 +383,15 @@ func TestSidebarDrawerOnSmallScreens(t *testing.T) {
 		p.cmd("Input.dispatchMouseEvent", params)
 	}
 	p.wait("the scrim to close it", `() => getComputedStyle(document.getElementById('sidebar')).visibility === 'hidden'`)
+	// Closing with the scrim gives the focus back to the button that opened the drawer.
+	var focused string
+	p.run(&focused, `() => document.activeElement?.id ?? ''`)
+	if focused != "nav-toggle" {
+		t.Errorf("after the scrim closed the drawer the focus is on %q", focused)
+	}
+	if got := inert(); !slices.Equal(got, []bool{false, false}) {
+		t.Errorf("after the drawer closed, inert is %v", got)
+	}
 	openDrawer()
 	p.click(`.side-row[href="/tools/qr-code/"]`)
 	p.wait("the tool chosen in the drawer", `() => location.pathname === '/tools/qr-code/' && document.readyState === 'complete' && Boolean(window.libreutils)`)
@@ -385,15 +404,32 @@ func TestSidebarDrawerOnSmallScreens(t *testing.T) {
 // drops one from the desktop.
 func dropFile(p *page, selector, name string, data []byte) {
 	p.t.Helper()
-	p.run(nil, `(selector, name, encoded) => {
-		const bytes = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0));
+	dropFiles(p, selector, map[string][]byte{name: data})
+}
+
+// dropFiles drops several files at once. The files go in the order of their names.
+func dropFiles(p *page, selector string, files map[string][]byte) {
+	p.t.Helper()
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	encoded := make([]string, len(names))
+	for i, name := range names {
+		encoded[i] = base64.StdEncoding.EncodeToString(files[name])
+	}
+	p.run(nil, `(selector, names, encoded) => {
 		const transfer = new DataTransfer();
-		transfer.items.add(new File([bytes], name));
+		names.forEach((name, i) => {
+			const bytes = Uint8Array.from(atob(encoded[i]), (c) => c.charCodeAt(0));
+			transfer.items.add(new File([bytes], name));
+		});
 		const target = document.querySelector(selector);
 		for (const type of ['dragenter', 'dragover', 'drop']) {
 			target.dispatchEvent(new DragEvent(type, { dataTransfer: transfer, bubbles: true, cancelable: true }));
 		}
-	}`, selector, name, base64.StdEncoding.EncodeToString(data))
+	}`, selector, names, encoded)
 }
 
 // What the page hands over must leave nothing behind.
@@ -514,6 +550,257 @@ func TestTokyoNightPalettes(t *testing.T) {
 		}
 		if paint.Canvas != wantCanvas || paint.Header != wantHeader {
 			t.Errorf("%s theme paints %+v, want %s and %s", theme, paint, wantCanvas, wantHeader)
+		}
+	}
+}
+
+// The last segment of the statusline says only what is true: LOCAL until a
+// WebMCP host has taken the tools of the page, MCP:OK once it has.
+func TestStatuslineRuntimeBadge(t *testing.T) {
+	badge := func(p *page) (text string, on bool) {
+		p.t.Helper()
+		var got struct {
+			Text string `json:"text"`
+			On   bool   `json:"on"`
+		}
+		p.run(&got, `() => {
+			const node = document.getElementById('sl-runtime');
+			return { text: node.textContent, on: node.dataset.mcp === 'on' };
+		}`)
+		return got.Text, got.On
+	}
+	pages := []string{"/", "/tools/audio-converter/", "/tools/json-formatter/", "/about/"}
+
+	// No host: the claim is never made, on any page, and the 404 page either.
+	p := newPage(t)
+	p.viewport(1440, 900, false)
+	p.tolerate("404 for " + baseURL + "/tools/no-such-tool/")
+	p.tolerate("status of 404")
+	for _, path := range append(slices.Clone(pages), "/tools/no-such-tool/") {
+		p.open(baseURL + path)
+		if text, on := badge(p); text != "LOCAL" || on {
+			t.Errorf("%s without a WebMCP host: badge %q, on %v", path, text, on)
+		}
+	}
+
+	// A host that takes the tools turns it on, in both dialects of the API.
+	for name, mock := range map[string]string{"modelContext": mockModelContext, "toolManager": mockToolManager} {
+		q := newPage(t)
+		q.viewport(1440, 900, false)
+		q.cmd("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": mock})
+		for _, path := range pages {
+			q.open(baseURL + path)
+			q.wait(name+" badge on "+path, `() => document.getElementById('sl-runtime').textContent === 'MCP:OK'`)
+			if text, on := badge(q); text != "MCP:OK" || !on {
+				t.Errorf("%s with %s: badge %q, on %v", path, name, text, on)
+			}
+		}
+	}
+
+	// A host that refuses every tool has not taken any: still LOCAL.
+	q := newPage(t)
+	q.viewport(1440, 900, false)
+	q.cmd("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": `document.modelContext = { registerTool() { throw new Error('refused'); } };`})
+	q.open(baseURL + "/tools/audio-converter/")
+	q.settle()
+	if text, on := badge(q); text != "LOCAL" || on {
+		t.Errorf("with a host that refuses the tools: badge %q, on %v", text, on)
+	}
+}
+
+// At the width of a phone the powerline keeps what matters and nothing is
+// squeezed or cut: the middle label is gone, the right end stays at the right.
+func TestStatuslineOnSmallScreens(t *testing.T) {
+	p := newPage(t)
+	type line struct {
+		Mid       string   `json:"mid"`
+		MidPad    float64  `json:"midPad"`
+		Clipped   []string `json:"clipped"`
+		Scroll    int      `json:"scroll"`
+		Client    int      `json:"client"`
+		LastRight float64  `json:"lastRight"`
+		Width     float64  `json:"width"`
+		LastText  string   `json:"lastText"`
+		Gap       float64  `json:"gap"`
+	}
+	look := func() line {
+		var l line
+		p.run(&l, `() => {
+			const bar = document.getElementById('statusline');
+			const mid = bar.querySelector('.sl-mid');
+			const shown = Array.from(bar.querySelectorAll('.sg')).filter((node) => getComputedStyle(node).display !== 'none');
+			const last = shown[shown.length - 1];
+			const before = shown[shown.length - 2];
+			return {
+				mid: getComputedStyle(mid).display,
+				midPad: parseFloat(getComputedStyle(mid).paddingLeft),
+				clipped: shown.filter((node) => {
+					// The chevrons overflow on purpose; the text must fit inside its own segment.
+					const range = document.createRange();
+					range.selectNodeContents(node);
+					return range.getBoundingClientRect().right > node.getBoundingClientRect().right + 0.5;
+				}).map((node) => node.textContent),
+				scroll: bar.scrollWidth, client: bar.clientWidth,
+				lastRight: last.getBoundingClientRect().right, width: bar.getBoundingClientRect().width,
+				lastText: last.textContent,
+				gap: last.getBoundingClientRect().left - before.getBoundingClientRect().right,
+			};
+		}`)
+		return l
+	}
+	for _, width := range []int{320, 375} {
+		p.viewport(width, 667, true)
+		for _, path := range []string{"/tools/audio-converter/", "/tools/spreadsheet-converter/"} {
+			p.open(baseURL + path)
+			l := look()
+			if l.Mid != "none" {
+				t.Errorf("%d px %s: the middle label is %q, not hidden", width, path, l.Mid)
+			}
+			if len(l.Clipped) != 0 || l.Scroll > l.Client {
+				t.Errorf("%d px %s: the statusline clips %v (scroll %d, client %d)", width, path, l.Clipped, l.Scroll, l.Client)
+			}
+			if l.LastText != "LOCAL" || l.LastRight != l.Width || l.Gap < 0 {
+				t.Errorf("%d px %s: the last segment %q ends at %.1f of %.1f, %.1f after the one before", width, path, l.LastText, l.LastRight, l.Width, l.Gap)
+			}
+		}
+	}
+	// On a wide screen the label has room and keeps away from the chevrons.
+	p.viewport(1440, 900, false)
+	p.open(baseURL + "/tools/audio-converter/")
+	if l := look(); l.Mid == "none" || l.MidPad < 12 {
+		t.Errorf("1440 px: the middle label is %q with padding %.1f", l.Mid, l.MidPad)
+	}
+}
+
+// Files dropped together stay together: all of them arrive in the tool that
+// fits them, and files that fit different tools are not sorted out in silence.
+func TestDropBarKeepsEveryFile(t *testing.T) {
+	p := newPage(t)
+	p.viewport(1440, 900, false)
+	pdfA := pdftool.BuildSamplePDF([]pdftool.SamplePage{{Text: "First"}})
+	pdfB := pdftool.BuildSamplePDF([]pdftool.SamplePage{{Text: "Second"}, {Text: "Third"}})
+
+	var multiple bool
+	p.open(baseURL + "/")
+	p.run(&multiple, `() => document.getElementById('dropbar-input').multiple`)
+	if !multiple {
+		t.Error("the file chooser of the drop bar takes one file")
+	}
+
+	// Two PDFs dropped on the bar both reach the merge list.
+	dropFiles(p, "#dropbar", map[string][]byte{"first.pdf": pdfA, "second.pdf": pdfB})
+	p.wait("both PDFs in the merge list", `() => location.pathname === '/tools/pdf-tools/'
+		&& document.querySelectorAll('#pdf-merge-list .pdf-file-row').length === 2`)
+	var names []string
+	p.run(&names, `() => Array.from(document.querySelectorAll('#pdf-merge-list .pdf-file-name')).map((n) => n.textContent)`)
+	if !slices.Equal(names, []string{"first.pdf", "second.pdf"}) {
+		t.Errorf("the merge list holds %q", names)
+	}
+	if !handoffGone(p) {
+		t.Error("the handoff left its database or its flag behind")
+	}
+
+	// The same through the chooser of the bar.
+	p.open(baseURL + "/")
+	p.choose("#dropbar-browse", tempFile(t, "one.pdf", pdfA), tempFile(t, "two.pdf", pdfB))
+	p.wait("both chosen PDFs in the merge list", `() => location.pathname === '/tools/pdf-tools/'
+		&& document.querySelectorAll('#pdf-merge-list .pdf-file-row').length === 2`)
+
+	// Files for different tools stay where they are, and the bar says why.
+	wav := sineWAV(t, 8000, 0.2, 16, []float64{440}, []float64{0.5})
+	p.open(baseURL + "/")
+	dropFiles(p, "#dropbar", map[string][]byte{"doc.pdf": pdfA, "song.wav": wav})
+	p.wait("the explanation", `() => document.getElementById('dropbar-status').textContent.includes('different tools')`)
+	var said string
+	p.run(&said, `() => document.getElementById('dropbar-status').textContent`)
+	if !strings.Contains(said, "pdf-tools") || !strings.Contains(said, "audio-converter") || !strings.Contains(said, "one kind of file at a time") {
+		t.Errorf("mixed files were answered with %q", said)
+	}
+	p.settle()
+	if path := pathOf(p); path != "/" {
+		t.Errorf("mixed files moved the page to %s", path)
+	}
+	if !handoffGone(p) {
+		t.Error("mixed files left a handoff behind")
+	}
+
+	// A file nobody knows among files somebody does is not dropped quietly either.
+	dropFiles(p, "#dropbar", map[string][]byte{"doc.pdf": pdfA, "thing.xyz": []byte("?")})
+	p.wait("the explanation for the stranger", `() => document.getElementById('dropbar-status').textContent.includes('No tool knows thing.xyz')`)
+	if path := pathOf(p); path != "/" {
+		t.Errorf("a stranger among the files moved the page to %s", path)
+	}
+}
+
+// When the browser will not keep the files for the next page, nothing is
+// lost in silence: the page stays, says so, and links to the tool.
+func TestDropBarSaysWhenTheHandoffFails(t *testing.T) {
+	wav := sineWAV(t, 8000, 0.2, 16, []float64{440}, []float64{0.5})
+	for name, stub := range map[string]string{
+		"indexedDB refuses":      `() => { indexedDB.open = () => { throw new DOMException('blocked in private mode', 'SecurityError'); }; }`,
+		"sessionStorage refuses": `() => { Storage.prototype.setItem = function () { throw new DOMException('full', 'QuotaExceededError'); }; }`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newPage(t)
+			p.viewport(1440, 900, false)
+			p.open(baseURL + "/")
+			p.run(nil, stub)
+			dropFile(p, "#dropbar", "blocked.wav", wav)
+			p.wait("the explanation", `() => document.querySelector('#dropbar-status a') !== null`)
+			p.settle()
+			var got struct {
+				Path string `json:"path"`
+				Text string `json:"text"`
+				Href string `json:"href"`
+				Link string `json:"link"`
+			}
+			p.run(&got, `() => {
+				const status = document.getElementById('dropbar-status');
+				const link = status.querySelector('a');
+				return { path: location.pathname, text: status.textContent, href: link.getAttribute('href'), link: link.textContent };
+			}`)
+			if got.Path != "/" {
+				t.Errorf("the page moved to %s although the file was not handed over", got.Path)
+			}
+			if got.Href != "/tools/audio-converter/" || got.Link != "audio-converter" || !strings.Contains(got.Text, "drop it there") {
+				t.Errorf("the explanation is %+v", got)
+			}
+			// Nothing of the attempt is left behind.
+			var flag *string
+			p.run(&flag, `() => sessionStorage.getItem('lu-handoff')`)
+			if flag != nil {
+				t.Errorf("the flag %q was left in the session", *flag)
+			}
+			p.wait("the half written handoff to be removed", `async () => !(await indexedDB.databases()).some((db) => db.name === 'lu-drop-handoff')`)
+			// The link works: the tool opens, and it is empty, as it says.
+			p.click("#dropbar-status a")
+			p.wait("the tool from the link", `() => location.pathname === '/tools/audio-converter/' && document.readyState === 'complete'`)
+			if p.visible("#ac-source") {
+				t.Error("the tool opened with a file nobody handed over")
+			}
+		})
+	}
+}
+
+// A name that cannot be broken must not widen the page.
+func TestDropBarLongFileNames(t *testing.T) {
+	p := newPage(t)
+	name := "日本語_🚀_" + strings.Repeat("a", 200) + ".xyz"
+	for _, width := range []int{320, 1440} {
+		p.viewport(width, 900, width < 500)
+		p.open(baseURL + "/")
+		dropFile(p, "#dropbar", name, []byte("?"))
+		p.wait("the refusal", `(name) => document.getElementById('dropbar-status').textContent.includes(name)`, name)
+		var got struct {
+			Scroll int `json:"scroll"`
+			Client int `json:"client"`
+		}
+		p.run(&got, `() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth })`)
+		if got.Scroll > got.Client {
+			t.Errorf("%d px: the page is %d wide in a window of %d", width, got.Scroll, got.Client)
+		}
+		if wide := overflow(p); wide != "" {
+			t.Errorf("%d px: %s", width, wide)
 		}
 	}
 }

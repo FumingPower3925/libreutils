@@ -778,6 +778,9 @@ pre,
 
 .dropbar-status {
   flex-basis: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   margin: 0;
   font-size: 0.75rem;
   color: var(--lu-warn-text);
@@ -950,12 +953,22 @@ html[data-dragging] .dropbar {
 
 .sg-mcp {
   padding-left: 1rem;
-  background: var(--lu-ok-text);
-  color: var(--lu-canvas);
+  background: var(--lu-bg-card);
+  color: var(--lu-text);
   font-weight: 700;
 }
 
 .sg-mcp::before {
+  border-right-color: var(--lu-bg-card);
+}
+
+/* A WebMCP host holds the tools of this page. */
+.sg-mcp[data-mcp="on"] {
+  background: var(--lu-ok-text);
+  color: var(--lu-canvas);
+}
+
+.sg-mcp[data-mcp="on"]::before {
   border-right-color: var(--lu-ok-text);
 }
 
@@ -966,6 +979,7 @@ html[data-dragging] .dropbar {
 .sl-mid {
   flex: 1;
   min-width: 0;
+  padding: 0 0.75rem;
   align-self: center;
   overflow: hidden;
   text-align: center;
@@ -4237,8 +4251,14 @@ details.license > summary:hover {
 
 @media (max-width: 40rem) {
   .site-nav .nav-link,
-  .sg-layout {
+  .sg-layout,
+  .sl-mid {
     display: none;
+  }
+
+  /* With the middle gone the right end stays at the right. */
+  .sg-mcp {
+    margin-left: auto;
   }
 
   .header-inner {

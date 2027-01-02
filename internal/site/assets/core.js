@@ -424,6 +424,8 @@ function setDrawer(open) {
   const scrim = $('#scrim');
   if (scrim) scrim.hidden = !open;
   toggle?.setAttribute('aria-expanded', String(open));
+  // The open drawer is modal: what lies behind it can neither be reached with Tab nor clicked.
+  for (const behind of [$('.shell-main'), $('#statusline')]) if (behind) behind.inert = open;
   if (open) centerCurrent();
 }
 
@@ -516,7 +518,10 @@ function initSidebar() {
     setDrawer(open);
     if (open) filter.focus();
   });
-  $('#scrim')?.addEventListener('click', () => setDrawer(false));
+  $('#scrim')?.addEventListener('click', () => {
+    setDrawer(false);
+    $('#nav-toggle')?.focus();
+  });
   narrow.addEventListener('change', () => {
     setDrawer(false);
     syncLayout();
@@ -601,12 +606,12 @@ function openHandoff() {
   });
 }
 
-async function putHandoff(slug, file) {
+async function putHandoff(slug, files) {
   const db = await openHandoff();
   try {
     await new Promise((resolve, reject) => {
       const tx = db.transaction('handoff', 'readwrite');
-      tx.objectStore('handoff').put({ slug, file, at: Date.now() }, 'file');
+      tx.objectStore('handoff').put({ slug, files, at: Date.now() }, 'file');
       tx.oncomplete = resolve;
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error);
@@ -616,7 +621,7 @@ async function putHandoff(slug, file) {
   }
 }
 
-// takeHandoff returns the waiting file and leaves nothing behind.
+// takeHandoff returns the waiting files and leaves nothing behind.
 async function takeHandoff() {
   const db = await openHandoff();
   let record;
@@ -637,11 +642,11 @@ async function takeHandoff() {
   return record;
 }
 
-// deliver hands a file to the tool of this page, the way a drop on its own
+// deliver hands files to the tool of this page, the way a drop on its own
 // dropzone would, or through its file input when it has no dropzone.
-function deliver(file) {
+function deliver(files) {
   const transfer = new DataTransfer();
-  transfer.items.add(file);
+  for (const file of files) transfer.items.add(file);
   const visible = (node) => node.offsetParent !== null;
   const zone = $$('.dropzone', $('#main')).find((node) => visible(node) && node.getAttribute('aria-disabled') !== 'true');
   if (zone) {
@@ -667,7 +672,7 @@ async function pickUpHandoff() {
   if (flag !== assets.tool) return;
   try {
     const record = await takeHandoff();
-    if (record?.slug === assets.tool && record.file && Date.now() - record.at < 60_000) deliver(record.file);
+    if (record?.slug === assets.tool && record.files?.length && Date.now() - record.at < 60_000) deliver(record.files);
   } catch (err) {
     console.error(err);
   }
@@ -678,28 +683,70 @@ function say(message) {
   if (status) status.textContent = message;
 }
 
-async function routeFile(file) {
-  say('');
-  let slug = '';
+// sayOpen reports that the file could not be passed on and offers the tool
+// itself, where the file can be dropped directly.
+function sayOpen(slug, files) {
+  const status = $('#dropbar-status');
+  if (!status) return;
+  const what = files.length === 1 ? 'the file' : 'the files';
+  const link = el('a', { href: `/tools/${slug}/` }, slug);
+  status.replaceChildren(`This browser would not pass ${what} on to the next page. Open `, link, ` and drop ${files.length === 1 ? 'it' : 'them'} there.`);
+}
+
+// forget removes what a handoff that failed half way may have left behind.
+function forget() {
   try {
-    slug = await detect(file);
+    sessionStorage.removeItem(HANDOFF_FLAG);
   } catch {
-    // An unreadable file has no tool.
+    // Nothing was written, or nothing can be.
   }
-  if (!slug || !$(`.side-row[href="/tools/${slug}/"]`)) {
-    say(`No tool knows ${file.name}. Choose one from the list, or use / to find it.`);
+  try {
+    indexedDB.deleteDatabase(HANDOFF);
+  } catch {
+    // Nothing was written, or nothing can be.
+  }
+}
+
+async function routeFiles(files) {
+  say('');
+  const found = await Promise.all(files.map(async (file) => {
+    let slug = '';
+    try {
+      slug = await detect(file);
+    } catch {
+      // An unreadable file has no tool.
+    }
+    return { file, slug: slug && $(`.side-row[href="/tools/${slug}/"]`) ? slug : '' };
+  }));
+  const unknown = found.filter((item) => !item.slug).map((item) => item.file.name);
+  const slugs = [...new Set(found.filter((item) => item.slug).map((item) => item.slug))];
+  if (!slugs.length) {
+    say(files.length === 1
+      ? `No tool knows ${unknown[0]}. Choose one from the list, or use / to find it.`
+      : `No tool knows these files: ${unknown.join(', ')}. Choose a tool from the list, or use / to find it.`);
     return;
   }
+  // Nothing is left out without saying so: files of more than one kind stay here.
+  if (slugs.length > 1 || unknown.length) {
+    say(slugs.length > 1
+      ? `These files belong to different tools (${slugs.join(', ')}). Drop one kind of file at a time.`
+      : `No tool knows ${unknown.join(', ')}, and the rest belong to ${slugs[0]}. Drop one kind of file at a time.`);
+    return;
+  }
+  const [slug] = slugs;
   if (slug === assets.tool) {
-    deliver(file);
+    deliver(files);
     return;
   }
   say(`Opening ${slug}…`);
   try {
-    await putHandoff(slug, file);
+    await putHandoff(slug, files);
     sessionStorage.setItem(HANDOFF_FLAG, slug);
   } catch {
-    // Nowhere to keep the file: the tool opens without it.
+    // Nowhere to keep the files: stay, and say how to get on.
+    forget();
+    sayOpen(slug, files);
+    return;
   }
   location.assign(`/tools/${slug}/`);
 }
@@ -713,9 +760,9 @@ function initDropRouter() {
     if (event.target === bar || event.target.closest('strong, .dropbar-arrow, .dropbar-note')) input.click();
   });
   input.addEventListener('change', () => {
-    const [file] = Array.from(input.files ?? []);
+    const files = Array.from(input.files ?? []);
     input.value = '';
-    if (file) routeFile(file);
+    if (files.length) routeFiles(files);
   });
   const carries = (event) => Array.from(event.dataTransfer?.types ?? []).includes('Files');
   // dragenter and dragleave also fire for every child element, so count them.
@@ -739,8 +786,8 @@ function initDropRouter() {
     // A dropzone that took the file has already said so.
     if (event.defaultPrevented) return;
     event.preventDefault();
-    const [file] = Array.from(event.dataTransfer.files);
-    if (file) routeFile(file);
+    const files = Array.from(event.dataTransfer.files);
+    if (files.length) routeFiles(files);
   });
 }
 

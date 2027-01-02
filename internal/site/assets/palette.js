@@ -232,10 +232,22 @@ function registerOneTool(target, def, handler, signal) {
       execute,
     };
   try {
-    Promise.resolve(target.host.registerTool(payload, { signal })).catch(() => {});
+    // It resolves to whether the host took the tool; a rejection is not an error worth a log.
+    return Promise.resolve(target.host.registerTool(payload, { signal })).then(() => true, () => false);
   } catch {
     // Ignore host rejections so unsupported browsers never log unhandled errors.
+    return Promise.resolve(false);
   }
+}
+
+// showRuntime tells the last segment of the statusline the truth: MCP:OK only
+// while a WebMCP host holds this page's tools, LOCAL otherwise.
+function showRuntime(connected) {
+  const badge = document.getElementById('sl-runtime');
+  if (!badge) return;
+  badge.textContent = connected ? 'MCP:OK' : 'LOCAL';
+  if (connected) badge.dataset.mcp = 'on';
+  else delete badge.dataset.mcp;
 }
 
 let indexCache;
@@ -259,6 +271,7 @@ function bindMCPLifecycle() {
   addEventListener('pagehide', () => {
     mcpAC?.abort();
     mcpAC = null;
+    showRuntime(false);
   });
   addEventListener('pageshow', (event) => {
     if (event.persisted && mcpState) {
@@ -325,13 +338,16 @@ export function registerWebMCP(assets, mod, lu) {
     },
   ];
 
-  for (const tool of catalogTools) registerOneTool(target, tool, tool.handler, signal);
+  const taken = catalogTools.map((tool) => registerOneTool(target, tool, tool.handler, signal));
 
   if (Array.isArray(assets.mcp) && mod?.mcp) {
     for (const op of assets.mcp) {
       if (typeof mod.mcp[op.name] === 'function') {
-        registerOneTool(target, op, (args) => mod.mcp[op.name](args, lu), signal);
+        taken.push(registerOneTool(target, op, (args) => mod.mcp[op.name](args, lu), signal));
       }
     }
   }
+  Promise.all(taken).then((results) => {
+    if (!signal.aborted) showRuntime(results.some(Boolean));
+  });
 }
