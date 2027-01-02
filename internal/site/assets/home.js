@@ -1,15 +1,11 @@
 // The catalog on the home page: search as you type and filter by category.
 // The category is kept in the address (/?category=<id>), so that a filtered
-// view can be linked to and survives a reload. The / key jumps to the
-// search field from anywhere on the page, and Escape empties it. Above the
-// catalog, a strip lists the tools opened lately (kept in this browser only)
-// and is hidden while there are none.
+// view can be linked to and survives a reload, and Escape empties the search
+// field. (The / key belongs to the finder of the shell, see core.js.) Above
+// the catalog, a strip lists the tools opened lately (kept in this browser
+// only) and is hidden while there are none.
 
 const pad = (n) => String(n).padStart(2, '0');
-
-// typing reports whether a key press belongs to a field that takes text.
-const typing = (target) => target instanceof Element
-  && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
 
 export function init(lu) {
   const { $, $$, el } = lu;
@@ -77,12 +73,6 @@ export function init(lu) {
     event.preventDefault();
     search.value = '';
     apply();
-  });
-  document.addEventListener('keydown', (event) => {
-    if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || typing(event.target)) return;
-    event.preventDefault();
-    search.focus();
-    search.select();
   });
   if (category !== 'all' || search.value) apply();
 }

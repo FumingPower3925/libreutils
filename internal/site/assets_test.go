@@ -214,9 +214,9 @@ func TestStyleSheet(t *testing.T) {
 			sheet = string(data)
 		}
 	}
-	if !strings.HasPrefix(sheet, ":root{color-scheme:light;--lu-bg:#ffffff;") ||
-		!strings.Contains(sheet, `:root[data-theme="dark"]{color-scheme:dark;--lu-bg:#121214;`) ||
-		!strings.Contains(sheet, `@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--lu-bg:#121214;`) ||
+	if !strings.HasPrefix(sheet, ":root{color-scheme:light;--lu-bg:#e1e2e7;") ||
+		!strings.Contains(sheet, `:root[data-theme="dark"]{color-scheme:dark;--lu-bg:#1a1b26;`) ||
+		!strings.Contains(sheet, `@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--lu-bg:#1a1b26;`) ||
 		!strings.HasSuffix(sheet, static) {
 		t.Error("the published style sheet does not start with the light, dark and automatic colour definitions")
 	}
@@ -289,8 +289,9 @@ func TestScriptsParse(t *testing.T) {
 	}
 
 	// The scripts every page shares must stay small: they are what a visitor
-	// downloads before any tool starts.
-	if size := len(mustRead("assets/core.js")); size > 17<<10 {
+	// downloads before any tool starts. core.js also holds the shell: the
+	// list of tools, the drop router and the statusline.
+	if size := len(mustRead("assets/core.js")); size > 32<<10 {
 		t.Errorf("core.js has grown to %d bytes", size)
 	}
 	forbidden := regexp.MustCompile(`innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function\(|\.style\.|cssText`)

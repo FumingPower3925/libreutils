@@ -683,7 +683,7 @@ func TestManifest(t *testing.T) {
 	if err := json.Unmarshal(site["manifest.json"], &manifest); err != nil {
 		t.Fatal(err)
 	}
-	for key, want := range map[string]string{"id": "/", "start_url": "/", "scope": "/", "display": "standalone", "name": Name, "short_name": Name, "theme_color": themeColor, "background_color": "#ffffff"} {
+	for key, want := range map[string]string{"id": "/", "start_url": "/", "scope": "/", "display": "standalone", "name": Name, "short_name": Name, "theme_color": themeColor, "background_color": "#e1e2e7"} {
 		if manifest[key] != want {
 			t.Errorf("manifest %s = %v, want %s", key, manifest[key], want)
 		}

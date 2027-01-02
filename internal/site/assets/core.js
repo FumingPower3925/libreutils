@@ -353,17 +353,395 @@ function openPalette() {
   });
 }
 
+// typing reports whether a key press belongs to a field that takes text.
+const typing = (target) => target instanceof Element
+  && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
+
 function initPalette() {
   $('#palette-open')?.addEventListener('click', openPalette);
-  if (/Mac|iPhone|iPad/.test(navigator.userAgentData?.platform || navigator.platform)) $('.palette-trigger-kbd')?.replaceChildren('⌘K');
-  // Only this chord is taken; every other key still goes to the field being typed in.
+  // Ctrl+K and Cmd+K open the finder from anywhere, a field included; the
+  // plain / key does too, but never takes the key from a field being typed in.
   document.addEventListener('keydown', (event) => {
     if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      openPalette();
+    } else if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey && !typing(event.target) && !$('dialog[open]')) {
       event.preventDefault();
       openPalette();
     }
   });
   if (assets.tool) recent.add(assets.tool);
+}
+
+// --- The split shell: tool list, statusline, drop router -------------------------
+
+const SIDE_KEY = 'libreutils-sidebar';
+const root = document.documentElement;
+const narrow = matchMedia('(max-width: 59.9375rem)');
+
+// The statusline names the mode: NORMAL, INSERT while a field has the focus,
+// FIND while the finder is open. The layout segment names the split.
+function setMode(mode) {
+  const cell = $('#sl-mode');
+  if (cell) cell.textContent = mode;
+}
+
+function syncLayout() {
+  const cell = $('#sl-layout');
+  if (cell) cell.textContent = root.dataset.side === 'collapsed' ? 'COMPACT' : 'SPLIT';
+  const collapse = $('#side-collapse');
+  const expand = $('#side-expand');
+  const collapsed = root.dataset.side === 'collapsed' && !narrow.matches;
+  collapse?.setAttribute('aria-expanded', String(!collapsed));
+  expand?.setAttribute('aria-expanded', String(!collapsed));
+}
+
+function setSide(collapsed) {
+  if (collapsed) root.dataset.side = 'collapsed';
+  else delete root.dataset.side;
+  try {
+    if (collapsed) localStorage.setItem(SIDE_KEY, 'collapsed');
+    else localStorage.removeItem(SIDE_KEY);
+  } catch {
+    // Storage is disabled: the choice lasts for this page only.
+  }
+  syncLayout();
+  if (!collapsed) centerCurrent();
+}
+
+// centerCurrent scrolls the list, not the page, so that the tool of this page is in view.
+function centerCurrent() {
+  const list = $('#side-list');
+  const current = list && $('[aria-current="page"]', list);
+  if (!current || !list.clientHeight) return;
+  list.scrollTop = Math.max(0, current.offsetTop - (list.clientHeight - current.offsetHeight) / 2);
+}
+
+function setDrawer(open) {
+  const toggle = $('#nav-toggle');
+  if (open) root.dataset.drawer = 'open';
+  else delete root.dataset.drawer;
+  const scrim = $('#scrim');
+  if (scrim) scrim.hidden = !open;
+  toggle?.setAttribute('aria-expanded', String(open));
+  if (open) centerCurrent();
+}
+
+function initSidebar() {
+  const list = $('#side-list');
+  if (!list) return;
+  const rows = $$('.side-item', list);
+  const filter = $('#side-filter');
+  const buttons = $$('.side-cat');
+  const empty = $('#side-empty');
+  const count = $('#side-count');
+  let category = 'all';
+
+  // A row is searched by its number, name and category at once, and by the
+  // description and keywords too once the list of the finder has arrived.
+  const texts = new Map(rows.map((row) => [row, `${row.textContent} ${row.dataset.category}`.toLowerCase()]));
+  let loading = null;
+  const enrich = () => {
+    loading ??= fetch(assets.index).then((response) => response.json()).then((tools) => {
+      const bySlug = new Map(tools.map((tool) => [tool.path, `${tool.description} ${tool.keywords.join(' ')} ${tool.category}`.toLowerCase()]));
+      for (const row of rows) texts.set(row, `${texts.get(row)} ${bySlug.get($('a', row).getAttribute('href')) ?? ''}`);
+      apply();
+    }).catch(() => {
+      // The list stays as it is: names only.
+    });
+  };
+  const apply = () => {
+    const words = filter.value.toLowerCase().split(/\s+/).filter(Boolean);
+    let shown = 0;
+    for (const row of rows) {
+      const match = (category === 'all' || row.dataset.category === category)
+        && words.every((word) => texts.get(row).includes(word));
+      row.hidden = !match;
+      if (match) shown++;
+    }
+    empty.hidden = shown > 0;
+    count.textContent = String(shown);
+    for (const button of buttons) button.setAttribute('aria-pressed', String(button.dataset.category === category));
+  };
+  for (const button of buttons) {
+    button.addEventListener('click', () => {
+      category = button.dataset.category;
+      apply();
+    });
+  }
+  filter.addEventListener('input', () => {
+    enrich();
+    apply();
+  });
+
+  const visibleRows = () => $$('.side-item:not([hidden]) .side-row', list);
+  const move = (from, step) => {
+    const all = visibleRows();
+    const at = all.indexOf(from);
+    (all[at < 0 ? (step > 0 ? 0 : all.length - 1) : Math.min(all.length - 1, Math.max(0, at + step))])?.focus();
+  };
+  filter.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      if (filter.value) {
+        filter.value = '';
+        apply();
+      } else {
+        filter.blur();
+      }
+      event.preventDefault();
+    } else if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      move(null, 1);
+    } else if (event.key === 'Enter') {
+      visibleRows()[0]?.click();
+    }
+  });
+  // j and k (and the arrow keys) move through the rows; Enter opens the one in focus.
+  list.addEventListener('keydown', (event) => {
+    const row = event.target.closest?.('.side-row');
+    if (!row || event.ctrlKey || event.metaKey || event.altKey) return;
+    const step = { j: 1, ArrowDown: 1, k: -1, ArrowUp: -1 }[event.key];
+    if (step === undefined) return;
+    event.preventDefault();
+    move(row, step);
+  });
+
+  $('#side-collapse')?.addEventListener('click', () => setSide(true));
+  $('#side-expand')?.addEventListener('click', () => {
+    setSide(false);
+    filter.focus();
+  });
+  $('#nav-toggle')?.addEventListener('click', () => {
+    const open = root.dataset.drawer !== 'open';
+    setDrawer(open);
+    if (open) filter.focus();
+  });
+  $('#scrim')?.addEventListener('click', () => setDrawer(false));
+  narrow.addEventListener('change', () => {
+    setDrawer(false);
+    syncLayout();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && root.dataset.drawer === 'open' && !$('dialog[open]')) {
+      setDrawer(false);
+      $('#nav-toggle')?.focus();
+    } else if (event.key === 'b' && !event.ctrlKey && !event.metaKey && !event.altKey && !typing(event.target) && !$('dialog[open]')) {
+      event.preventDefault();
+      if (narrow.matches) setDrawer(root.dataset.drawer !== 'open');
+      else setSide(root.dataset.side !== 'collapsed');
+    }
+  });
+  // Following a link from the drawer loads another page; an in-page jump should close it.
+  list.addEventListener('click', (event) => {
+    if (event.target.closest?.('.side-row') && narrow.matches) setDrawer(false);
+  });
+  document.addEventListener('focusin', (event) => typing(event.target) && setMode('INSERT'));
+  document.addEventListener('focusout', (event) => typing(event.target) && !$('dialog[open]') && setMode('NORMAL'));
+  syncLayout();
+  centerCurrent();
+}
+
+// A file dropped on the shell is sent to the tool that fits it. Where a tool
+// is chosen by the kind of file: first by the extension, then by the first
+// bytes, for a file that has no name to go by.
+const ROUTES = {
+  'audio-converter': 'ogg oga mp3 wav flac m4a opus aac',
+  'video-converter': 'mp4 webm mov mkv m4v avi',
+  'pdf-tools': 'pdf',
+  'document-converter': 'docx odt md markdown html htm',
+  'spreadsheet-converter': 'xlsx ods csv tsv',
+  'image-compressor': 'png jpg jpeg webp avif gif bmp tif tiff',
+  'svg-optimizer': 'svg',
+  'archive-manager': 'zip tar gz tgz 7z rar zst xz bz2 lz4 br',
+  'json-formatter': 'json jsonl',
+  'config-converter': 'yaml yml toml',
+  'cert-decoder': 'pem crt cer',
+};
+const BY_EXTENSION = new Map(Object.entries(ROUTES).flatMap(([slug, list]) => list.split(' ').map((ext) => [ext, slug])));
+
+function startsWith(bytes, text, at = 0) {
+  return Array.from(text).every((letter, i) => bytes[at + i] === letter.charCodeAt(0));
+}
+
+// sniff names the tool for a file by its first bytes, or '' when they say nothing.
+function sniff(bytes) {
+  if (startsWith(bytes, '%PDF-')) return 'pdf-tools';
+  if (startsWith(bytes, 'OggS') || startsWith(bytes, 'fLaC') || startsWith(bytes, 'ID3')) return 'audio-converter';
+  if (startsWith(bytes, 'RIFF') && startsWith(bytes, 'WAVE', 8)) return 'audio-converter';
+  if (startsWith(bytes, 'RIFF') && startsWith(bytes, 'WEBP', 8)) return 'image-compressor';
+  if (startsWith(bytes, 'ftyp', 4)) return startsWith(bytes, 'M4A ', 8) ? 'audio-converter' : 'video-converter';
+  if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) return 'video-converter';
+  if (startsWith(bytes, '\x89PNG') || startsWith(bytes, 'GIF8') || (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff)) return 'image-compressor';
+  if (startsWith(bytes, 'PK\x03\x04') || startsWith(bytes, '7z\xbc\xaf') || startsWith(bytes, 'Rar!') || (bytes[0] === 0x1f && bytes[1] === 0x8b)) return 'archive-manager';
+  const text = new TextDecoder().decode(bytes).trimStart();
+  if (text.startsWith('-----BEGIN ')) return 'cert-decoder';
+  if (text.startsWith('{') || text.startsWith('[')) return 'json-formatter';
+  return '';
+}
+
+async function detect(file) {
+  const extension = /\.([a-z0-9]+)$/i.exec(file.name)?.[1].toLowerCase();
+  const byName = BY_EXTENSION.get(extension);
+  if (byName) return byName;
+  return sniff(new Uint8Array(await file.slice(0, 64).arrayBuffer()));
+}
+
+// The file goes to the next page through a store of its own in IndexedDB that
+// holds one record. The record is removed when the page picks it up, and the
+// whole database with it.
+const HANDOFF = 'lu-drop-handoff';
+const HANDOFF_FLAG = 'lu-handoff';
+
+function openHandoff() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(HANDOFF, 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('handoff');
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function putHandoff(slug, file) {
+  const db = await openHandoff();
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction('handoff', 'readwrite');
+      tx.objectStore('handoff').put({ slug, file, at: Date.now() }, 'file');
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+// takeHandoff returns the waiting file and leaves nothing behind.
+async function takeHandoff() {
+  const db = await openHandoff();
+  let record;
+  try {
+    record = await new Promise((resolve, reject) => {
+      const tx = db.transaction('handoff', 'readwrite');
+      const store = tx.objectStore('handoff');
+      const get = store.get('file');
+      get.onsuccess = () => store.delete('file');
+      tx.oncomplete = () => resolve(get.result);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+  indexedDB.deleteDatabase(HANDOFF);
+  return record;
+}
+
+// deliver hands a file to the tool of this page, the way a drop on its own
+// dropzone would, or through its file input when it has no dropzone.
+function deliver(file) {
+  const transfer = new DataTransfer();
+  transfer.items.add(file);
+  const visible = (node) => node.offsetParent !== null;
+  const zone = $$('.dropzone', $('#main')).find((node) => visible(node) && node.getAttribute('aria-disabled') !== 'true');
+  if (zone) {
+    zone.dispatchEvent(new DragEvent('drop', { dataTransfer: transfer, bubbles: true, cancelable: true }));
+    return true;
+  }
+  const input = $$('input[type="file"]', $('#main')).find((node) => !node.disabled);
+  if (!input) return false;
+  input.files = transfer.files;
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+  return true;
+}
+
+async function pickUpHandoff() {
+  if (!assets.tool) return;
+  let flag = null;
+  try {
+    flag = sessionStorage.getItem(HANDOFF_FLAG);
+    sessionStorage.removeItem(HANDOFF_FLAG);
+  } catch {
+    return;
+  }
+  if (flag !== assets.tool) return;
+  try {
+    const record = await takeHandoff();
+    if (record?.slug === assets.tool && record.file && Date.now() - record.at < 60_000) deliver(record.file);
+  } catch (err) {
+    console.error(err);
+  }
+}
+
+function say(message) {
+  const status = $('#dropbar-status');
+  if (status) status.textContent = message;
+}
+
+async function routeFile(file) {
+  say('');
+  let slug = '';
+  try {
+    slug = await detect(file);
+  } catch {
+    // An unreadable file has no tool.
+  }
+  if (!slug || !$(`.side-row[href="/tools/${slug}/"]`)) {
+    say(`No tool knows ${file.name}. Choose one from the list, or use / to find it.`);
+    return;
+  }
+  if (slug === assets.tool) {
+    deliver(file);
+    return;
+  }
+  say(`Opening ${slug}…`);
+  try {
+    await putHandoff(slug, file);
+    sessionStorage.setItem(HANDOFF_FLAG, slug);
+  } catch {
+    // Nowhere to keep the file: the tool opens without it.
+  }
+  location.assign(`/tools/${slug}/`);
+}
+
+function initDropRouter() {
+  const bar = $('#dropbar');
+  if (!bar) return;
+  const input = $('#dropbar-input');
+  $('#dropbar-browse')?.addEventListener('click', () => input.click());
+  bar.addEventListener('click', (event) => {
+    if (event.target === bar || event.target.closest('strong, .dropbar-arrow, .dropbar-note')) input.click();
+  });
+  input.addEventListener('change', () => {
+    const [file] = Array.from(input.files ?? []);
+    input.value = '';
+    if (file) routeFile(file);
+  });
+  const carries = (event) => Array.from(event.dataTransfer?.types ?? []).includes('Files');
+  // dragenter and dragleave also fire for every child element, so count them.
+  let depth = 0;
+  const stop = () => {
+    depth = 0;
+    delete root.dataset.dragging;
+  };
+  document.addEventListener('dragenter', (event) => {
+    if (!carries(event)) return;
+    depth++;
+    root.dataset.dragging = '';
+  });
+  document.addEventListener('dragleave', (event) => {
+    if (carries(event) && --depth <= 0) stop();
+  });
+  document.addEventListener('dragover', (event) => carries(event) && event.preventDefault());
+  document.addEventListener('drop', (event) => {
+    if (!carries(event)) return;
+    stop();
+    // A dropzone that took the file has already said so.
+    if (event.defaultPrevented) return;
+    event.preventDefault();
+    const [file] = Array.from(event.dataTransfer.files);
+    if (file) routeFile(file);
+  });
 }
 
 // --- Service worker -------------------------------------------------------------
@@ -403,13 +781,15 @@ function initServiceWorker() {
 // --- Start ----------------------------------------------------------------------
 
 export const lu = {
-  $, $$, el, MiB, formatBytes, triggerDownload, copyText, setStatus, errorText, busy, bindDropzone, bindTabs, readFile, callWasm, recent,
+  $, $$, el, MiB, formatBytes, triggerDownload, copyText, setStatus, errorText, busy, bindDropzone, bindTabs, readFile, callWasm, recent, setMode,
   // data returns the address of a file the current tool published.
   data: (name) => assets.data?.[name] ?? (() => { throw new Error(`Unknown data file "${name}".`); })(),
 };
 
 initTheme();
 initPalette();
+initSidebar();
+initDropRouter();
 initServiceWorker();
 document.addEventListener('click', (event) => {
   const button = event.target.closest?.('[data-copy-target]');
@@ -424,7 +804,7 @@ const syncMCP = (m) => ((document.modelContext?.registerTool || window.toolManag
 
 // Load the script of this page, if it has one. `ready` lets tests wait for it.
 export const ready = assets.module
-  ? import(assets.module).then((m) => Promise.resolve(m.init(lu)).then(() => syncMCP(m))).catch((err) => {
+  ? import(assets.module).then((m) => Promise.resolve(m.init(lu)).then(() => syncMCP(m)).then(pickUpHandoff)).catch((err) => {
     console.error(err);
     setStatus($('.status-area'), `This tool could not start. ${errorText(err)}`, 'error');
   })

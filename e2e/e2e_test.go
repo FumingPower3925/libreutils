@@ -431,22 +431,28 @@ func TestHomeSearchAndCategories(t *testing.T) {
 		t.Errorf("the tally says %q with every tool shown", got)
 	}
 
-	// The / key jumps to the search field from anywhere on the page without
-	// typing itself into it, and Escape empties the field again.
+	// The / key opens the Telescope finder from anywhere on the page without
+	// typing itself into it; Escape closes it again and the catalog search
+	// keeps what it had.
 	p.run(nil, `() => document.activeElement?.blur()`)
 	p.press("/")
-	var focused struct {
-		ID    string `json:"id"`
-		Value string `json:"value"`
+	p.wait("the finder to open", `() => document.getElementById('palette')?.open === true && document.activeElement?.id !== 'tool-search'`)
+	var finder struct {
+		Focus string `json:"focus"`
+		Query string `json:"query"`
+		Mode  string `json:"mode"`
 	}
-	p.run(&focused, `() => ({ id: document.activeElement?.id ?? '', value: document.getElementById('tool-search').value })`)
-	if focused.ID != "tool-search" || focused.Value != "" {
-		t.Errorf("after pressing /, the focus is on %q and the search holds %q", focused.ID, focused.Value)
+	p.run(&finder, `() => ({ focus: document.activeElement?.className ?? '', query: document.querySelector('.palette-input').value, mode: document.getElementById('sl-mode').textContent })`)
+	if finder.Focus != "palette-input" || finder.Query != "" || finder.Mode != "FIND" {
+		t.Errorf("after pressing /, the focus is on %q, the finder holds %q and the mode is %q", finder.Focus, finder.Query, finder.Mode)
 	}
+	p.press("Escape")
+	p.wait("the finder to close", `() => document.getElementById('palette').open === false && document.getElementById('sl-mode').textContent === 'NORMAL'`)
 	p.fill("#tool-search", "iptc")
 	if got := p.text("#tools-tally"); got != "01 / "+total {
 		t.Errorf("the tally says %q for one match", got)
 	}
+	p.click("#tool-search")
 	p.press("Escape")
 	if got := visible(); !slices.Equal(got, all) || p.value("#tool-search") != "" {
 		t.Errorf("Escape left %q in the search, showing %v", p.value("#tool-search"), got)
