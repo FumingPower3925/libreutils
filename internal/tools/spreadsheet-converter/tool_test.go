@@ -563,6 +563,10 @@ func TestHostileWorkbooks(t *testing.T) {
 	}
 	jstest.Run(t, "testdata/hostile.mjs", in, &js)
 
+	// A hostile workbook must be refused in a fraction of a second, not after
+	// work that grows with the square of its size. The limit is loose enough for
+	// the race detector and for a busy two-core runner.
+	limit := raceSlowdown * 200 * time.Millisecond
 	for name, data := range cases {
 		start := time.Now()
 		wb, err := sheetconv.Read(data, name)
@@ -575,8 +579,8 @@ func TestHostileWorkbooks(t *testing.T) {
 			}
 		}
 		took := time.Since(start)
-		if took > 200*time.Millisecond && name != "text-longest-cell.xlsx" {
-			t.Errorf("%s: Go took %v, want under 200ms", name, took)
+		if took > limit && name != "text-longest-cell.xlsx" {
+			t.Errorf("%s: Go took %v, want under %v", name, took, limit)
 		}
 		goErr := ""
 		if err != nil {
@@ -593,8 +597,8 @@ func TestHostileWorkbooks(t *testing.T) {
 		if r.Error != goErr {
 			t.Errorf("%s: the script says %q, Go says %q", name, r.Error, goErr)
 		}
-		if r.Ms > 200 && name != "text-longest-cell.xlsx" {
-			t.Errorf("%s: the script took %.0f ms, want under 200", name, r.Ms)
+		if r.Ms > float64(limit.Milliseconds()) && name != "text-longest-cell.xlsx" {
+			t.Errorf("%s: the script took %.0f ms, want under %v", name, r.Ms, limit)
 		}
 	}
 }

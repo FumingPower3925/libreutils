@@ -437,8 +437,8 @@ func TestHostileContainers(t *testing.T) {
 		if !slices.Equal(goSamples, c.want.samples) {
 			t.Errorf("%s: Go read %v samples, want %v", name, goSamples, c.want.samples)
 		}
-		if took > c.max {
-			t.Errorf("%s: Go took %v, want under %v", name, took, c.max)
+		if limit := c.max * raceSlowdown; took > limit {
+			t.Errorf("%s: Go took %v, want under %v", name, took, limit)
 		}
 		if c.want.err && ms.TotalAlloc-alloc > 64<<20 {
 			t.Errorf("%s: Go allocated %d MiB to refuse the file", name, (ms.TotalAlloc-alloc)>>20)
@@ -456,8 +456,8 @@ func TestHostileContainers(t *testing.T) {
 		if len(r.Samples)+len(c.want.samples) > 0 && !slices.Equal(r.Samples, c.want.samples) {
 			t.Errorf("%s: script read %v samples, want %v", name, r.Samples, c.want.samples)
 		}
-		if r.Ms > float64(c.max.Milliseconds()) {
-			t.Errorf("%s: script took %.0f ms, want under %d", name, r.Ms, c.max.Milliseconds())
+		if limit := c.max * raceSlowdown; r.Ms > float64(limit.Milliseconds()) {
+			t.Errorf("%s: script took %.0f ms, want under %d", name, r.Ms, limit.Milliseconds())
 		}
 		if c.want.err && r.HeapMB > 64 {
 			t.Errorf("%s: script used %.0f MiB to refuse the file", name, r.HeapMB)
