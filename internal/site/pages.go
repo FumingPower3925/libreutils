@@ -87,7 +87,6 @@ func (gen *generator) homePage() page {
 		Nav:         "tools",
 		Assets:      pageAssets{Module: gen.shared.home},
 		Body: g.Group{
-			dropBar(true),
 			h.Section(h.Class("intro"),
 				h.P(h.Class("eyebrow"), g.Text("Index of "+total+" tools · runs in your browser")),
 				h.H1(h.Class("intro-title"), g.Text("Exact little tools for files, text and secrets.")),
@@ -318,7 +317,7 @@ func (gen *generator) legalPage() page {
 				h.Ul(h.Class("ruled-list"),
 					h.Li(g.Text("The files and text you give to a tool are processed on your device. They are not sent to this site or to anyone else.")),
 					h.Li(g.Text("There are no accounts, no cookies, no analytics, no advertising, and no scripts or fonts from other sites.")),
-					h.Li(g.Text("Your browser stores four things for this site: your choice of light or dark theme, whether the list of tools is collapsed, the names of the last six tools you opened so that the home page and the search can offer them again, and a copy of the site's own files so that it works offline. The list of recent tools never leaves your device, and the Clear button above the catalog on the home page empties it. A file you drop on the drop bar waits in your browser for the fraction of a second the next page needs to pick it up, and is then removed. Clearing the site data in your browser removes all of it.")),
+					h.Li(g.Text("Your browser stores four things for this site: your choice of light or dark theme, whether the list of tools is collapsed, the names of the last six tools you opened so that the home page and the search can offer them again, and a copy of the site's own files so that it works offline. The list of recent tools never leaves your device, and the Clear button above the catalog on the home page empties it. Clearing the site data in your browser removes all of it.")),
 					h.Li(g.Text("The pages are delivered by a hosting provider, currently Cloudflare Pages. As with any website, the provider sees the internet address a request comes from and the browser that sent it, and may log them. "+Name+" adds no tracking of its own.")),
 				),
 			),

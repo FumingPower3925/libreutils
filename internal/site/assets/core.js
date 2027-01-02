@@ -373,7 +373,7 @@ function initPalette() {
   if (assets.tool) recent.add(assets.tool);
 }
 
-// --- The split shell: tool list, statusline, drop router -------------------------
+// --- The split shell: tool list and statusline ------------------------------------
 
 const SIDE_KEY = 'libreutils-sidebar';
 const root = document.documentElement;
@@ -546,251 +546,6 @@ function initSidebar() {
   centerCurrent();
 }
 
-// A file dropped on the shell is sent to the tool that fits it. Where a tool
-// is chosen by the kind of file: first by the extension, then by the first
-// bytes, for a file that has no name to go by.
-const ROUTES = {
-  'audio-converter': 'ogg oga mp3 wav flac m4a opus aac',
-  'video-converter': 'mp4 webm mov mkv m4v avi',
-  'pdf-tools': 'pdf',
-  'document-converter': 'docx odt md markdown html htm',
-  'spreadsheet-converter': 'xlsx ods csv tsv',
-  'image-compressor': 'png jpg jpeg webp avif gif bmp tif tiff',
-  'svg-optimizer': 'svg',
-  'archive-manager': 'zip tar gz tgz 7z rar zst xz bz2 lz4 br',
-  'json-formatter': 'json jsonl',
-  'config-converter': 'yaml yml toml',
-  'cert-decoder': 'pem crt cer',
-};
-const BY_EXTENSION = new Map(Object.entries(ROUTES).flatMap(([slug, list]) => list.split(' ').map((ext) => [ext, slug])));
-
-function startsWith(bytes, text, at = 0) {
-  return Array.from(text).every((letter, i) => bytes[at + i] === letter.charCodeAt(0));
-}
-
-// sniff names the tool for a file by its first bytes, or '' when they say nothing.
-function sniff(bytes) {
-  if (startsWith(bytes, '%PDF-')) return 'pdf-tools';
-  if (startsWith(bytes, 'OggS') || startsWith(bytes, 'fLaC') || startsWith(bytes, 'ID3')) return 'audio-converter';
-  if (startsWith(bytes, 'RIFF') && startsWith(bytes, 'WAVE', 8)) return 'audio-converter';
-  if (startsWith(bytes, 'RIFF') && startsWith(bytes, 'WEBP', 8)) return 'image-compressor';
-  if (startsWith(bytes, 'ftyp', 4)) return startsWith(bytes, 'M4A ', 8) ? 'audio-converter' : 'video-converter';
-  if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) return 'video-converter';
-  if (startsWith(bytes, '\x89PNG') || startsWith(bytes, 'GIF8') || (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff)) return 'image-compressor';
-  if (startsWith(bytes, 'PK\x03\x04') || startsWith(bytes, '7z\xbc\xaf') || startsWith(bytes, 'Rar!') || (bytes[0] === 0x1f && bytes[1] === 0x8b)) return 'archive-manager';
-  const text = new TextDecoder().decode(bytes).trimStart();
-  if (text.startsWith('-----BEGIN ')) return 'cert-decoder';
-  if (text.startsWith('{') || text.startsWith('[')) return 'json-formatter';
-  return '';
-}
-
-async function detect(file) {
-  const extension = /\.([a-z0-9]+)$/i.exec(file.name)?.[1].toLowerCase();
-  const byName = BY_EXTENSION.get(extension);
-  if (byName) return byName;
-  return sniff(new Uint8Array(await file.slice(0, 64).arrayBuffer()));
-}
-
-// The file goes to the next page through a store of its own in IndexedDB that
-// holds one record. The record is removed when the page picks it up, and the
-// whole database with it.
-const HANDOFF = 'lu-drop-handoff';
-const HANDOFF_FLAG = 'lu-handoff';
-
-function openHandoff() {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(HANDOFF, 1);
-    request.onupgradeneeded = () => request.result.createObjectStore('handoff');
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-}
-
-async function putHandoff(slug, files) {
-  const db = await openHandoff();
-  try {
-    await new Promise((resolve, reject) => {
-      const tx = db.transaction('handoff', 'readwrite');
-      tx.objectStore('handoff').put({ slug, files, at: Date.now() }, 'file');
-      tx.oncomplete = resolve;
-      tx.onerror = () => reject(tx.error);
-      tx.onabort = () => reject(tx.error);
-    });
-  } finally {
-    db.close();
-  }
-}
-
-// takeHandoff returns the waiting files and leaves nothing behind.
-async function takeHandoff() {
-  const db = await openHandoff();
-  let record;
-  try {
-    record = await new Promise((resolve, reject) => {
-      const tx = db.transaction('handoff', 'readwrite');
-      const store = tx.objectStore('handoff');
-      const get = store.get('file');
-      get.onsuccess = () => store.delete('file');
-      tx.oncomplete = () => resolve(get.result);
-      tx.onerror = () => reject(tx.error);
-      tx.onabort = () => reject(tx.error);
-    });
-  } finally {
-    db.close();
-  }
-  indexedDB.deleteDatabase(HANDOFF);
-  return record;
-}
-
-// deliver hands files to the tool of this page, the way a drop on its own
-// dropzone would, or through its file input when it has no dropzone.
-function deliver(files) {
-  const transfer = new DataTransfer();
-  for (const file of files) transfer.items.add(file);
-  const visible = (node) => node.offsetParent !== null;
-  const zone = $$('.dropzone', $('#main')).find((node) => visible(node) && node.getAttribute('aria-disabled') !== 'true');
-  if (zone) {
-    zone.dispatchEvent(new DragEvent('drop', { dataTransfer: transfer, bubbles: true, cancelable: true }));
-    return true;
-  }
-  const input = $$('input[type="file"]', $('#main')).find((node) => !node.disabled);
-  if (!input) return false;
-  input.files = transfer.files;
-  input.dispatchEvent(new Event('change', { bubbles: true }));
-  return true;
-}
-
-async function pickUpHandoff() {
-  if (!assets.tool) return;
-  let flag = null;
-  try {
-    flag = sessionStorage.getItem(HANDOFF_FLAG);
-    sessionStorage.removeItem(HANDOFF_FLAG);
-  } catch {
-    return;
-  }
-  if (flag !== assets.tool) return;
-  try {
-    const record = await takeHandoff();
-    if (record?.slug === assets.tool && record.files?.length && Date.now() - record.at < 60_000) deliver(record.files);
-  } catch (err) {
-    console.error(err);
-  }
-}
-
-function say(message) {
-  const status = $('#dropbar-status');
-  if (status) status.textContent = message;
-}
-
-// sayOpen reports that the file could not be passed on and offers the tool
-// itself, where the file can be dropped directly.
-function sayOpen(slug, files) {
-  const status = $('#dropbar-status');
-  if (!status) return;
-  const what = files.length === 1 ? 'the file' : 'the files';
-  const link = el('a', { href: `/tools/${slug}/` }, slug);
-  status.replaceChildren(`This browser would not pass ${what} on to the next page. Open `, link, ` and drop ${files.length === 1 ? 'it' : 'them'} there.`);
-}
-
-// forget removes what a handoff that failed half way may have left behind.
-function forget() {
-  try {
-    sessionStorage.removeItem(HANDOFF_FLAG);
-  } catch {
-    // Nothing was written, or nothing can be.
-  }
-  try {
-    indexedDB.deleteDatabase(HANDOFF);
-  } catch {
-    // Nothing was written, or nothing can be.
-  }
-}
-
-async function routeFiles(files) {
-  say('');
-  const found = await Promise.all(files.map(async (file) => {
-    let slug = '';
-    try {
-      slug = await detect(file);
-    } catch {
-      // An unreadable file has no tool.
-    }
-    return { file, slug: slug && $(`.side-row[href="/tools/${slug}/"]`) ? slug : '' };
-  }));
-  const unknown = found.filter((item) => !item.slug).map((item) => item.file.name);
-  const slugs = [...new Set(found.filter((item) => item.slug).map((item) => item.slug))];
-  if (!slugs.length) {
-    say(files.length === 1
-      ? `No tool knows ${unknown[0]}. Choose one from the list, or use / to find it.`
-      : `No tool knows these files: ${unknown.join(', ')}. Choose a tool from the list, or use / to find it.`);
-    return;
-  }
-  // Nothing is left out without saying so: files of more than one kind stay here.
-  if (slugs.length > 1 || unknown.length) {
-    say(slugs.length > 1
-      ? `These files belong to different tools (${slugs.join(', ')}). Drop one kind of file at a time.`
-      : `No tool knows ${unknown.join(', ')}, and the rest belong to ${slugs[0]}. Drop one kind of file at a time.`);
-    return;
-  }
-  const [slug] = slugs;
-  if (slug === assets.tool) {
-    deliver(files);
-    return;
-  }
-  say(`Opening ${slug}…`);
-  try {
-    await putHandoff(slug, files);
-    sessionStorage.setItem(HANDOFF_FLAG, slug);
-  } catch {
-    // Nowhere to keep the files: stay, and say how to get on.
-    forget();
-    sayOpen(slug, files);
-    return;
-  }
-  location.assign(`/tools/${slug}/`);
-}
-
-function initDropRouter() {
-  const bar = $('#dropbar');
-  if (!bar) return;
-  const input = $('#dropbar-input');
-  $('#dropbar-browse')?.addEventListener('click', () => input.click());
-  bar.addEventListener('click', (event) => {
-    if (event.target === bar || event.target.closest('strong, .dropbar-arrow, .dropbar-note')) input.click();
-  });
-  input.addEventListener('change', () => {
-    const files = Array.from(input.files ?? []);
-    input.value = '';
-    if (files.length) routeFiles(files);
-  });
-  const carries = (event) => Array.from(event.dataTransfer?.types ?? []).includes('Files');
-  // dragenter and dragleave also fire for every child element, so count them.
-  let depth = 0;
-  const stop = () => {
-    depth = 0;
-    delete root.dataset.dragging;
-  };
-  document.addEventListener('dragenter', (event) => {
-    if (!carries(event)) return;
-    depth++;
-    root.dataset.dragging = '';
-  });
-  document.addEventListener('dragleave', (event) => {
-    if (carries(event) && --depth <= 0) stop();
-  });
-  document.addEventListener('dragover', (event) => carries(event) && event.preventDefault());
-  document.addEventListener('drop', (event) => {
-    if (!carries(event)) return;
-    stop();
-    // A dropzone that took the file has already said so.
-    if (event.defaultPrevented) return;
-    event.preventDefault();
-    const files = Array.from(event.dataTransfer.files);
-    if (files.length) routeFiles(files);
-  });
-}
-
 // --- Service worker -------------------------------------------------------------
 
 function showUpdateToast(registration) {
@@ -836,7 +591,6 @@ export const lu = {
 initTheme();
 initPalette();
 initSidebar();
-initDropRouter();
 initServiceWorker();
 document.addEventListener('click', (event) => {
   const button = event.target.closest?.('[data-copy-target]');
@@ -851,7 +605,7 @@ const syncMCP = (m) => ((document.modelContext?.registerTool || window.toolManag
 
 // Load the script of this page, if it has one. `ready` lets tests wait for it.
 export const ready = assets.module
-  ? import(assets.module).then((m) => Promise.resolve(m.init(lu)).then(() => syncMCP(m)).then(pickUpHandoff)).catch((err) => {
+  ? import(assets.module).then((m) => Promise.resolve(m.init(lu)).then(() => syncMCP(m))).catch((err) => {
     console.error(err);
     setStatus($('.status-area'), `This tool could not start. ${errorText(err)}`, 'error');
   })

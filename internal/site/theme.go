@@ -76,7 +76,7 @@ var textPairs = [][2]string{
 	{"text", "diff-add-mark"}, {"text", "diff-del-mark"},
 	{"text", "rx-match-a"}, {"text", "rx-match-b"},
 	{"ok-text", "bg-card"}, {"warn-text", "bg-card"}, {"error-text", "bg-card"},
-	// The statusline and the drop bar of the shell.
+	// The statusline and the tool list of the shell.
 	{"text", "border"}, {"canvas", "ok-text"}, {"warn-text", "canvas"}, {"warn-text", "bg-hover"},
 }
 

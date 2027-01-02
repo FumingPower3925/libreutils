@@ -151,8 +151,6 @@ func (gen *generator) renderPage(p page) ([]byte, error) {
 		position, label = "~/libreutils/404", "Page not found"
 	}
 	shellMain := []g.Node{
-		// Home carries its own, larger drop bar at the head of its content.
-		g.If(p.Path != pathHome, dropBar(false)),
 		h.Main(h.ID("main"), h.Class("site-main"), h.TabIndex("-1"), p.Body),
 		siteFooter(),
 	}
@@ -247,25 +245,6 @@ func paletteTrigger() g.Node {
 		h.Aria("haspopup", "dialog"), h.Aria("keyshortcuts", "/ Control+K Meta+K"), h.Title("Find a tool (/ or Ctrl+K)"),
 		h.Span(h.Class("palette-trigger-key"), h.Aria("hidden", "true"), g.Text("/")),
 		g.Text(" Find"),
-	)
-}
-
-// dropBar is the smart intake of the shell: a file dropped on it, or chosen
-// with Browse, opens the tool that fits it. The large one is the head of
-// the home page, the small one sits above every other page.
-func dropBar(hero bool) g.Node {
-	class := "dropbar"
-	if hero {
-		class += " dropbar-hero"
-	}
-	return h.Div(h.ID("dropbar"), h.Class(class),
-		h.Span(h.Class("dropbar-arrow"), h.Aria("hidden", "true"), g.Text("↓")),
-		h.Strong(g.Text("DROP ANY FILE HERE")),
-		h.Span(h.Class("dropbar-note"), g.Text("→ the right tool opens")),
-		h.Span(h.Class("dropbar-types"), h.Aria("hidden", "true"), g.Text(".ogg .docx .pdf .json .jpg …")),
-		h.Button(h.Type("button"), h.ID("dropbar-browse"), h.Class("bt dropbar-browse"), g.Text("Browse…")),
-		h.Input(h.Type("file"), h.ID("dropbar-input"), h.Multiple(), h.Class("sr-only"), h.TabIndex("-1"), h.Aria("label", "Choose files; the tool that fits them opens")),
-		h.P(h.ID("dropbar-status"), h.Class("dropbar-status"), h.Role("status")),
 	)
 }
 

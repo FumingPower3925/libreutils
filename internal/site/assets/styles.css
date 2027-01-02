@@ -734,83 +734,6 @@ pre,
   display: none;
 }
 
-/* The smart intake: a file dropped here opens the tool that fits it. */
-.dropbar {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.25rem 0.75rem;
-  min-height: 2.5rem;
-  margin-bottom: 0.5rem;
-  padding: 0.25rem 0.75rem;
-  border: 1px dashed var(--lu-dim);
-  background: var(--lu-bg-card);
-  color: var(--lu-text-muted);
-}
-
-.dropbar strong {
-  color: var(--lu-text);
-  letter-spacing: 0.04em;
-}
-
-.dropbar-arrow {
-  color: var(--lu-link);
-  font-weight: 700;
-}
-
-.dropbar-note {
-  color: var(--lu-text-muted);
-}
-
-.dropbar-types {
-  margin-left: auto;
-  font-size: 0.75rem;
-}
-
-.dropbar-browse {
-  margin-left: 0;
-}
-
-.dropbar-types + .dropbar-browse {
-  margin-left: 0;
-}
-
-.dropbar-status {
-  flex-basis: 100%;
-  min-width: 0;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-  margin: 0;
-  font-size: 0.75rem;
-  color: var(--lu-warn-text);
-}
-
-.dropbar-status:empty {
-  display: none;
-}
-
-html[data-dragging] .dropbar {
-  border-color: var(--lu-primary);
-  border-style: solid;
-  background: var(--lu-bg-hover);
-  color: var(--lu-text);
-}
-
-.dropbar-hero {
-  min-height: 5.5rem;
-  padding: 0.75rem 1rem;
-  font-size: 1rem;
-}
-
-.dropbar-hero .dropbar-arrow {
-  font-size: 1.5rem;
-}
-
-.dropbar-hero .dropbar-types {
-  font-size: 0.8125rem;
-}
-
 .site-footer {
   margin-top: 1rem;
   border-top: 1px solid var(--lu-border);
@@ -4280,10 +4203,6 @@ details.license > summary:hover {
 
   .palette-item-category,
   .palette-foot {
-    display: none;
-  }
-
-  .dropbar-types {
     display: none;
   }
 }
