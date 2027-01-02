@@ -16,7 +16,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/home-dark.png">
-  <img src="docs/assets/home-light.png" alt="The LibreUtils catalog: fifty-seven numbered tools, a search bar and a category filter" width="100%">
+  <img src="docs/assets/home-light.png" alt="LibreUtils in its split-pane terminal layout: the list of fifty-seven tools on the left, and on the right an introduction, a search bar, a category filter and the numbered catalog" width="100%">
 </picture>
 
 <sub>No upload · No account · No cookies · Works offline · Open source</sub>
@@ -29,7 +29,7 @@
   <tr>
     <td width="42%" valign="middle">
       <h3>Instant static pages, zero clutter</h3>
-      <p>Pure-Go <a href="https://www.gomponents.com/">gomponents</a> renders every page as static HTML, so search with <kbd>/</kbd>, jump to any tool from any page with <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>⌘</kbd>+<kbd>K</kbd>) and category filters feel instant in light or dark. <b>0 bytes</b> of what you type or open ever leave your device.</p>
+      <p>Pure-Go <a href="https://www.gomponents.com/">gomponents</a> renders every page as static HTML, so the split-pane terminal look (Tokyo Night in dark, Tokyo Night Day in light) appears with no flash: all 57 tools are listed on the left of every page, <kbd>b</kbd> collapses that list, <kbd>/</kbd> or <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>⌘</kbd>+<kbd>K</kbd>) opens a fuzzy finder. <b>0 bytes</b> of what you type or open ever leave your device.</p>
     </td>
     <td width="58%" valign="middle">
       <img src="docs/assets/demos/catalog-search-theme.gif" alt="Searching the catalog with the slash key, switching category pills and toggling between the light and dark themes" width="100%">

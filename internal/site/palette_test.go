@@ -57,7 +57,7 @@ func TestToolsIndexListsTheCatalog(t *testing.T) {
 		if assets.Index != address || !strings.HasPrefix(assets.Palette, "/assets/palette.") || len(site[strings.TrimPrefix(assets.Palette, "/")]) == 0 {
 			t.Errorf("%s: palette %q and index %q", where, assets.Palette, assets.Index)
 		}
-		for _, want := range []string{`id="palette-open"`, `aria-keyshortcuts="Control+K Meta+K"`} {
+		for _, want := range []string{`id="palette-open"`, `aria-keyshortcuts="/ Control+K Meta+K"`} {
 			if !strings.Contains(html, want) {
 				t.Errorf("%s: the header lacks %s", where, want)
 			}
@@ -104,16 +104,16 @@ func TestPrivacyWordingMentionsRecentTools(t *testing.T) {
 	if strings.Contains(home, "The only thing remembered is your choice of theme") {
 		t.Error("the home page still says the theme is the only thing remembered")
 	}
-	if !strings.Contains(home, "choice of theme and") || !strings.Contains(home, "one click clears") {
+	if !strings.Contains(home, "choice of theme, whether the tool list is collapsed and") || !strings.Contains(home, "one click clears") {
 		t.Error("the home page does not say that recent tools are remembered and can be cleared")
 	}
-	for _, want := range []string{"stores three things", "last six tools", "never leaves your device", "Clear button"} {
+	for _, want := range []string{"stores four things", "whether the list of tools is collapsed", "last six tools", "never leaves your device", "Clear button"} {
 		if !strings.Contains(legal, want) {
 			t.Errorf("the legal page lacks %q", want)
 		}
 	}
-	if strings.Contains(legal, "stores two things") {
-		t.Error("the legal page still says two things are stored")
+	if strings.Contains(legal, "stores two things") || strings.Contains(legal, "stores three things") {
+		t.Error("the legal page still says fewer things are stored")
 	}
 }
 

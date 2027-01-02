@@ -5,7 +5,6 @@ package e2e
 import (
 	"fmt"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/FumingPower3925/libreutils/internal/tools"
@@ -93,7 +92,7 @@ func TestCommandPalette(t *testing.T) {
 	if built {
 		t.Error("the palette exists before anyone asked for it")
 	}
-	if got := p.text("#palette-open"); !strings.Contains(got, "Search") || !strings.Contains(got, "K") {
+	if got := p.text("#palette-open"); got != "/ Find" {
 		t.Errorf("the header button says %q", got)
 	}
 	p.openPalette()

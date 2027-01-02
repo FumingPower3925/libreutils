@@ -353,17 +353,197 @@ function openPalette() {
   });
 }
 
+// typing reports whether a key press belongs to a field that takes text.
+const typing = (target) => target instanceof Element
+  && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
+
 function initPalette() {
   $('#palette-open')?.addEventListener('click', openPalette);
-  if (/Mac|iPhone|iPad/.test(navigator.userAgentData?.platform || navigator.platform)) $('.palette-trigger-kbd')?.replaceChildren('⌘K');
-  // Only this chord is taken; every other key still goes to the field being typed in.
+  // Ctrl+K and Cmd+K open the finder from anywhere, a field included; the
+  // plain / key does too, but never takes the key from a field being typed in.
   document.addEventListener('keydown', (event) => {
     if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      openPalette();
+    } else if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey && !typing(event.target) && !$('dialog[open]')) {
       event.preventDefault();
       openPalette();
     }
   });
   if (assets.tool) recent.add(assets.tool);
+}
+
+// --- The split shell: tool list and statusline ------------------------------------
+
+const SIDE_KEY = 'libreutils-sidebar';
+const root = document.documentElement;
+const narrow = matchMedia('(max-width: 59.9375rem)');
+
+// The statusline names the mode: NORMAL, INSERT while a field has the focus,
+// FIND while the finder is open. The layout segment names the split.
+function setMode(mode) {
+  const cell = $('#sl-mode');
+  if (cell) cell.textContent = mode;
+}
+
+function syncLayout() {
+  const cell = $('#sl-layout');
+  if (cell) cell.textContent = root.dataset.side === 'collapsed' ? 'COMPACT' : 'SPLIT';
+  const collapse = $('#side-collapse');
+  const expand = $('#side-expand');
+  const collapsed = root.dataset.side === 'collapsed' && !narrow.matches;
+  collapse?.setAttribute('aria-expanded', String(!collapsed));
+  expand?.setAttribute('aria-expanded', String(!collapsed));
+}
+
+function setSide(collapsed) {
+  if (collapsed) root.dataset.side = 'collapsed';
+  else delete root.dataset.side;
+  try {
+    if (collapsed) localStorage.setItem(SIDE_KEY, 'collapsed');
+    else localStorage.removeItem(SIDE_KEY);
+  } catch {
+    // Storage is disabled: the choice lasts for this page only.
+  }
+  syncLayout();
+  if (!collapsed) centerCurrent();
+}
+
+// centerCurrent scrolls the list, not the page, so that the tool of this page is in view.
+function centerCurrent() {
+  const list = $('#side-list');
+  const current = list && $('[aria-current="page"]', list);
+  if (!current || !list.clientHeight) return;
+  list.scrollTop = Math.max(0, current.offsetTop - (list.clientHeight - current.offsetHeight) / 2);
+}
+
+function setDrawer(open) {
+  const toggle = $('#nav-toggle');
+  if (open) root.dataset.drawer = 'open';
+  else delete root.dataset.drawer;
+  const scrim = $('#scrim');
+  if (scrim) scrim.hidden = !open;
+  toggle?.setAttribute('aria-expanded', String(open));
+  // The open drawer is modal: what lies behind it can neither be reached with Tab nor clicked.
+  for (const behind of [$('.shell-main'), $('#statusline')]) if (behind) behind.inert = open;
+  if (open) centerCurrent();
+}
+
+function initSidebar() {
+  const list = $('#side-list');
+  if (!list) return;
+  const rows = $$('.side-item', list);
+  const filter = $('#side-filter');
+  const buttons = $$('.side-cat');
+  const empty = $('#side-empty');
+  const count = $('#side-count');
+  let category = 'all';
+
+  // A row is searched by its number, name and category at once, and by the
+  // description and keywords too once the list of the finder has arrived.
+  const texts = new Map(rows.map((row) => [row, `${row.textContent} ${row.dataset.category}`.toLowerCase()]));
+  let loading = null;
+  const enrich = () => {
+    loading ??= fetch(assets.index).then((response) => response.json()).then((tools) => {
+      const bySlug = new Map(tools.map((tool) => [tool.path, `${tool.description} ${tool.keywords.join(' ')} ${tool.category}`.toLowerCase()]));
+      for (const row of rows) texts.set(row, `${texts.get(row)} ${bySlug.get($('a', row).getAttribute('href')) ?? ''}`);
+      apply();
+    }).catch(() => {
+      // The list stays as it is: names only.
+    });
+  };
+  const apply = () => {
+    const words = filter.value.toLowerCase().split(/\s+/).filter(Boolean);
+    let shown = 0;
+    for (const row of rows) {
+      const match = (category === 'all' || row.dataset.category === category)
+        && words.every((word) => texts.get(row).includes(word));
+      row.hidden = !match;
+      if (match) shown++;
+    }
+    empty.hidden = shown > 0;
+    count.textContent = String(shown);
+    for (const button of buttons) button.setAttribute('aria-pressed', String(button.dataset.category === category));
+  };
+  for (const button of buttons) {
+    button.addEventListener('click', () => {
+      category = button.dataset.category;
+      apply();
+    });
+  }
+  filter.addEventListener('input', () => {
+    enrich();
+    apply();
+  });
+
+  const visibleRows = () => $$('.side-item:not([hidden]) .side-row', list);
+  const move = (from, step) => {
+    const all = visibleRows();
+    const at = all.indexOf(from);
+    (all[at < 0 ? (step > 0 ? 0 : all.length - 1) : Math.min(all.length - 1, Math.max(0, at + step))])?.focus();
+  };
+  filter.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      if (filter.value) {
+        filter.value = '';
+        apply();
+      } else {
+        filter.blur();
+      }
+      event.preventDefault();
+    } else if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      move(null, 1);
+    } else if (event.key === 'Enter') {
+      visibleRows()[0]?.click();
+    }
+  });
+  // j and k (and the arrow keys) move through the rows; Enter opens the one in focus.
+  list.addEventListener('keydown', (event) => {
+    const row = event.target.closest?.('.side-row');
+    if (!row || event.ctrlKey || event.metaKey || event.altKey) return;
+    const step = { j: 1, ArrowDown: 1, k: -1, ArrowUp: -1 }[event.key];
+    if (step === undefined) return;
+    event.preventDefault();
+    move(row, step);
+  });
+
+  $('#side-collapse')?.addEventListener('click', () => setSide(true));
+  $('#side-expand')?.addEventListener('click', () => {
+    setSide(false);
+    filter.focus();
+  });
+  $('#nav-toggle')?.addEventListener('click', () => {
+    const open = root.dataset.drawer !== 'open';
+    setDrawer(open);
+    if (open) filter.focus();
+  });
+  $('#scrim')?.addEventListener('click', () => {
+    setDrawer(false);
+    $('#nav-toggle')?.focus();
+  });
+  narrow.addEventListener('change', () => {
+    setDrawer(false);
+    syncLayout();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && root.dataset.drawer === 'open' && !$('dialog[open]')) {
+      setDrawer(false);
+      $('#nav-toggle')?.focus();
+    } else if (event.key === 'b' && !event.ctrlKey && !event.metaKey && !event.altKey && !typing(event.target) && !$('dialog[open]')) {
+      event.preventDefault();
+      if (narrow.matches) setDrawer(root.dataset.drawer !== 'open');
+      else setSide(root.dataset.side !== 'collapsed');
+    }
+  });
+  // Following a link from the drawer loads another page; an in-page jump should close it.
+  list.addEventListener('click', (event) => {
+    if (event.target.closest?.('.side-row') && narrow.matches) setDrawer(false);
+  });
+  document.addEventListener('focusin', (event) => typing(event.target) && setMode('INSERT'));
+  document.addEventListener('focusout', (event) => typing(event.target) && !$('dialog[open]') && setMode('NORMAL'));
+  syncLayout();
+  centerCurrent();
 }
 
 // --- Service worker -------------------------------------------------------------
@@ -403,13 +583,14 @@ function initServiceWorker() {
 // --- Start ----------------------------------------------------------------------
 
 export const lu = {
-  $, $$, el, MiB, formatBytes, triggerDownload, copyText, setStatus, errorText, busy, bindDropzone, bindTabs, readFile, callWasm, recent,
+  $, $$, el, MiB, formatBytes, triggerDownload, copyText, setStatus, errorText, busy, bindDropzone, bindTabs, readFile, callWasm, recent, setMode,
   // data returns the address of a file the current tool published.
   data: (name) => assets.data?.[name] ?? (() => { throw new Error(`Unknown data file "${name}".`); })(),
 };
 
 initTheme();
 initPalette();
+initSidebar();
 initServiceWorker();
 document.addEventListener('click', (event) => {
   const button = event.target.closest?.('[data-copy-target]');

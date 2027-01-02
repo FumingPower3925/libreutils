@@ -1,7 +1,7 @@
-// The quick search palette, opened with Ctrl+K or Cmd+K from any page. It is
-// loaded the first time it is needed, reads the list of tools the build wrote
-// (tools-index.json) and jumps to the tool that is chosen. Nothing typed here
-// leaves the page.
+// Telescope, the fuzzy finder of the shell, opened with /, Ctrl+K or Cmd+K
+// from any page. It is loaded the first time it is needed, reads the list of
+// tools the build wrote (tools-index.json) and jumps to the tool that is
+// chosen. Nothing typed here leaves the page.
 
 const WORD = /[^a-z0-9]+/;
 
@@ -62,11 +62,13 @@ export function createPalette(lu, indexUrl) {
   const list = el('ul', { id: 'palette-list', class: 'palette-list', role: 'listbox', 'aria-label': 'Tools' });
   const empty = el('p', { class: 'palette-empty', hidden: true });
   const status = el('p', { class: 'sr-only', role: 'status' });
+  const resultsTitle = el('h2', { class: 'frame-title', text: 'Results' });
   const dialog = el('dialog', { id: 'palette', class: 'palette', 'aria-label': 'Search the tools' },
     el('div', { class: 'palette-box' },
-      el('div', { class: 'palette-bar' }, input),
-      list,
-      empty,
+      el('div', { class: 'frame palette-find' },
+        el('h2', { class: 'frame-title', text: 'Find tools' }),
+        el('div', { class: 'palette-bar' }, el('span', { class: 'palette-prompt-char', 'aria-hidden': 'true', text: '❯' }), input)),
+      el('div', { class: 'frame palette-results' }, resultsTitle, list, empty),
       el('p', { class: 'palette-foot', 'aria-hidden': 'true' },
         el('span', {}, el('kbd', { class: 'kbd', text: '↑' }), ' ', el('kbd', { class: 'kbd', text: '↓' }), ' to move'),
         el('span', {}, el('kbd', { class: 'kbd', text: 'Enter' }), ' to open'),
@@ -121,6 +123,7 @@ export function createPalette(lu, indexUrl) {
       recentSlugs.has(tool.slug) && el('span', { class: 'palette-item-tag', text: 'Recent' }),
       el('span', { class: 'palette-item-category', text: tool.category })),
     el('span', { class: 'palette-item-desc', text: tool.description }))));
+    resultsTitle.textContent = `Results (${shown.length})`;
     empty.hidden = shown.length > 0;
     empty.textContent = shown.length ? '' : 'No matching tools';
     list.hidden = shown.length === 0;
@@ -142,6 +145,7 @@ export function createPalette(lu, indexUrl) {
       go(shown[active]);
     }
   });
+  dialog.addEventListener('close', () => lu.setMode?.('NORMAL'));
   dialog.addEventListener('click', (event) => {
     // The dialog has no padding, so a click on it itself is a click on the backdrop.
     if (event.target === dialog) dialog.close();
@@ -152,6 +156,7 @@ export function createPalette(lu, indexUrl) {
       dialog.showModal();
       input.value = '';
     }
+    lu.setMode?.('FIND');
     input.focus();
     input.select();
     try {
@@ -227,10 +232,22 @@ function registerOneTool(target, def, handler, signal) {
       execute,
     };
   try {
-    Promise.resolve(target.host.registerTool(payload, { signal })).catch(() => {});
+    // It resolves to whether the host took the tool; a rejection is not an error worth a log.
+    return Promise.resolve(target.host.registerTool(payload, { signal })).then(() => true, () => false);
   } catch {
     // Ignore host rejections so unsupported browsers never log unhandled errors.
+    return Promise.resolve(false);
   }
+}
+
+// showRuntime tells the last segment of the statusline the truth: MCP:OK only
+// while a WebMCP host holds this page's tools, LOCAL otherwise.
+function showRuntime(connected) {
+  const badge = document.getElementById('sl-runtime');
+  if (!badge) return;
+  badge.textContent = connected ? 'MCP:OK' : 'LOCAL';
+  if (connected) badge.dataset.mcp = 'on';
+  else delete badge.dataset.mcp;
 }
 
 let indexCache;
@@ -254,6 +271,7 @@ function bindMCPLifecycle() {
   addEventListener('pagehide', () => {
     mcpAC?.abort();
     mcpAC = null;
+    showRuntime(false);
   });
   addEventListener('pageshow', (event) => {
     if (event.persisted && mcpState) {
@@ -320,13 +338,16 @@ export function registerWebMCP(assets, mod, lu) {
     },
   ];
 
-  for (const tool of catalogTools) registerOneTool(target, tool, tool.handler, signal);
+  const taken = catalogTools.map((tool) => registerOneTool(target, tool, tool.handler, signal));
 
   if (Array.isArray(assets.mcp) && mod?.mcp) {
     for (const op of assets.mcp) {
       if (typeof mod.mcp[op.name] === 'function') {
-        registerOneTool(target, op, (args) => mod.mcp[op.name](args, lu), signal);
+        taken.push(registerOneTool(target, op, (args) => mod.mcp[op.name](args, lu), signal));
       }
     }
   }
+  Promise.all(taken).then((results) => {
+    if (!signal.aborted) showRuntime(results.some(Boolean));
+  });
 }

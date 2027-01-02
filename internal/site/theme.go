@@ -18,43 +18,46 @@ type colorToken struct {
 // that are used together can be tested.
 var colorTokens = []colorToken{
 	// Fields: the well of a text input, a select or a text area. The page
-	// itself sits on the warmer canvas, and panels on the card surface.
-	{"bg", "#ffffff", "#121214"},
-	{"canvas", "#f6f5f0", "#101113"},
-	{"bg-card", "#fdfdfb", "#17191c"},
-	{"bg-subtle", "#efeee8", "#1e2126"},
-	{"bg-hover", "#e7e5de", "#262a30"},
-	{"text", "#141517", "#eceae4"},
-	{"text-secondary", "#45474d", "#bdbbb4"},
-	{"text-muted", "#5c5e64", "#9d9b94"},
+	// itself sits on the canvas, and panels on the recessed card surface.
+	{"bg", "#e1e2e7", "#1a1b26"},
+	{"canvas", "#e1e2e7", "#1a1b26"},
+	{"bg-card", "#d5d6db", "#16161e"},
+	{"bg-subtle", "#d5d6db", "#16161e"},
+	{"bg-hover", "#c4c8da", "#24283b"},
+	{"text", "#2b3048", "#c0caf5"},
+	{"text-secondary", "#313d75", "#a9b1d6"},
+	{"text-muted", "#445287", "#8b94bd"},
+	// Decoration only: rules, separators and the dotted frame of a drop
+	// bar. It never carries text, so it is not held to the text contrast.
+	{"dim", "#6172b0", "#565f89"},
 	// Hairlines divide; they are decoration and carry no meaning alone.
-	{"border", "#dcdad2", "#2b2e34"},
+	{"border", "#a8aecb", "#3b4261"},
 	// The edge of a control, which has to be seen to be used.
-	{"border-strong", "#7b7d83", "#73767d"},
-	{"link", "#a8391f", "#ff9474"},
-	{"focus", "#c84326", "#ff7f5c"},
+	{"border-strong", "#6c76a7", "#5b6591"},
+	{"link", "#1549a0", "#7aa2f7"},
+	{"focus", "#1549a0", "#7aa2f7"},
 	// The one signal colour: primary actions, the active marker, focus.
-	{"primary", "#c84326", "#f2734d"},
-	{"primary-hover", "#a8391f", "#ff9474"},
-	{"on-primary", "#ffffff", "#141517"},
-	{"accent-bg", "#f9ebe5", "#2b1913"},
-	{"ok-bg", "#e5efe6", "#13251a"},
-	{"ok-text", "#1d5e33", "#86d49f"},
-	{"warn-bg", "#f8ecd2", "#2c2310"},
-	{"warn-text", "#7d4207", "#efc066"},
-	{"error-bg", "#f8e4e0", "#2f1614"},
-	{"error-text", "#a0241b", "#ff9d90"},
+	{"primary", "#2a76e0", "#7aa2f7"},
+	{"primary-hover", "#4c90ee", "#9ab8ff"},
+	{"on-primary", "#05070f", "#1a1b26"},
+	{"accent-bg", "#d3d9ef", "#24283b"},
+	{"ok-bg", "#cfdcc0", "#1f2b22"},
+	{"ok-text", "#455b2c", "#9ece6a"},
+	{"warn-bg", "#e3d5ba", "#2d2718"},
+	{"warn-text", "#68502e", "#e0af68"},
+	{"error-bg", "#ebc9d0", "#2f1c26"},
+	{"error-text", "#aa0837", "#f7768e"},
 	// Intra-line diff highlight washes: distinct from line backgrounds while
 	// preserving full body-text contrast in both themes.
-	{"diff-add-mark", "#bce0c2", "#1e462d"},
-	{"diff-del-mark", "#f0bfb7", "#572320"},
+	{"diff-add-mark", "#bfd8a8", "#26402f"},
+	{"diff-del-mark", "#efb5c0", "#4a2431"},
 	// Alternating regex match highlight washes: distinct for adjacent matches
 	// while preserving full body-text contrast in both themes.
-	{"rx-match-a", "#f5d4c5", "#5a2a1a"},
-	{"rx-match-b", "#c5ddf2", "#1c3b57"},
+	{"rx-match-a", "#ebd3a6", "#4a3a1f"},
+	{"rx-match-b", "#b7cbf3", "#26354f"},
 	// Transparent overlays: the update notice's shadow and modal dialog backdrop.
-	{"shadow", "#1415171a", "#00000080"},
-	{"backdrop", "#14151773", "#000000b8"},
+	{"shadow", "#2b30481a", "#00000080"},
+	{"backdrop", "#2b304873", "#0b0c12cc"},
 }
 
 // textPairs lists every combination of text colour and background the style
@@ -73,6 +76,8 @@ var textPairs = [][2]string{
 	{"text", "diff-add-mark"}, {"text", "diff-del-mark"},
 	{"text", "rx-match-a"}, {"text", "rx-match-b"},
 	{"ok-text", "bg-card"}, {"warn-text", "bg-card"}, {"error-text", "bg-card"},
+	// The statusline and the tool list of the shell.
+	{"text", "border"}, {"canvas", "ok-text"}, {"warn-text", "canvas"}, {"warn-text", "bg-hover"},
 }
 
 // outlinePairs lists the colours that draw the edge of a control, or the

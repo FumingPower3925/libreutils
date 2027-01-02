@@ -156,11 +156,18 @@ func (p *page) find(function string, args ...any) string {
 func (p *page) press(key string) {
 	p.t.Helper()
 	codes := map[string]int{"Enter": 13, " ": 32, "ArrowLeft": 37, "ArrowRight": 39, "Home": 36, "End": 35, "Escape": 27, "/": 191}
+	letter := len(key) == 1 && key[0] >= 'a' && key[0] <= 'z'
+	if letter {
+		codes[key] = int(key[0] - 'a' + 'A')
+	}
 	code, ok := codes[key]
 	if !ok {
 		p.t.Fatalf("no key code for %q", key)
 	}
 	name := map[string]string{" ": "Space", "/": "Slash"}[key]
+	if letter {
+		name = "Key" + strings.ToUpper(key)
+	}
 	if name == "" {
 		name = key
 	}
@@ -170,6 +177,10 @@ func (p *page) press(key string) {
 		down["text"] = "\r"
 	case " ", "/":
 		down["text"] = key
+	default:
+		if letter {
+			down["text"] = key
+		}
 	}
 	p.cmd("Input.dispatchKeyEvent", down)
 	p.cmd("Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": key, "code": name, "windowsVirtualKeyCode": code})
